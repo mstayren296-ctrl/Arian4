@@ -1,23 +1,32 @@
 package com.example.ui.components
 
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,15 +44,22 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.example.R
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.IvoryText
+import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.RubyError
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -59,14 +75,41 @@ fun VesperVideoPlayer(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isManuallyPaused by remember(videoUrl) { mutableStateOf(false) }
+    var isBuffering by remember(videoUrl) { mutableStateOf(true) }
+    var playerError by remember(videoUrl) { mutableStateOf<String?>(null) }
 
     val exoPlayer = remember(videoUrl) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(videoUrl))
-            repeatMode = Player.REPEAT_MODE_ONE
-            volume = if (isMuted) 0f else 1f
-            prepare()
-        }
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
+            .apply {
+                setMediaItem(MediaItem.fromUri(videoUrl))
+                repeatMode = Player.REPEAT_MODE_ONE
+                volume = if (isMuted) 0f else 1f
+                prepare()
+            }
+    }
+
+    LaunchedEffect(exoPlayer) {
+        exoPlayer.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) {
+                    playerError = null
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                isBuffering = false
+                playerError = error.localizedMessage ?: "Unable to play video."
+            }
+        })
     }
 
     LaunchedEffect(isMuted) {
@@ -97,7 +140,9 @@ fun VesperVideoPlayer(
     Box(modifier = modifier.background(ObsidianVoid)) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                val view = LayoutInflater.from(ctx)
+                    .inflate(R.layout.vesper_player_view, null, false) as PlayerView
+                view.apply {
                     player = exoPlayer
                     useController = false
                     resizeMode = if (cropToFill) {
@@ -115,51 +160,84 @@ fun VesperVideoPlayer(
                 if (playerView.player !== exoPlayer) {
                     playerView.player = exoPlayer
                 }
+                playerView.resizeMode = if (cropToFill) {
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                } else {
+                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
             },
             modifier = Modifier.fillMaxSize()
         )
 
+        if (isBuffering && playerError == null) {
+            CircularProgressIndicator(
+                color = ChampagneGold,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier
+                    .size(34.dp)
+                    .align(Alignment.Center)
+            )
+        }
+
+        if (playerError != null) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ErrorOutline,
+                    contentDescription = null,
+                    tint = RubyError,
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = playerError ?: "Video playback error",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MutedSilver
+                )
+            }
+        }
+
         if (showControls) {
-            // Subtle bottom-end custom play/pause & sound controls
-            Box(
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(12.dp)
             ) {
-                androidx.compose.foundation.layout.Row(
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                IconButton(
+                    onClick = { isManuallyPaused = !isManuallyPaused },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(ObsidianVoid.copy(alpha = 0.72f))
+                        .border(1.dp, GlassBorder, CircleShape)
                 ) {
+                    Icon(
+                        imageVector = if (isManuallyPaused || !isActive) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                        contentDescription = if (isManuallyPaused) "Play video" else "Pause video",
+                        tint = IvoryText,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                if (onToggleMute != null) {
                     IconButton(
-                        onClick = { isManuallyPaused = !isManuallyPaused },
+                        onClick = onToggleMute,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(ObsidianVoid.copy(alpha = 0.65f))
+                            .background(ObsidianVoid.copy(alpha = 0.72f))
                             .border(1.dp, GlassBorder, CircleShape)
                     ) {
                         Icon(
-                            imageVector = if (isManuallyPaused || !isActive) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                            contentDescription = if (isManuallyPaused) "Play video" else "Pause video",
-                            tint = IvoryText,
+                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (isMuted) "Unmute video" else "Mute video",
+                            tint = if (isMuted) IvoryText else ChampagneGold,
                             modifier = Modifier.size(20.dp)
                         )
-                    }
-                    if (onToggleMute != null) {
-                        IconButton(
-                            onClick = onToggleMute,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(ObsidianVoid.copy(alpha = 0.65f))
-                                .border(1.dp, GlassBorder, CircleShape)
-                        ) {
-                            Icon(
-                                imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = if (isMuted) "Unmute video" else "Mute video",
-                                tint = if (isMuted) IvoryText else ChampagneGold,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
                     }
                 }
             }

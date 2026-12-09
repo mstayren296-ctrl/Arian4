@@ -1,6 +1,9 @@
 package com.example.ui.upload
 
+import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,8 +15,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -28,15 +33,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.HistoryToggleOff
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -52,18 +62,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.ui.UploadStatus
 import com.example.ui.UploadTargetType
 import com.example.ui.components.ShimmeringLuxuryButton
 import com.example.ui.components.VesperTextField
+import com.example.ui.components.VesperVideoPlayer
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.GlassBorder
@@ -101,7 +112,10 @@ fun UploadStudioModal(
 
     var targetType by remember(initialTargetType) { mutableStateOf(initialTargetType) }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
-    var selectedMime by remember { mutableStateOf("") }
+    var selectedIsVideo by remember { mutableStateOf(false) }
+    var selectedFileName by remember { mutableStateOf("") }
+    var isPreviewMuted by remember { mutableStateOf(false) }
+
     var caption by remember { mutableStateOf("") }
     var publishAsReel by remember { mutableStateOf(true) }
     var productTitle by remember { mutableStateOf("") }
@@ -110,14 +124,34 @@ fun UploadStudioModal(
     var presetInput by remember(currentPreset) { mutableStateOf(currentPreset) }
     var localError by remember { mutableStateOf<String?>(null) }
 
-    val mediaPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
+    val handlePickedUri: (Uri?, Boolean?) -> Unit = { uri, hintedVideo ->
         if (uri != null) {
             selectedUri = uri
-            selectedMime = context.contentResolver.getType(uri).orEmpty()
+            selectedIsVideo = hintedVideo ?: detectIsVideo(context, uri)
+            selectedFileName = resolveDisplayName(context, uri)
             localError = null
+            if (uploadStatus is UploadStatus.Error) {
+                onResetStatus()
+            }
         }
+    }
+
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        handlePickedUri(uri, true)
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        handlePickedUri(uri, false)
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        handlePickedUri(uri, null)
     }
 
     LaunchedEffect(uploadStatus) {
@@ -172,7 +206,10 @@ fun UploadStudioModal(
                     label = "Video / Reel",
                     icon = Icons.Outlined.MovieCreation,
                     selected = targetType == UploadTargetType.POST_OR_REEL,
-                    onClick = { targetType = UploadTargetType.POST_OR_REEL },
+                    onClick = {
+                        targetType = UploadTargetType.POST_OR_REEL
+                        localError = null
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("studio_type_reel")
@@ -181,7 +218,10 @@ fun UploadStudioModal(
                     label = "24h Story",
                     icon = Icons.Outlined.HistoryToggleOff,
                     selected = targetType == UploadTargetType.STORY_24H,
-                    onClick = { targetType = UploadTargetType.STORY_24H },
+                    onClick = {
+                        targetType = UploadTargetType.STORY_24H
+                        localError = null
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("studio_type_story")
@@ -190,18 +230,21 @@ fun UploadStudioModal(
                     label = "Product",
                     icon = Icons.Outlined.Storefront,
                     selected = targetType == UploadTargetType.SHOP_PRODUCT,
-                    onClick = { targetType = UploadTargetType.SHOP_PRODUCT },
+                    onClick = {
+                        targetType = UploadTargetType.SHOP_PRODUCT
+                        localError = null
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("studio_type_product")
                 )
             }
 
-            // Media Picker Box
+            // Live Media Preview Frame
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(175.dp)
+                    .height(220.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(ObsidianElevated)
                     .border(
@@ -210,42 +253,59 @@ fun UploadStudioModal(
                         shape = RoundedCornerShape(20.dp)
                     )
                     .clickable {
-                        val request = if (targetType == UploadTargetType.SHOP_PRODUCT) {
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                        } else {
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        if (selectedUri == null) {
+                            videoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
                         }
-                        mediaPickerLauncher.launch(request)
                     }
                     .testTag("studio_pick_media_box"),
                 contentAlignment = Alignment.Center
             ) {
-                if (selectedUri != null) {
-                    if (selectedMime.startsWith("video")) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Outlined.MovieCreation,
-                                contentDescription = null,
-                                tint = ChampagneGold,
-                                modifier = Modifier.size(44.dp)
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "Video selected • Tap to change",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = IvoryText
-                            )
-                        }
+                val previewUri = selectedUri
+                if (previewUri != null) {
+                    if (selectedIsVideo) {
+                        VesperVideoPlayer(
+                            videoUrl = previewUri.toString(),
+                            isActive = true,
+                            isMuted = isPreviewMuted,
+                            onToggleMute = { isPreviewMuted = !isPreviewMuted },
+                            showControls = true,
+                            cropToFill = false,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     } else {
                         AsyncImage(
-                            model = selectedUri,
+                            model = previewUri,
                             contentDescription = "Selected media preview",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
+                    if (selectedFileName.isNotBlank()) {
+                        Surface(
+                            color = ObsidianVoid.copy(alpha = 0.78f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, GlassBorder),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = selectedFileName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ChampagneGold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 } else {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(16.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.PermMedia,
                             contentDescription = null,
@@ -254,16 +314,101 @@ fun UploadStudioModal(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Select Photo or Video from Device",
+                            text = "Choose a Video or Photo below",
                             style = MaterialTheme.typography.titleMedium,
                             color = IvoryText
                         )
                         Text(
-                            text = "Direct Cloudinary upload (zmkreaym)",
+                            text = "Instant playback preview + direct Cloudinary upload",
                             style = MaterialTheme.typography.labelSmall,
                             color = MutedSilver
                         )
                     }
+                }
+            }
+
+            // Explicit Media Picker Action Row (Video / Photo / Files)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        videoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                        )
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = ObsidianElevated,
+                        contentColor = ChampagneGold
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("studio_pick_video_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Videocam,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Video", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, GlassBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = ObsidianElevated,
+                        contentColor = IvoryText
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("studio_pick_photo_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Image,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Photo", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        documentPickerLauncher.launch(arrayOf("video/*", "image/*"))
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, GlassBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = ObsidianElevated,
+                        contentColor = MutedSilver
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("studio_browse_files_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Files", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
             }
 
@@ -314,11 +459,12 @@ fun UploadStudioModal(
                         .clip(RoundedCornerShape(14.dp))
                         .background(ObsidianElevated)
                         .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                        .clickable { publishAsReel = !publishAsReel }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Feature in Reels Stream",
                             style = MaterialTheme.typography.titleMedium,
@@ -420,19 +566,35 @@ fun UploadStudioModal(
                         }
                     }
                     is UploadStatus.Error -> {
-                        Text(
-                            text = uploadStatus.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RubyError
-                        )
+                        Surface(
+                            color = RubyError.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, RubyError.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = uploadStatus.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = RubyError,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
                     }
                     UploadStatus.Idle -> {
                         localError?.let {
-                            Text(
-                                text = it,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = RubyError
-                            )
+                            Surface(
+                                color = RubyError.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, RubyError.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = it,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = RubyError,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -450,7 +612,7 @@ fun UploadStudioModal(
                     localError = null
                     val uri = selectedUri
                     if (uri == null) {
-                        localError = "Please select a real photo or video from your device first."
+                        localError = "Please select a video or photo from your device first."
                         return@ShimmeringLuxuryButton
                     }
                     val parsedPrice = if (targetType == UploadTargetType.SHOP_PRODUCT) {
@@ -480,6 +642,42 @@ fun UploadStudioModal(
             Spacer(Modifier.height(10.dp))
         }
     }
+}
+
+private fun detectIsVideo(context: Context, uri: Uri): Boolean {
+    val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+    if (mime.startsWith("video")) return true
+    if (mime.startsWith("image")) return false
+
+    val name = resolveDisplayName(context, uri).lowercase()
+    if (name.endsWith(".mp4") || name.endsWith(".mov") || name.endsWith(".mkv") ||
+        name.endsWith(".webm") || name.endsWith(".3gp") || name.endsWith(".m4v")
+    ) {
+        return true
+    }
+
+    return runCatching {
+        val retriever = MediaMetadataRetriever()
+        retriever.setDataSource(context, uri)
+        val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
+        retriever.release()
+        hasVideo == "yes"
+    }.getOrDefault(false)
+}
+
+private fun resolveDisplayName(context: Context, uri: Uri): String {
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    val value = cursor.getString(idx)
+                    if (!value.isNullOrBlank()) return value
+                }
+            }
+        }
+    }
+    return uri.lastPathSegment?.substringAfterLast('/') ?: "Selected media"
 }
 
 @Composable

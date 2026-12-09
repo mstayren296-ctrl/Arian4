@@ -156,6 +156,7 @@ private fun VesperRoot() {
     val user = currentUser
     if (user == null) {
         AuthScreen(
+            authScope = scope,
             uploadPreset = uploadPreset,
             googleWebClientId = googleWebClientId,
             onSaveSettings = { preset, clientId ->
@@ -236,6 +237,7 @@ private fun VesperAuthenticatedShell(
     }
 
     val openUpload: (UploadTargetType) -> Unit = { type ->
+        viewModel.resetUploadStatus()
         uploadInitialType = type
         showUploadStudio = true
     }
@@ -381,7 +383,7 @@ private fun VesperAuthenticatedShell(
             CommentsBottomSheet(
                 commentsState = commentsState,
                 onDismiss = viewModel::closeComments,
-                onSendComment = { text -> viewModel.sendComment(commentTargetId, text) }
+                onSendComment = { text, onResult -> viewModel.sendComment(commentTargetId, text, onResult) }
             )
         }
 

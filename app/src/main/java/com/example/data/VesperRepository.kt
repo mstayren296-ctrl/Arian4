@@ -72,6 +72,39 @@ class VesperRepository(
         Result.failure(e)
     }
 
+    suspend fun ensureUserProfileExists(
+        uid: String,
+        fallbackFullName: String,
+        fallbackEmail: String,
+        fallbackAvatarUrl: String
+    ) {
+        try {
+            val docRef = db.collection("users").document(uid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                val baseUsername = fallbackEmail.substringBefore("@")
+                    .ifBlank { fallbackFullName }
+                    .lowercase()
+                    .replace(Regex("[^a-z0-9._]"), "")
+                    .ifBlank { "member_${uid.take(6)}" }
+                val payload = hashMapOf<String, Any>(
+                    "uid" to uid,
+                    "fullName" to fallbackFullName.ifBlank { "Vesper Member" },
+                    "username" to baseUsername,
+                    "email" to fallbackEmail,
+                    "avatarUrl" to fallbackAvatarUrl,
+                    "bio" to "",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload, SetOptions.merge()).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/$uid")
+        }
+    }
+
     suspend fun updateUserProfile(
         uid: String,
         fullName: String,
@@ -81,14 +114,24 @@ class VesperRepository(
     ): Result<Unit> = try {
         val currentUid = requireUid()
         check(currentUid == uid) { "Cannot edit another user's profile." }
-        val cleanUsername = username.trim().lowercase().replace(Regex("[^a-z0-9._]"), "")
-        require(fullName.isNotBlank()) { "Full name cannot be empty." }
-        require(cleanUsername.isNotBlank()) { "Username cannot be empty." }
+        val cleanName = fullName.trim()
+        require(cleanName.isNotBlank()) { "Full name cannot be empty." }
+
+        val cleanUsername = username.trim()
+            .removePrefix("@")
+            .lowercase()
+            .replace(Regex("[^a-z0-9._]"), "")
+            .ifBlank {
+                cleanName.lowercase().replace(Regex("[^a-z0-9._]"), "")
+                    .ifBlank { "member_${uid.take(6)}" }
+            }
 
         val updates = mutableMapOf<String, Any>(
-            "fullName" to fullName.trim(),
+            "uid" to uid,
+            "fullName" to cleanName,
             "username" to cleanUsername,
-            "bio" to bio.trim()
+            "bio" to bio.trim(),
+            "email" to (auth.currentUser?.email.orEmpty())
         )
         if (!avatarUrl.isNullOrBlank()) {
             updates["avatarUrl"] = avatarUrl

@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Edit
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.FirebaseBootstrap
 import com.example.data.OrderRecord
 import com.example.data.PostItem
 import com.example.data.UiState
@@ -78,12 +82,22 @@ fun ProfileScreen(
     uploadPreset: String,
     googleWebClientId: String,
     onSaveSettings: (preset: String, webClientId: String) -> Unit,
-    onUpdateProfile: (fullName: String, username: String, bio: String, avatarUri: Uri?, onDone: () -> Unit) -> Unit,
+    onUpdateProfile: (fullName: String, username: String, bio: String, avatarUri: Uri?, onResult: (Result<Unit>) -> Unit) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+
+    val authUser = remember { FirebaseBootstrap.auth.currentUser }
+    val resolvedName = userProfile?.fullName?.takeIf { it.isNotBlank() }
+        ?: authUser?.displayName?.takeIf { it.isNotBlank() }
+        ?: "Vesper Member"
+    val resolvedUsername = userProfile?.username?.takeIf { it.isNotBlank() }
+        ?: authUser?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+        ?: "member"
+    val resolvedAvatar = userProfile?.avatarUrl?.takeIf { it.isNotBlank() }
+        ?: authUser?.photoUrl?.toString().orEmpty()
 
     LazyColumn(
         modifier = modifier
@@ -110,7 +124,7 @@ fun ProfileScreen(
                     IconButton(
                         onClick = { showSettingsDialog = true },
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(ObsidianElevated)
                             .border(1.dp, GlassBorder, CircleShape)
@@ -125,7 +139,7 @@ fun ProfileScreen(
                     IconButton(
                         onClick = onSignOut,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(ObsidianElevated)
                             .border(1.dp, GlassBorder, CircleShape)
@@ -152,19 +166,19 @@ fun ProfileScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     VesperAvatar(
-                        avatarUrl = userProfile?.avatarUrl.orEmpty(),
-                        fallbackName = userProfile?.fullName ?: userProfile?.username ?: "V",
+                        avatarUrl = resolvedAvatar,
+                        fallbackName = resolvedName,
                         size = 86.dp,
                         hasActiveStoryRing = true
                     )
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = userProfile?.fullName?.ifBlank { "Vesper Member" } ?: "Vesper Member",
+                        text = resolvedName,
                         style = MaterialTheme.typography.headlineLarge,
                         color = IvoryText
                     )
                     Text(
-                        text = "@${userProfile?.username?.ifBlank { "member" } ?: "member"}",
+                        text = "@$resolvedUsername",
                         style = MaterialTheme.typography.labelSmall,
                         color = ChampagneGold
                     )
@@ -214,6 +228,7 @@ fun ProfileScreen(
                         border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.6f)),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(48.dp)
                             .testTag("edit_profile_button")
                     ) {
                         Icon(
@@ -223,7 +238,7 @@ fun ProfileScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("Edit Profile", color = ChampagneGold)
+                        Text("Edit Profile", color = ChampagneGold, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -334,11 +349,17 @@ fun ProfileScreen(
 
     if (showEditDialog) {
         EditProfileDialog(
-            currentProfile = userProfile,
+            initialName = resolvedName,
+            initialUsername = resolvedUsername,
+            initialBio = userProfile?.bio.orEmpty(),
+            initialAvatarUrl = resolvedAvatar,
             onDismiss = { showEditDialog = false },
-            onSave = { name, username, bio, avatarUri ->
-                onUpdateProfile(name, username, bio, avatarUri) {
-                    showEditDialog = false
+            onSave = { name, username, bio, avatarUri, onDone ->
+                onUpdateProfile(name, username, bio, avatarUri) { result ->
+                    onDone(result)
+                    if (result.isSuccess) {
+                        showEditDialog = false
+                    }
                 }
             }
         )
@@ -359,37 +380,43 @@ fun ProfileScreen(
 
 @Composable
 private fun EditProfileDialog(
-    currentProfile: UserProfile?,
+    initialName: String,
+    initialUsername: String,
+    initialBio: String,
+    initialAvatarUrl: String,
     onDismiss: () -> Unit,
-    onSave: (name: String, username: String, bio: String, avatarUri: Uri?) -> Unit
+    onSave: (name: String, username: String, bio: String, avatarUri: Uri?, onDone: (Result<Unit>) -> Unit) -> Unit
 ) {
-    var fullName by remember(currentProfile) { mutableStateOf(currentProfile?.fullName.orEmpty()) }
-    var username by remember(currentProfile) { mutableStateOf(currentProfile?.username.orEmpty()) }
-    var bio by remember(currentProfile) { mutableStateOf(currentProfile?.bio.orEmpty()) }
+    var fullName by remember { mutableStateOf(initialName) }
+    var username by remember { mutableStateOf(initialUsername) }
+    var bio by remember { mutableStateOf(initialBio) }
     var pickedAvatarUri by remember { mutableStateOf<Uri?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) pickedAvatarUri = uri
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         containerColor = ObsidianSurface,
         titleContentColor = IvoryText,
         title = { Text("Edit Profile", style = MaterialTheme.typography.headlineLarge) },
         text = {
             Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .clickable {
+                        .clickable(enabled = !isSaving) {
                             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         }
                 ) {
                     VesperAvatar(
-                        avatarUrl = pickedAvatarUri?.toString() ?: currentProfile?.avatarUrl.orEmpty(),
+                        avatarUrl = pickedAvatarUri?.toString() ?: initialAvatarUrl,
                         fallbackName = fullName.ifBlank { "V" },
                         size = 76.dp,
                         hasActiveStoryRing = true
@@ -400,27 +427,75 @@ private fun EditProfileDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color = ChampagneGold
                 )
-                VesperTextField(value = fullName, onValueChange = { fullName = it }, label = "Full Name")
-                VesperTextField(value = username, onValueChange = { username = it }, label = "Username")
+                VesperTextField(
+                    value = fullName,
+                    onValueChange = {
+                        fullName = it
+                        errorText = null
+                    },
+                    label = "Full Name",
+                    modifier = Modifier.testTag("edit_profile_name_input")
+                )
+                VesperTextField(
+                    value = username,
+                    onValueChange = {
+                        username = it
+                        errorText = null
+                    },
+                    label = "Username",
+                    modifier = Modifier.testTag("edit_profile_username_input")
+                )
                 VesperTextField(
                     value = bio,
                     onValueChange = { bio = it },
                     label = "Bio",
                     singleLine = false,
-                    maxLines = 3
+                    maxLines = 3,
+                    modifier = Modifier.testTag("edit_profile_bio_input")
                 )
+
+                if (errorText != null) {
+                    Text(
+                        text = errorText.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = RubyError
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSave(fullName, username, bio, pickedAvatarUri) },
-                colors = ButtonDefaults.buttonColors(containerColor = ChampagneGold, contentColor = ObsidianVoid)
+                enabled = !isSaving,
+                onClick = {
+                    if (fullName.isBlank()) {
+                        errorText = "Full Name cannot be empty."
+                        return@Button
+                    }
+                    errorText = null
+                    isSaving = true
+                    onSave(fullName, username, bio, pickedAvatarUri) { res ->
+                        isSaving = false
+                        res.onFailure { err ->
+                            errorText = err.localizedMessage ?: "Unable to save profile."
+                        }
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = ChampagneGold, contentColor = ObsidianVoid),
+                modifier = Modifier.testTag("edit_profile_save_button")
             ) {
-                Text("Save", fontWeight = FontWeight.Bold)
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = ObsidianVoid
+                    )
+                } else {
+                    Text("Save", fontWeight = FontWeight.Bold)
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(enabled = !isSaving, onClick = onDismiss) {
                 Text("Cancel", color = MutedSilver)
             }
         }

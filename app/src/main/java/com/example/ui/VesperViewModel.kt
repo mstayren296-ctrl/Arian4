@@ -65,6 +65,20 @@ class VesperViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
+    init {
+        viewModelScope.launch {
+            val authUser = com.example.data.FirebaseBootstrap.auth.currentUser
+            if (authUser != null && authUser.uid == currentUserId) {
+                repository.ensureUserProfileExists(
+                    uid = currentUserId,
+                    fallbackFullName = authUser.displayName ?: "",
+                    fallbackEmail = authUser.email ?: "",
+                    fallbackAvatarUrl = authUser.photoUrl?.toString() ?: ""
+                )
+            }
+        }
+    }
+
     val storiesState: StateFlow<UiState<List<StoryItem>>> = repository.observeActiveStories()
         .toUiState("stories")
 
@@ -161,12 +175,14 @@ class VesperViewModel(
         }
     }
 
-    fun sendComment(postId: String, text: String) {
+    fun sendComment(postId: String, text: String, onResult: (Result<Unit>) -> Unit = {}) {
         val profile = currentResolvedProfile()
         viewModelScope.launch {
-            repository.addComment(postId, profile, text).onFailure { err ->
+            val res = repository.addComment(postId, profile, text)
+            res.onFailure { err ->
                 _actionMessage.value = err.localizedMessage ?: "Unable to post comment."
             }
+            onResult(res)
         }
     }
 
@@ -200,20 +216,22 @@ class VesperViewModel(
         _cartItems.value = current
     }
 
-    fun checkoutBag(shippingAddress: String, onSuccess: (orderId: String) -> Unit) {
+    fun checkoutBag(shippingAddress: String, onResult: (Result<String>) -> Unit) {
         val items = _cartItems.value
-        if (items.isEmpty()) return
+        if (items.isEmpty()) {
+            onResult(Result.failure(IllegalStateException("Your shopping bag is empty.")))
+            return
+        }
         val profile = currentResolvedProfile()
         viewModelScope.launch {
-            repository.placeOrder(profile, shippingAddress, items)
-                .onSuccess { orderId ->
-                    _cartItems.value = emptyList()
-                    _actionMessage.value = "Order confirmed (#${orderId.take(6).uppercase()})."
-                    onSuccess(orderId)
-                }
-                .onFailure { err ->
-                    _actionMessage.value = err.localizedMessage ?: "Order checkout failed."
-                }
+            val res = repository.placeOrder(profile, shippingAddress, items)
+            res.onSuccess { orderId ->
+                _cartItems.value = emptyList()
+                _actionMessage.value = "Order confirmed (#${orderId.take(6).uppercase()})."
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Order checkout failed."
+            }
+            onResult(res)
         }
     }
 
@@ -308,7 +326,7 @@ class VesperViewModel(
         username: String,
         bio: String,
         newAvatarUri: Uri?,
-        onDone: () -> Unit
+        onResult: (Result<Unit>) -> Unit
     ) {
         viewModelScope.launch {
             var avatarUrl: String? = null
@@ -320,19 +338,20 @@ class VesperViewModel(
                     onProgress = {}
                 )
                 res.onFailure { err ->
-                    _actionMessage.value = err.localizedMessage ?: "Avatar upload failed."
+                    val msg = err.localizedMessage ?: "Avatar upload failed."
+                    _actionMessage.value = msg
+                    onResult(Result.failure(err))
                     return@launch
                 }
                 avatarUrl = res.getOrNull()?.secureUrl
             }
-            repository.updateUserProfile(currentUserId, fullName, username, bio, avatarUrl)
-                .onSuccess {
-                    _actionMessage.value = "Profile updated."
-                    onDone()
-                }
-                .onFailure { err ->
-                    _actionMessage.value = err.localizedMessage ?: "Failed to update profile."
-                }
+            val updateRes = repository.updateUserProfile(currentUserId, fullName, username, bio, avatarUrl)
+            updateRes.onSuccess {
+                _actionMessage.value = "Profile updated."
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to update profile."
+            }
+            onResult(updateRes)
         }
     }
 

@@ -63,10 +63,12 @@ import com.example.ui.theme.RubyError
 fun CommentsBottomSheet(
     commentsState: UiState<List<CommentItem>>,
     onDismiss: () -> Unit,
-    onSendComment: (String) -> Unit
+    onSendComment: (String, (Result<Unit>) -> Unit) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var commentDraft by remember { mutableStateOf("") }
+    var isSending by remember { mutableStateOf(false) }
+    var sendError by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -173,6 +175,15 @@ fun CommentsBottomSheet(
                 }
             }
 
+            if (sendError != null) {
+                Text(
+                    text = sendError.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = RubyError,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+
             HorizontalDivider(color = GlassBorder)
             Row(
                 modifier = Modifier
@@ -182,7 +193,10 @@ fun CommentsBottomSheet(
             ) {
                 OutlinedTextField(
                     value = commentDraft,
-                    onValueChange = { commentDraft = it },
+                    onValueChange = {
+                        commentDraft = it
+                        sendError = null
+                    },
                     placeholder = { Text("Add a private note...", color = MutedSilver) },
                     singleLine = true,
                     shape = RoundedCornerShape(22.dp),
@@ -200,11 +214,20 @@ fun CommentsBottomSheet(
                 )
                 Spacer(Modifier.width(10.dp))
                 IconButton(
+                    enabled = !isSending && commentDraft.isNotBlank(),
                     onClick = {
                         val trimmed = commentDraft.trim()
                         if (trimmed.isNotEmpty()) {
-                            onSendComment(trimmed)
-                            commentDraft = ""
+                            isSending = true
+                            sendError = null
+                            onSendComment(trimmed) { res ->
+                                isSending = false
+                                res.onSuccess {
+                                    commentDraft = ""
+                                }.onFailure { err ->
+                                    sendError = err.localizedMessage ?: "Failed to post comment."
+                                }
+                            }
                         }
                     },
                     modifier = Modifier
@@ -214,11 +237,19 @@ fun CommentsBottomSheet(
                         .border(1.dp, ChampagneGold, CircleShape)
                         .testTag("send_comment_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send comment",
-                        tint = ObsidianVoid
-                    )
+                    if (isSending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = ObsidianVoid
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send comment",
+                            tint = ObsidianVoid
+                        )
+                    }
                 }
             }
         }

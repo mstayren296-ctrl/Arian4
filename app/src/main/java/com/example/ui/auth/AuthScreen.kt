@@ -102,6 +102,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -109,12 +110,12 @@ private const val TAG = "VesperAuth"
 
 @Composable
 fun AuthScreen(
+    authScope: CoroutineScope,
     uploadPreset: String,
     googleWebClientId: String,
     onSaveSettings: (preset: String, webClientId: String) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val repository = remember { VesperRepository() }
 
     var isSignUpMode by remember { mutableStateOf(false) }
@@ -402,7 +403,7 @@ fun AuthScreen(
                                 return@ShimmeringLuxuryButton
                             }
                             isLoading = true
-                            scope.launch {
+                            authScope.launch {
                                 try {
                                     val auth = FirebaseBootstrap.auth
                                     if (isSignUpMode) {
@@ -468,7 +469,7 @@ fun AuthScreen(
                                 return@OutlinedButton
                             }
                             isLoading = true
-                            scope.launch {
+                            authScope.launch {
                                 val res = signInWithGoogleCredentialManager(context, googleWebClientId, repository)
                                 isLoading = false
                                 res.onFailure { err ->

@@ -428,11 +428,12 @@ fun AnimatedBagDrawerOverlay(
     totalPrice: Double,
     onDismiss: () -> Unit,
     onUpdateQuantity: (productId: String, delta: Int) -> Unit,
-    onPlaceOrder: (shippingAddress: String, onSuccess: (String) -> Unit) -> Unit
+    onPlaceOrder: (shippingAddress: String, onResult: (Result<String>) -> Unit) -> Unit
 ) {
     var shippingAddress by remember { mutableStateOf("") }
     var confirmedOrderId by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
+    var checkoutError by remember { mutableStateOf<String?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -676,15 +677,28 @@ fun AnimatedBagDrawerOverlay(
                             )
                         }
                         Spacer(Modifier.height(12.dp))
+                        if (checkoutError != null) {
+                            Text(
+                                text = checkoutError.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = RubyError
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
                         ShimmeringLuxuryButton(
                             text = "Complete Order",
                             enabled = shippingAddress.isNotBlank(),
                             isLoading = isSubmitting,
                             onClick = {
+                                checkoutError = null
                                 isSubmitting = true
-                                onPlaceOrder(shippingAddress) { orderId ->
+                                onPlaceOrder(shippingAddress) { res ->
                                     isSubmitting = false
-                                    confirmedOrderId = orderId
+                                    res.onSuccess { orderId ->
+                                        confirmedOrderId = orderId
+                                    }.onFailure { err ->
+                                        checkoutError = err.localizedMessage ?: "Checkout failed."
+                                    }
                                 }
                             },
                             testTag = "complete_checkout_button",
