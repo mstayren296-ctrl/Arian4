@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.media.PreparedMediaFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
@@ -30,10 +31,30 @@ class ImageKitUploader(context: Context) {
     private val appContext = context.applicationContext
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(180, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
+        .connectTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.MINUTES)
+        .readTimeout(15, TimeUnit.MINUTES)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
         .build()
+
+    suspend fun uploadPreparedMedia(
+        prepared: PreparedMediaFile,
+        folder: String,
+        onProgress: (Float) -> Unit
+    ): Result<ImageKitUploadResult> {
+        val localFile = prepared.file
+        if (localFile != null) {
+            return uploadPreparedFile(
+                file = localFile,
+                mimeType = prepared.mimeType,
+                folder = folder,
+                onProgress = onProgress
+            )
+        }
+        val uri = prepared.sourceUri
+            ?: return Result.failure(IllegalStateException("Missing media source for upload."))
+        return uploadMedia(uri = uri, folder = folder, onProgress = onProgress)
+    }
 
     suspend fun uploadMedia(
         uri: Uri,
@@ -55,7 +76,7 @@ class ImageKitUploader(context: Context) {
                     val inputStream = resolver.openInputStream(uri)
                         ?: throw IOException("Unable to read selected file from device.")
                     inputStream.use { stream ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        val buffer = ByteArray(64 * 1024)
                         var uploaded = 0L
                         var read: Int
                         onProgress(0.02f)
@@ -99,7 +120,7 @@ class ImageKitUploader(context: Context) {
 
                 override fun writeTo(sink: BufferedSink) {
                     file.inputStream().use { stream ->
-                        val buffer = ByteArray(32 * 1024)
+                        val buffer = ByteArray(64 * 1024)
                         var uploaded = 0L
                         var read: Int
                         onProgress(0.02f)
@@ -164,17 +185,17 @@ class ImageKitUploader(context: Context) {
         val normalizedFolder = folder.trim().let { raw ->
             if (raw.isBlank()) "" else if (raw.startsWith("/")) raw else "/$raw"
         }
+        val safeFileName = fileName.ifBlank { "vesper_${System.currentTimeMillis()}.mp4" }
 
         val bodyBuilder = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
-            .addFormDataPart("fileName", fileName.ifBlank { "vesper_${System.currentTimeMillis()}.mp4" })
+            .addFormDataPart("fileName", safeFileName)
             .addFormDataPart("useUniqueFileName", "true")
-            .addFormDataPart("responseFields", "thumbnailUrl")
 
         if (normalizedFolder.isNotBlank()) {
             bodyBuilder.addFormDataPart("folder", normalizedFolder)
         }
-        bodyBuilder.addFormDataPart("file", fileName, fileRequestBody)
+        bodyBuilder.addFormDataPart("file", safeFileName, fileRequestBody)
 
         val request = Request.Builder()
             .url(config.uploadEndpoint)
@@ -185,12 +206,14 @@ class ImageKitUploader(context: Context) {
         client.newCall(request).execute().use { response ->
             val rawBody = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                val rawErr = runCatching {
-                    JSONObject(rawBody).optString("message")
+                val parsedErr = runCatching {
+                    val errJson = JSONObject(rawBody)
+                    val msg = errJson.optString("message")
+                    val help = errJson.optString("help")
+                    listOf(msg, help).filter { it.isNotBlank() }.joinToString(" — ")
                 }.getOrNull()?.takeIf { it.isNotBlank() }
 
-                val friendlyMsg = rawErr?.takeIf { it.isNotBlank() }
-                    ?: "Media upload failed (HTTP ${response.code})."
+                val friendlyMsg = parsedErr ?: "Media upload failed (HTTP ${response.code})."
                 return Result.failure(IllegalStateException(friendlyMsg))
             }
 
@@ -242,8 +265,14 @@ class ImageKitUploader(context: Context) {
             if (cursor.moveToFirst()) {
                 val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
                 if (idx >= 0 && !cursor.isNull(idx)) {
-                    return cursor.getLong(idx)
+                    val size = cursor.getLong(idx)
+                    if (size > 0L) return size
                 }
+            }
+        }
+        runCatching {
+            resolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                if (afd.length > 0L) return afd.length
             }
         }
         return -1L

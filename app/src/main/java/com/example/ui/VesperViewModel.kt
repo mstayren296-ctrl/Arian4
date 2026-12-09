@@ -429,9 +429,8 @@ class VesperViewModel(
                     UploadTargetType.SHOP_PRODUCT -> "vesper/products"
                 }
 
-                val uploadResult = uploader.uploadPreparedFile(
-                    file = prepared.file,
-                    mimeType = prepared.mimeType,
+                val uploadResult = uploader.uploadPreparedMedia(
+                    prepared = prepared,
                     folder = folder,
                     onProgress = { progress ->
                         _uploadStatus.value = UploadStatus.UploadingMedia(progress, uploadDetail)
@@ -491,7 +490,7 @@ class VesperViewModel(
                         )
                     }
             } finally {
-                runCatching { prepared.file.delete() }
+                runCatching { prepared.file?.delete() }
             }
         }
     }

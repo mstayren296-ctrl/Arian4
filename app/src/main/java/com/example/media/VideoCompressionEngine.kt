@@ -31,7 +31,8 @@ import kotlin.coroutines.resume
 import kotlin.math.min
 
 data class PreparedMediaFile(
-    val file: File,
+    val file: File?,
+    val sourceUri: Uri?,
     val mimeType: String,
     val originalBytes: Long,
     val finalBytes: Long,
@@ -48,36 +49,77 @@ class VideoCompressionEngine(context: Context) {
         onCompressionProgress: (Float, String) -> Unit
     ): Result<PreparedMediaFile> {
         val isVideo = isVideoHint ?: detectIsVideo(uri)
+        val resolver = appContext.contentResolver
+        val detectedMime = resolver.getType(uri).orEmpty()
+        val resolvedMime = when {
+            isVideo && detectedMime.startsWith("video/") -> detectedMime
+            isVideo -> "video/mp4"
+            detectedMime.startsWith("image/") -> detectedMime
+            else -> "image/jpeg"
+        }
+
+        val knownBytes = resolveUriSizeBytes(uri)
+        if (knownBytes > MAX_UPLOAD_BYTES) {
+            return Result.failure(
+                IllegalStateException(
+                    "Selected file (${formatMb(knownBytes)}) exceeds the 2 GB maximum limit."
+                )
+            )
+        }
+
         if (!isVideo) {
+            if (knownBytes > 0L) {
+                return Result.success(
+                    PreparedMediaFile(
+                        file = null,
+                        sourceUri = uri,
+                        mimeType = resolvedMime,
+                        originalBytes = knownBytes,
+                        finalBytes = knownBytes,
+                        wasCompressed = false,
+                        isVideo = false
+                    )
+                )
+            }
             return copyUriToCacheFile(uri, isVideo = false)
         }
 
-        val stagedOriginal = copyUriToCacheFile(uri, isVideo = true).getOrElse { err ->
-            return Result.failure(err)
+        if (knownBytes in 1L..PASS_THROUGH_MAX_BYTES) {
+            return Result.success(
+                PreparedMediaFile(
+                    file = null,
+                    sourceUri = uri,
+                    mimeType = resolvedMime,
+                    originalBytes = knownBytes,
+                    finalBytes = knownBytes,
+                    wasCompressed = false,
+                    isVideo = true
+                )
+            )
         }
 
-        val originalSize = stagedOriginal.originalBytes
-        if (originalSize in 1L..PASS_THROUGH_MAX_BYTES) {
-            // Already within the 10-15 MB sweet spot (<= 14.2 MB)
-            return Result.success(stagedOriginal)
-        }
-
-        val durationMs = extractDurationMs(stagedOriginal.file)
+        val durationMs = extractDurationMs(uri)
         val durationSec = (durationMs / 1000.0).coerceAtLeast(3.0)
-        // Target ~12.2 MB total MP4 file (comfortably in the 10-15 MB range)
-        val totalTargetBits = TARGET_COMPRESSED_BYTES * 8.0
-        val audioBitrate = 96_000.0
+        // Keep short/medium videos around 12.2 MB, and very long large videos well under 95 MB
+        val targetBytes = if (durationSec > 600.0) LONG_VIDEO_TARGET_BYTES else TARGET_COMPRESSED_BYTES
+        val audioBitrate = if (durationSec > 900.0) 64_000.0 else 96_000.0
+        val minVideoBps = if (durationSec > 900.0) 260_000 else 450_000
+        val totalTargetBits = targetBytes * 8.0
         val calculatedVideoBps = ((totalTargetBits / durationSec) - audioBitrate).toInt()
-        val targetVideoBitrate = calculatedVideoBps.coerceIn(450_000, 2_800_000)
+        val targetVideoBitrate = calculatedVideoBps.coerceIn(minVideoBps, 2_800_000)
 
-        val (videoWidth, videoHeight) = extractDimensionsPx(stagedOriginal.file)
+        val (videoWidth, videoHeight) = extractDimensionsPx(uri)
         val shortSide = if (videoWidth > 0 && videoHeight > 0) min(videoWidth, videoHeight) else 720
-        val maxShortSide = if (durationSec > 120.0) 540 else 720
+        val maxShortSide = when {
+            durationSec > 900.0 -> 480
+            durationSec > 120.0 -> 540
+            else -> 720
+        }
         val clampedShort = shortSide.coerceAtMost(maxShortSide)
         val targetOutputHeight = if (videoWidth > 0 && videoHeight > videoWidth) {
             ((clampedShort.toDouble() * videoHeight.toDouble()) / videoWidth.toDouble())
                 .toInt()
-                .coerceIn(720, 1280)
+                .coerceIn(480, 1280)
         } else {
             clampedShort
         }
@@ -86,32 +128,30 @@ class VideoCompressionEngine(context: Context) {
         val outputFile = File(outDir, "vesper_opt_${System.currentTimeMillis()}.mp4")
         if (outputFile.exists()) outputFile.delete()
 
-        onCompressionProgress(
-            0.03f,
-            "Compressing ${formatMb(originalSize)} → 10–15 MB..."
-        )
+        val origLabel = if (knownBytes > 0L) formatMb(knownBytes) else "video"
+        onCompressionProgress(0.03f, "Optimizing $origLabel before upload...")
 
         val compressResult = runTransformerOnMain(
-            sourceUri = Uri.fromFile(stagedOriginal.file),
+            sourceUri = uri,
             outputFile = outputFile,
             targetVideoBitrate = targetVideoBitrate,
             targetOutputHeight = targetOutputHeight,
             onProgress = { progress ->
                 onCompressionProgress(
                     progress,
-                    "Compressing ${formatMb(originalSize)} → 10–15 MB (${(progress * 100).toInt()}%)"
+                    "Optimizing $origLabel (${(progress * 100).toInt()}%)"
                 )
             }
         )
 
         return if (compressResult.isSuccess && outputFile.exists() && outputFile.length() > 1024L) {
             val finalSize = outputFile.length()
-            stagedOriginal.file.delete()
             Result.success(
                 PreparedMediaFile(
                     file = outputFile,
+                    sourceUri = null,
                     mimeType = "video/mp4",
-                    originalBytes = originalSize,
+                    originalBytes = if (knownBytes > 0L) knownBytes else finalSize,
                     finalBytes = finalSize,
                     wasCompressed = true,
                     isVideo = true
@@ -119,17 +159,30 @@ class VideoCompressionEngine(context: Context) {
             )
         } else {
             val err = compressResult.exceptionOrNull()
-            Log.w(TAG, "Media3 compression fallback to staged original: ${err?.message}", err)
+            Log.w(TAG, "Media3 compression skipped; streaming original up to 2 GB: ${err?.message}", err)
             outputFile.delete()
-            if (originalSize <= MAX_FALLBACK_UPLOAD_BYTES) {
-                Result.success(stagedOriginal)
-            } else {
-                stagedOriginal.file.delete()
-                Result.failure(
-                    IllegalStateException(
-                        "Video compression failed (${err?.localizedMessage ?: "unsupported codec"}) and file exceeds 95 MB."
+            if (knownBytes in 1L..MAX_UPLOAD_BYTES) {
+                Result.success(
+                    PreparedMediaFile(
+                        file = null,
+                        sourceUri = uri,
+                        mimeType = resolvedMime,
+                        originalBytes = knownBytes,
+                        finalBytes = knownBytes,
+                        wasCompressed = false,
+                        isVideo = true
                     )
                 )
+            } else {
+                copyUriToCacheFile(uri, isVideo = true).also { copiedRes ->
+                    val copiedBytes = copiedRes.getOrNull()?.finalBytes ?: 0L
+                    if (copiedBytes > MAX_UPLOAD_BYTES) {
+                        copiedRes.getOrNull()?.file?.delete()
+                        return Result.failure(
+                            IllegalStateException("Selected video exceeds the 2 GB maximum upload size.")
+                        )
+                    }
+                }
             }
         }
     }
@@ -267,6 +320,7 @@ class VideoCompressionEngine(context: Context) {
             Result.success(
                 PreparedMediaFile(
                     file = outFile,
+                    sourceUri = null,
                     mimeType = mimeType,
                     originalBytes = size,
                     finalBytes = size,
@@ -277,6 +331,27 @@ class VideoCompressionEngine(context: Context) {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun resolveUriSizeBytes(uri: Uri): Long {
+        val resolver = appContext.contentResolver
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (idx >= 0 && !c.isNull(idx)) {
+                        val value = c.getLong(idx)
+                        if (value > 0L) return value
+                    }
+                }
+            }
+        }
+        runCatching {
+            resolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                if (afd.length > 0L) return afd.length
+            }
+        }
+        return -1L
     }
 
     private fun detectIsVideo(uri: Uri): Boolean {
@@ -292,17 +367,17 @@ class VideoCompressionEngine(context: Context) {
         return name.endsWith(".mp4") || name.endsWith(".mov") || name.endsWith(".mkv") || name.endsWith(".webm")
     }
 
-    private fun extractDurationMs(file: File): Long = runCatching {
+    private fun extractDurationMs(uri: Uri): Long = runCatching {
         val retriever = MediaMetadataRetriever()
-        retriever.setDataSource(file.absolutePath)
+        retriever.setDataSource(appContext, uri)
         val raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 10_000L
         retriever.release()
         raw
     }.getOrDefault(10_000L)
 
-    private fun extractDimensionsPx(file: File): Pair<Int, Int> = runCatching {
+    private fun extractDimensionsPx(uri: Uri): Pair<Int, Int> = runCatching {
         val retriever = MediaMetadataRetriever()
-        retriever.setDataSource(file.absolutePath)
+        retriever.setDataSource(appContext, uri)
         val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
         val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
         retriever.release()
@@ -311,13 +386,19 @@ class VideoCompressionEngine(context: Context) {
 
     companion object {
         private const val TAG = "VesperCompressor"
-        private const val PASS_THROUGH_MAX_BYTES = 14_500_000L // <= ~13.8 MB already fits 10-15 MB target
+        private const val PASS_THROUGH_MAX_BYTES = 14_500_000L // <= ~13.8 MB uploads directly
         private const val TARGET_COMPRESSED_BYTES = 12_200_000L // ~11.6 MB target output
-        private const val MAX_FALLBACK_UPLOAD_BYTES = 95_000_000L
+        private const val LONG_VIDEO_TARGET_BYTES = 45_000_000L // keep long videos well under 100 MB
+        const val MAX_UPLOAD_BYTES = 2L * 1024L * 1024L * 1024L // 2 GB limit
 
         fun formatMb(bytes: Long): String {
-            val mb = bytes.toDouble() / (1024.0 * 1024.0)
-            return "${"%.1f".format(mb)} MB"
+            return if (bytes >= 1024L * 1024L * 1024L) {
+                val gb = bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+                "${"%.2f".format(gb)} GB"
+            } else {
+                val mb = bytes.toDouble() / (1024.0 * 1024.0)
+                "${"%.1f".format(mb)} MB"
+            }
         }
     }
 }

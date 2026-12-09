@@ -361,7 +361,7 @@ fun UploadStudioModal(
                             color = IvoryText
                         )
                         Text(
-                            text = "Large videos auto-compress to 10–15 MB HD before upload",
+                            text = "Videos up to 2 GB supported • Auto-optimized before upload",
                             style = MaterialTheme.typography.labelSmall,
                             color = MutedSilver
                         )
