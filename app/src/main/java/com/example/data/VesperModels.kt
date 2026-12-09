@@ -102,6 +102,44 @@ data class OrderRecord(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class GroupRoom(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val topic: String = "",
+    val creatorId: String = "",
+    val creatorUsername: String = "",
+    val memberCount: Long = 1L,
+    val lastMessagePreview: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupMessage(
+    @DocumentId val id: String = "",
+    val groupId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderUsername: String = "",
+    val senderAvatarUrl: String = "",
+    val text: String = "",
+    val audioUrl: String = "",
+    val audioDurationSec: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+data class VoiceParticipant(
+    val uid: String = "",
+    val fullName: String = "",
+    val username: String = "",
+    val avatarUrl: String = "",
+    val isMuted: Boolean = false,
+    val speakingLevel: Float = 0f
+)
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>

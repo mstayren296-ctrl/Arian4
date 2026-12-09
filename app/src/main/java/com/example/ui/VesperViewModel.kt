@@ -4,9 +4,12 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.GroupVoiceEngine
 import com.example.data.CartEntry
 import com.example.data.CloudinaryUploader
 import com.example.data.CommentItem
+import com.example.data.GroupMessage
+import com.example.data.GroupRoom
 import com.example.data.OrderRecord
 import com.example.data.PostItem
 import com.example.data.ProductItem
@@ -15,6 +18,7 @@ import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.VesperRepository
 import com.example.data.VesperSettingsStore
+import com.example.data.VoiceParticipant
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -49,11 +53,18 @@ class VesperViewModel(
     private val repository: VesperRepository,
     private val uploader: CloudinaryUploader,
     private val settingsStore: VesperSettingsStore,
+    private val voiceEngine: GroupVoiceEngine,
     val currentUserId: String
 ) : ViewModel() {
 
     val uploadPreset: StateFlow<String> = settingsStore.uploadPresetFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), VesperSettingsStore.DEFAULT_UPLOAD_PRESET)
+
+    val cloudinaryApiKey: StateFlow<String> = settingsStore.cloudinaryApiKeyFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
+
+    val cloudinaryApiSecret: StateFlow<String> = settingsStore.cloudinaryApiSecretFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
 
     val googleWebClientId: StateFlow<String> = settingsStore.googleWebClientIdFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
@@ -100,6 +111,37 @@ class VesperViewModel(
 
     val ordersState: StateFlow<UiState<List<OrderRecord>>> = repository.observeUserOrders(currentUserId)
         .toUiState("orders")
+
+    // Groups & Live Voice Lounge
+    val groupsState: StateFlow<UiState<List<GroupRoom>>> = repository.observeGroups()
+        .toUiState("groups")
+
+    private val _selectedGroup = MutableStateFlow<GroupRoom?>(null)
+    val selectedGroup: StateFlow<GroupRoom?> = _selectedGroup.asStateFlow()
+
+    val groupMessagesState: StateFlow<UiState<List<GroupMessage>>> = _selectedGroup
+        .flatMapLatest { room ->
+            if (room == null) {
+                flowOf(UiState.Success(emptyList()))
+            } else {
+                repository.observeGroupMessages(room.id)
+                    .map<List<GroupMessage>, UiState<List<GroupMessage>>> { UiState.Success(it) }
+                    .catch { err ->
+                        val msg = unwrapOrThrowCancellation(err, "groupMessages")
+                        emit(UiState.Error(msg))
+                    }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(emptyList()))
+
+    val activeVoiceGroupId: StateFlow<String?> = voiceEngine.activeGroupId
+    val voiceParticipants: StateFlow<List<VoiceParticipant>> = voiceEngine.participants
+    val isVoiceMuted: StateFlow<Boolean> = voiceEngine.isMuted
+    val isSpeakerOn: StateFlow<Boolean> = voiceEngine.isSpeakerOn
+    val localSpeakingLevel: StateFlow<Float> = voiceEngine.localSpeakingLevel
+
+    private val _isRecordingVoiceNote = MutableStateFlow(false)
+    val isRecordingVoiceNote: StateFlow<Boolean> = _isRecordingVoiceNote.asStateFlow()
 
     private val _activeCommentPostId = MutableStateFlow<String?>(null)
     val activeCommentPostId: StateFlow<String?> = _activeCommentPostId.asStateFlow()
@@ -159,9 +201,15 @@ class VesperViewModel(
         _activeCommentPostId.value = null
     }
 
-    fun saveSettings(preset: String, webClientId: String) {
+    fun saveSettings(
+        preset: String,
+        apiKey: String,
+        apiSecret: String,
+        webClientId: String
+    ) {
         viewModelScope.launch {
             settingsStore.saveUploadPreset(preset)
+            settingsStore.saveCloudinaryCredentials(apiKey, apiSecret)
             settingsStore.saveGoogleWebClientId(webClientId)
             _actionMessage.value = "Cloud settings updated."
         }
@@ -192,6 +240,101 @@ class VesperViewModel(
             repository.markStoryViewed(story.id)
         }
     }
+
+    // Group Lounge Operations
+    fun openGroupRoom(room: GroupRoom) {
+        _selectedGroup.value = room
+    }
+
+    fun closeGroupRoom() {
+        _selectedGroup.value = null
+    }
+
+    fun createGroup(name: String, topic: String, onResult: (Result<String>) -> Unit) {
+        val profile = currentResolvedProfile()
+        viewModelScope.launch {
+            val res = repository.createGroup(profile, name, topic)
+            res.onSuccess { newId ->
+                _selectedGroup.value = GroupRoom(
+                    id = newId,
+                    name = name.trim(),
+                    topic = topic.trim().ifBlank { "Live Voice & Salon Chat" },
+                    creatorId = currentUserId,
+                    creatorUsername = profile.username
+                )
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to create group."
+            }
+            onResult(res)
+        }
+    }
+
+    fun sendGroupText(groupId: String, text: String, onResult: (Result<Unit>) -> Unit = {}) {
+        val profile = currentResolvedProfile()
+        viewModelScope.launch {
+            val res = repository.sendGroupMessage(groupId, profile, text)
+            res.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to send message."
+            }
+            onResult(res)
+        }
+    }
+
+    fun startVoiceNoteRecording(): Boolean {
+        val started = voiceEngine.startVoiceNoteRecording()
+        _isRecordingVoiceNote.value = started
+        if (!started) {
+            _actionMessage.value = "Unable to start microphone recording."
+        }
+        return started
+    }
+
+    fun cancelVoiceNoteRecording() {
+        voiceEngine.stopVoiceNoteRecording(discard = true)
+        _isRecordingVoiceNote.value = false
+    }
+
+    fun stopAndSendVoiceNote(groupId: String) {
+        val recorded = voiceEngine.stopVoiceNoteRecording(discard = false)
+        _isRecordingVoiceNote.value = false
+        if (recorded == null) {
+            _actionMessage.value = "Hold mic longer to record a voice message."
+            return
+        }
+        val (file, durationSec) = recorded
+        val profile = currentResolvedProfile()
+        viewModelScope.launch {
+            val uploadRes = uploader.uploadAudioFile(
+                file = file,
+                uploadPreset = uploadPreset.value,
+                folder = "vesper/voice_notes",
+                apiKey = cloudinaryApiKey.value,
+                apiSecret = cloudinaryApiSecret.value
+            )
+            file.delete()
+            uploadRes.onSuccess { result ->
+                repository.sendGroupMessage(
+                    groupId = groupId,
+                    user = profile,
+                    text = "",
+                    audioUrl = result.secureUrl,
+                    audioDurationSec = durationSec
+                ).onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Failed to send voice note."
+                }
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Voice note upload failed."
+            }
+        }
+    }
+
+    fun joinVoiceRoom(groupId: String) {
+        voiceEngine.joinVoiceRoom(groupId, currentUserId, currentResolvedProfile())
+    }
+
+    fun toggleVoiceMute() = voiceEngine.toggleMute()
+    fun toggleVoiceSpeaker() = voiceEngine.toggleSpeakerphone()
+    fun leaveVoiceRoom() = voiceEngine.leaveVoiceRoom()
 
     fun addToCart(product: ProductItem) {
         val current = _cartItems.value.toMutableList()
@@ -243,12 +386,19 @@ class VesperViewModel(
         productTitle: String,
         productPrice: Double?,
         productCategory: String,
-        presetOverride: String
+        presetOverride: String,
+        apiKeyOverride: String,
+        apiSecretOverride: String
     ) {
         viewModelScope.launch {
-            val activePreset = presetOverride.trim().ifBlank { uploadPreset.value }
+            val activePreset = presetOverride.trim()
             if (activePreset != uploadPreset.value) {
                 settingsStore.saveUploadPreset(activePreset)
+            }
+            val activeKey = apiKeyOverride.trim()
+            val activeSecret = apiSecretOverride.trim()
+            if (activeKey != cloudinaryApiKey.value || activeSecret != cloudinaryApiSecret.value) {
+                settingsStore.saveCloudinaryCredentials(activeKey, activeSecret)
             }
 
             _uploadStatus.value = UploadStatus.UploadingMedia(0.03f)
@@ -262,6 +412,8 @@ class VesperViewModel(
                 uri = mediaUri,
                 uploadPreset = activePreset,
                 folder = folder,
+                apiKey = activeKey,
+                apiSecret = activeSecret,
                 onProgress = { progress ->
                     _uploadStatus.value = UploadStatus.UploadingMedia(progress)
                 }
@@ -335,6 +487,8 @@ class VesperViewModel(
                     uri = newAvatarUri,
                     uploadPreset = uploadPreset.value,
                     folder = "vesper/avatars",
+                    apiKey = cloudinaryApiKey.value,
+                    apiSecret = cloudinaryApiSecret.value,
                     onProgress = {}
                 )
                 res.onFailure { err ->
@@ -353,6 +507,11 @@ class VesperViewModel(
             }
             onResult(updateRes)
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        voiceEngine.release()
     }
 
     private fun currentResolvedProfile(): UserProfile {

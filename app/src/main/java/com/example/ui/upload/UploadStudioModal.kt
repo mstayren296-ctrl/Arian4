@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.HistoryToggleOff
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.Storefront
@@ -47,6 +48,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -67,6 +70,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -93,6 +97,8 @@ import kotlinx.coroutines.delay
 fun UploadStudioModal(
     initialTargetType: UploadTargetType,
     currentPreset: String,
+    currentApiKey: String,
+    currentApiSecret: String,
     uploadStatus: UploadStatus,
     onDismiss: () -> Unit,
     onResetStatus: () -> Unit,
@@ -104,7 +110,9 @@ fun UploadStudioModal(
         productTitle: String,
         productPrice: Double?,
         productCategory: String,
-        presetOverride: String
+        presetOverride: String,
+        apiKeyOverride: String,
+        apiSecretOverride: String
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -121,7 +129,13 @@ fun UploadStudioModal(
     var productTitle by remember { mutableStateOf("") }
     var productPriceText by remember { mutableStateOf("") }
     var productCategory by remember { mutableStateOf("Atelier") }
+
+    var useSignedUpload by remember {
+        mutableStateOf(currentApiKey.isNotBlank() && currentApiSecret.isNotBlank())
+    }
     var presetInput by remember(currentPreset) { mutableStateOf(currentPreset) }
+    var apiKeyInput by remember(currentApiKey) { mutableStateOf(currentApiKey) }
+    var apiSecretInput by remember(currentApiSecret) { mutableStateOf(currentApiSecret) }
     var localError by remember { mutableStateOf<String?>(null) }
 
     val handlePickedUri: (Uri?, Boolean?) -> Unit = { uri, hintedVideo ->
@@ -138,21 +152,15 @@ fun UploadStudioModal(
 
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        handlePickedUri(uri, true)
-    }
+    ) { uri -> handlePickedUri(uri, true) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        handlePickedUri(uri, false)
-    }
+    ) { uri -> handlePickedUri(uri, false) }
 
     val documentPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        handlePickedUri(uri, null)
-    }
+    ) { uri -> handlePickedUri(uri, null) }
 
     LaunchedEffect(uploadStatus) {
         if (uploadStatus is UploadStatus.Success) {
@@ -244,7 +252,7 @@ fun UploadStudioModal(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(220.dp)
+                    .height(210.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(ObsidianElevated)
                     .border(
@@ -350,11 +358,7 @@ fun UploadStudioModal(
                         .height(48.dp)
                         .testTag("studio_pick_video_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Videocam,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Outlined.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Video", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
@@ -377,11 +381,7 @@ fun UploadStudioModal(
                         .height(48.dp)
                         .testTag("studio_pick_photo_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Image,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Photo", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
@@ -402,11 +402,7 @@ fun UploadStudioModal(
                         .height(48.dp)
                         .testTag("studio_browse_files_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.FolderOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Files", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
@@ -487,20 +483,93 @@ fun UploadStudioModal(
                 }
             }
 
-            VesperTextField(
-                value = presetInput,
-                onValueChange = { presetInput = it },
-                label = "Cloudinary Unsigned Upload Preset",
-                placeholder = "ml_default",
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudUpload,
-                        contentDescription = null,
-                        tint = ChampagneGold
+            // Cloudinary Auth Mode Switch (Unsigned Preset vs Signed API Key & Secret)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(ObsidianElevated)
+                    .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                    .clickable { useSignedUpload = !useSignedUpload }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (useSignedUpload) "Signed Upload (API Key + Secret)" else "Unsigned Upload Preset",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ChampagneGold
                     )
-                },
-                modifier = Modifier.testTag("studio_upload_preset_input")
-            )
+                    Text(
+                        text = if (useSignedUpload) "Works without creating an upload_preset" else "Toggle on if preset shows 'not found'",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedSilver
+                    )
+                }
+                Switch(
+                    checked = useSignedUpload,
+                    onCheckedChange = { useSignedUpload = it },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = ObsidianVoid,
+                        checkedTrackColor = ChampagneGold
+                    )
+                )
+            }
+
+            if (!useSignedUpload) {
+                VesperTextField(
+                    value = presetInput,
+                    onValueChange = { presetInput = it },
+                    label = "Cloudinary Unsigned Upload Preset",
+                    placeholder = "vesper_unsigned",
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudUpload,
+                            contentDescription = null,
+                            tint = ChampagneGold
+                        )
+                    },
+                    modifier = Modifier.testTag("studio_upload_preset_input")
+                )
+            } else {
+                VesperTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = "Cloudinary API Key",
+                    placeholder = "123456789012345",
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Key,
+                            contentDescription = null,
+                            tint = ChampagneGold
+                        )
+                    },
+                    modifier = Modifier.testTag("studio_api_key_input")
+                )
+                OutlinedTextField(
+                    value = apiSecretInput,
+                    onValueChange = { apiSecretInput = it },
+                    label = { Text("Cloudinary API Secret") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = ChampagneGold,
+                        unfocusedBorderColor = GlassBorder,
+                        focusedLabelColor = ChampagneGold,
+                        unfocusedLabelColor = MutedSilver,
+                        focusedTextColor = IvoryText,
+                        unfocusedTextColor = IvoryText,
+                        cursorColor = ChampagneGold,
+                        focusedContainerColor = ObsidianElevated.copy(alpha = 0.72f),
+                        unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.48f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("studio_api_secret_input")
+                )
+            }
 
             // Upload Progress / Error / Success Feedback
             AnimatedVisibility(visible = uploadStatus !is UploadStatus.Idle || localError != null) {
@@ -615,6 +684,10 @@ fun UploadStudioModal(
                         localError = "Please select a video or photo from your device first."
                         return@ShimmeringLuxuryButton
                     }
+                    if (useSignedUpload && (apiKeyInput.isBlank() || apiSecretInput.isBlank())) {
+                        localError = "Enter both Cloudinary API Key and API Secret for signed upload."
+                        return@ShimmeringLuxuryButton
+                    }
                     val parsedPrice = if (targetType == UploadTargetType.SHOP_PRODUCT) {
                         val p = productPriceText.toDoubleOrNull()
                         if (productTitle.isBlank() || p == null || p <= 0.0) {
@@ -632,7 +705,9 @@ fun UploadStudioModal(
                         productTitle,
                         parsedPrice,
                         productCategory,
-                        presetInput
+                        if (useSignedUpload) "" else presetInput,
+                        if (useSignedUpload) apiKeyInput else "",
+                        if (useSignedUpload) apiSecretInput else ""
                     )
                 },
                 testTag = "studio_publish_button",

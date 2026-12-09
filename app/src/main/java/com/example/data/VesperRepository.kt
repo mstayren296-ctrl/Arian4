@@ -409,4 +409,105 @@ class VesperRepository(
         handleFirestoreError(e, OperationType.CREATE, "orders")
         Result.failure(e)
     }
+
+    fun observeGroups(): Flow<List<GroupRoom>> =
+        db.collection("groups")
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    GroupRoom::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+
+    suspend fun createGroup(
+        user: UserProfile,
+        name: String,
+        topic: String
+    ): Result<String> = try {
+        val uid = requireUid()
+        val cleanName = name.trim()
+        require(cleanName.isNotBlank()) { "Group name is required." }
+        val ref = db.collection("groups").document()
+        val payload = hashMapOf<String, Any>(
+            "name" to cleanName,
+            "topic" to topic.trim().ifBlank { "Live Voice & Salon Chat" },
+            "creatorId" to uid,
+            "creatorUsername" to user.username.ifBlank { "member" },
+            "memberCount" to 1L,
+            "lastMessagePreview" to "Group created by @${user.username.ifBlank { "member" }}",
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        ref.set(payload).await()
+        Result.success(ref.id)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "groups")
+        Result.failure(e)
+    }
+
+    fun observeGroupMessages(groupId: String): Flow<List<GroupMessage>> =
+        db.collection("groups").document(groupId)
+            .collection("messages")
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    GroupMessage::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+
+    suspend fun sendGroupMessage(
+        groupId: String,
+        user: UserProfile,
+        text: String,
+        audioUrl: String = "",
+        audioDurationSec: Int = 0
+    ): Result<Unit> = try {
+        val uid = requireUid()
+        val cleanText = text.trim()
+        require(cleanText.isNotBlank() || audioUrl.isNotBlank()) {
+            "Enter a message or record a voice note."
+        }
+        val groupRef = db.collection("groups").document(groupId)
+        val msgRef = groupRef.collection("messages").document()
+        val batch = db.batch()
+        batch.set(
+            msgRef,
+            hashMapOf<String, Any>(
+                "groupId" to groupId,
+                "senderId" to uid,
+                "senderName" to user.fullName.ifBlank { user.username },
+                "senderUsername" to user.username.ifBlank { "member" },
+                "senderAvatarUrl" to user.avatarUrl,
+                "text" to cleanText,
+                "audioUrl" to audioUrl,
+                "audioDurationSec" to audioDurationSec,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+        val preview = if (audioUrl.isNotBlank()) {
+            "@${user.username.ifBlank { "member" }} sent a voice note (${audioDurationSec}s)"
+        } else {
+            "@${user.username.ifBlank { "member" }}: $cleanText"
+        }
+        batch.update(
+            groupRef,
+            mapOf(
+                "lastMessagePreview" to preview,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.commit().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.WRITE, "groups/$groupId/messages")
+        Result.failure(e)
+    }
 }

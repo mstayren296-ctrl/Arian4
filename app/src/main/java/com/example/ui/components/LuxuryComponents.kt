@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -15,7 +14,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -31,20 +29,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -61,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -70,6 +72,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -99,9 +102,9 @@ fun FrostedGlassCard(
     shape: Shape = RoundedCornerShape(24.dp),
     borderBrush: Brush = Brush.linearGradient(
         listOf(
-            Color.White.copy(alpha = 0.24f),
-            ChampagneGold.copy(alpha = 0.16f),
-            Color.White.copy(alpha = 0.08f)
+            Color.White.copy(alpha = 0.28f),
+            ChampagneGold.copy(alpha = 0.20f),
+            IridescentViolet.copy(alpha = 0.14f)
         )
     ),
     contentPadding: PaddingValues = PaddingValues(20.dp),
@@ -120,7 +123,7 @@ fun FrostedGlassCard(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = 0.06f),
+                            Color.White.copy(alpha = 0.08f),
                             Color.Transparent
                         )
                     )
@@ -144,7 +147,7 @@ fun ShimmeringLuxuryButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.96f else 1f,
+        targetValue = if (isPressed && enabled) 0.95f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -154,13 +157,22 @@ fun ShimmeringLuxuryButton(
 
     val infiniteTransition = rememberInfiniteTransition(label = "shimmer_btn")
     val shimmerOffset by infiniteTransition.animateFloat(
-        initialValue = -300f,
-        targetValue = 900f,
+        initialValue = -320f,
+        targetValue = 960f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = LinearEasing),
+            animation = tween(durationMillis = 2200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "shimmer_x"
+    )
+    val glowPulse by infiniteTransition.animateFloat(
+        initialValue = 0.22f,
+        targetValue = 0.48f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "glow_pulse"
     )
 
     val taggedModifier = if (testTag != null) modifier.testTag(testTag) else modifier
@@ -169,26 +181,46 @@ fun ShimmeringLuxuryButton(
         onClick = onClick,
         enabled = enabled && !isLoading,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
-            disabledContainerColor = ObsidianElevated.copy(alpha = 0.6f),
+            disabledContainerColor = ObsidianElevated.copy(alpha = 0.65f),
             contentColor = ObsidianVoid,
             disabledContentColor = MutedSilver
         ),
         contentPadding = PaddingValues(0.dp),
         modifier = taggedModifier
             .scale(scale)
-            .height(54.dp)
+            .drawBehind {
+                if (enabled) {
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                ChampagneGold.copy(alpha = glowPulse),
+                                RoseSilk.copy(alpha = glowPulse * 0.85f),
+                                IridescentViolet.copy(alpha = glowPulse * 0.65f)
+                            )
+                        ),
+                        topLeft = Offset(-4.dp.toPx(), -3.dp.toPx()),
+                        size = androidx.compose.ui.geometry.Size(
+                            width = size.width + 8.dp.toPx(),
+                            height = size.height + 6.dp.toPx()
+                        ),
+                        cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+                    )
+                }
+            }
+            .height(56.dp)
             .border(
-                width = 1.dp,
+                width = 1.25.dp,
                 brush = Brush.linearGradient(
                     listOf(
-                        ChampagneGoldBright.copy(alpha = if (enabled) 0.85f else 0.25f),
-                        RoseSilk.copy(alpha = if (enabled) 0.65f else 0.15f)
+                        Color.White.copy(alpha = if (enabled) 0.75f else 0.15f),
+                        ChampagneGoldBright.copy(alpha = if (enabled) 0.9f else 0.25f),
+                        RoseSilk.copy(alpha = if (enabled) 0.7f else 0.15f)
                     )
                 ),
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(20.dp)
             )
     ) {
         Box(
@@ -197,21 +229,35 @@ fun ShimmeringLuxuryButton(
                 .background(
                     brush = if (enabled) {
                         Brush.linearGradient(
-                            colors = listOf(AmberGlow, ChampagneGoldBright, ChampagneGold),
-                            start = Offset(shimmerOffset - 220f, 0f),
-                            end = Offset(shimmerOffset + 220f, 120f)
+                            colors = listOf(
+                                AmberGlow,
+                                ChampagneGoldBright,
+                                ChampagneGold,
+                                RoseSilk.copy(alpha = 0.92f)
+                            ),
+                            start = Offset(shimmerOffset - 260f, 0f),
+                            end = Offset(shimmerOffset + 260f, 160f)
                         )
                     } else {
                         Brush.linearGradient(listOf(ObsidianElevated, ObsidianSurface))
                     },
-                    shape = RoundedCornerShape(18.dp)
+                    shape = RoundedCornerShape(20.dp)
+                )
+                .background(
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (enabled) 0.22f else 0.03f),
+                            Color.Transparent
+                        )
+                    ),
+                    shape = RoundedCornerShape(20.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
             if (isLoading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(22.dp),
-                    strokeWidth = 2.2.dp,
+                    strokeWidth = 2.4.dp,
                     color = ObsidianVoid
                 )
             } else {
@@ -225,13 +271,13 @@ fun ShimmeringLuxuryButton(
                             imageVector = icon,
                             contentDescription = null,
                             tint = if (enabled) ObsidianVoid else MutedSilver,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                     }
                     Text(
                         text = text,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                         color = if (enabled) ObsidianVoid else MutedSilver,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -239,6 +285,108 @@ fun ShimmeringLuxuryButton(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun PremiumGlassIconButton(
+    onClick: () -> Unit,
+    icon: ImageVector,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    isActive: Boolean = false,
+    tint: Color = ChampagneGold,
+    size: Dp = 48.dp,
+    testTag: String? = null
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "glass_icon_scale"
+    )
+    val baseMod = if (testTag != null) modifier.testTag(testTag) else modifier
+
+    IconButton(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        modifier = baseMod
+            .size(size)
+            .scale(scale)
+            .drawBehind {
+                if (isActive) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(tint.copy(alpha = 0.35f), Color.Transparent)
+                        ),
+                        radius = this.size.maxDimension * 0.72f
+                    )
+                }
+            }
+            .clip(CircleShape)
+            .background(
+                if (isActive) {
+                    Brush.linearGradient(
+                        listOf(tint.copy(alpha = 0.24f), RoseSilk.copy(alpha = 0.16f))
+                    )
+                } else {
+                    Brush.linearGradient(listOf(ObsidianElevated, ObsidianSurface))
+                }
+            )
+            .border(
+                width = 1.dp,
+                brush = if (isActive) LuxuryGradientBrush else Brush.linearGradient(listOf(GlassBorder, GlassBorder)),
+                shape = CircleShape
+            )
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
+fun AnimatedVoiceOrb(
+    avatarUrl: String,
+    fallbackName: String,
+    speakingLevel: Float,
+    isMuted: Boolean,
+    size: Dp = 64.dp,
+    modifier: Modifier = Modifier
+) {
+    val animatedLevel by animateFloatAsState(
+        targetValue = if (isMuted) 0f else speakingLevel.coerceIn(0f, 1f),
+        animationSpec = tween(140),
+        label = "voice_orb_level"
+    )
+
+    Box(
+        modifier = modifier.size(size + 18.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!isMuted && animatedLevel > 0.05f) {
+            Box(
+                modifier = Modifier
+                    .size(size + (18.dp * animatedLevel))
+                    .clip(CircleShape)
+                    .border(
+                        width = 2.dp,
+                        brush = LuxuryGradientBrush,
+                        shape = CircleShape
+                    )
+                    .background(ChampagneGold.copy(alpha = 0.14f * animatedLevel))
+            )
+        }
+        VesperAvatar(
+            avatarUrl = avatarUrl,
+            fallbackName = fallbackName,
+            size = size,
+            hasActiveStoryRing = !isMuted && animatedLevel > 0.08f
+        )
     }
 }
 
@@ -500,12 +648,16 @@ fun VesperTextField(
 @Composable
 fun CloudSettingsDialog(
     currentPreset: String,
+    currentApiKey: String = "",
+    currentApiSecret: String = "",
     currentWebClientId: String,
     onDismiss: () -> Unit,
-    onSave: (preset: String, webClientId: String) -> Unit
+    onSave: (preset: String, apiKey: String, apiSecret: String, webClientId: String) -> Unit
 ) {
-    var presetInput by remember(currentPreset) { mutableStateOf(currentPreset) }
-    var webClientInput by remember(currentWebClientId) { mutableStateOf(currentWebClientId) }
+    var presetInput by remember { mutableStateOf(currentPreset) }
+    var apiKeyInput by remember { mutableStateOf(currentApiKey) }
+    var apiSecretInput by remember { mutableStateOf(currentApiSecret) }
+    var webClientInput by remember { mutableStateOf(currentWebClientId) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -526,17 +678,20 @@ fun CloudSettingsDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text(
-                    text = "Cloudinary Cloud: ${VesperSettingsStore.CLOUDINARY_CLOUD_NAME}. Set your unsigned upload_preset name below so media uploads stream straight to your account.",
+                    text = "Cloud: ${VesperSettingsStore.CLOUDINARY_CLOUD_NAME}. Enter an Unsigned Upload Preset OR enter your Cloudinary API Key + Secret for signed uploads (no preset needed).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MutedSilver
                 )
                 VesperTextField(
                     value = presetInput,
                     onValueChange = { presetInput = it },
-                    label = "Cloudinary Upload Preset",
-                    placeholder = "ml_default",
+                    label = "Unsigned Upload Preset",
+                    placeholder = "vesper_unsigned",
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Outlined.CloudUpload,
@@ -545,6 +700,42 @@ fun CloudSettingsDialog(
                         )
                     },
                     modifier = Modifier.testTag("cloudinary_preset_input")
+                )
+                VesperTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = "Cloudinary API Key (Optional)",
+                    placeholder = "123456789012345",
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Key,
+                            contentDescription = null,
+                            tint = ChampagneGold
+                        )
+                    },
+                    modifier = Modifier.testTag("cloudinary_apikey_input")
+                )
+                OutlinedTextField(
+                    value = apiSecretInput,
+                    onValueChange = { apiSecretInput = it },
+                    label = { Text("Cloudinary API Secret (Optional)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = ChampagneGold,
+                        unfocusedBorderColor = GlassBorder,
+                        focusedLabelColor = ChampagneGold,
+                        unfocusedLabelColor = MutedSilver,
+                        focusedTextColor = IvoryText,
+                        unfocusedTextColor = IvoryText,
+                        cursorColor = ChampagneGold,
+                        focusedContainerColor = ObsidianElevated.copy(alpha = 0.72f),
+                        unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.48f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cloudinary_apisecret_input")
                 )
                 VesperTextField(
                     value = webClientInput,
@@ -557,7 +748,7 @@ fun CloudSettingsDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(presetInput, webClientInput) },
+                onClick = { onSave(presetInput, apiKeyInput, apiSecretInput, webClientInput) },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ChampagneGold,
                     contentColor = ObsidianVoid

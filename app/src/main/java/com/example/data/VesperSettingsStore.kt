@@ -16,14 +16,29 @@ class VesperSettingsStore(context: Context) {
         prefs[KEY_UPLOAD_PRESET] ?: DEFAULT_UPLOAD_PRESET
     }
 
+    val cloudinaryApiKeyFlow: Flow<String> = appContext.vesperDataStore.data.map { prefs ->
+        prefs[KEY_CLOUDINARY_API_KEY] ?: ""
+    }
+
+    val cloudinaryApiSecretFlow: Flow<String> = appContext.vesperDataStore.data.map { prefs ->
+        prefs[KEY_CLOUDINARY_API_SECRET] ?: ""
+    }
+
     val googleWebClientIdFlow: Flow<String> = appContext.vesperDataStore.data.map { prefs ->
         prefs[KEY_GOOGLE_WEB_CLIENT_ID] ?: ""
     }
 
     suspend fun saveUploadPreset(preset: String) {
-        val cleaned = preset.trim().ifBlank { DEFAULT_UPLOAD_PRESET }
+        val cleaned = preset.trim()
         appContext.vesperDataStore.edit { prefs ->
             prefs[KEY_UPLOAD_PRESET] = cleaned
+        }
+    }
+
+    suspend fun saveCloudinaryCredentials(apiKey: String, apiSecret: String) {
+        appContext.vesperDataStore.edit { prefs ->
+            prefs[KEY_CLOUDINARY_API_KEY] = apiKey.trim()
+            prefs[KEY_CLOUDINARY_API_SECRET] = apiSecret.trim()
         }
     }
 
@@ -40,6 +55,8 @@ class VesperSettingsStore(context: Context) {
         const val DEFAULT_UPLOAD_PRESET = "ml_default"
 
         private val KEY_UPLOAD_PRESET = stringPreferencesKey("cloudinary_upload_preset")
+        private val KEY_CLOUDINARY_API_KEY = stringPreferencesKey("cloudinary_api_key")
+        private val KEY_CLOUDINARY_API_SECRET = stringPreferencesKey("cloudinary_api_secret")
         private val KEY_GOOGLE_WEB_CLIENT_ID = stringPreferencesKey("google_web_client_id")
     }
 }

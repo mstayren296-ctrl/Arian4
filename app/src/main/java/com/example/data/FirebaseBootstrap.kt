@@ -5,6 +5,7 @@ import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -40,6 +41,9 @@ object FirebaseBootstrap {
 
     val db: FirebaseFirestore
         get() = FirebaseFirestore.getInstance()
+
+    val rtdb: FirebaseDatabase
+        get() = FirebaseDatabase.getInstance(DATABASE_URL)
 }
 
 enum class OperationType(val value: String) {

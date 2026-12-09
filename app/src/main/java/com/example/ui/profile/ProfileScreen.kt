@@ -61,6 +61,7 @@ import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.ui.components.CloudSettingsDialog
 import com.example.ui.components.FrostedGlassCard
+import com.example.ui.components.PremiumGlassIconButton
 import com.example.ui.components.VesperAvatar
 import com.example.ui.components.VesperTextField
 import com.example.ui.theme.ChampagneGold
@@ -80,8 +81,10 @@ fun ProfileScreen(
     userPosts: List<PostItem>,
     ordersState: UiState<List<OrderRecord>>,
     uploadPreset: String,
+    cloudinaryApiKey: String,
+    cloudinaryApiSecret: String,
     googleWebClientId: String,
-    onSaveSettings: (preset: String, webClientId: String) -> Unit,
+    onSaveSettings: (preset: String, apiKey: String, apiSecret: String, webClientId: String) -> Unit,
     onUpdateProfile: (fullName: String, username: String, bio: String, avatarUri: Uri?, onResult: (Result<Unit>) -> Unit) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
@@ -120,37 +123,21 @@ fun ProfileScreen(
                     style = MaterialTheme.typography.headlineLarge,
                     color = IvoryText
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IconButton(
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PremiumGlassIconButton(
+                        icon = Icons.Outlined.Settings,
+                        contentDescription = "Cloud settings",
                         onClick = { showSettingsDialog = true },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(ObsidianElevated)
-                            .border(1.dp, GlassBorder, CircleShape)
-                            .testTag("profile_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = "Cloud settings",
-                            tint = ChampagneGold
-                        )
-                    }
-                    IconButton(
+                        tint = ChampagneGold,
+                        testTag = "profile_settings_button"
+                    )
+                    PremiumGlassIconButton(
+                        icon = Icons.AutoMirrored.Outlined.Logout,
+                        contentDescription = "Sign out",
                         onClick = onSignOut,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(ObsidianElevated)
-                            .border(1.dp, GlassBorder, CircleShape)
-                            .testTag("sign_out_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Logout,
-                            contentDescription = "Sign out",
-                            tint = RubyError
-                        )
-                    }
+                        tint = RubyError,
+                        testTag = "sign_out_button"
+                    )
                 }
             }
         }
@@ -368,10 +355,12 @@ fun ProfileScreen(
     if (showSettingsDialog) {
         CloudSettingsDialog(
             currentPreset = uploadPreset,
+            currentApiKey = cloudinaryApiKey,
+            currentApiSecret = cloudinaryApiSecret,
             currentWebClientId = googleWebClientId,
             onDismiss = { showSettingsDialog = false },
-            onSave = { preset, clientId ->
-                onSaveSettings(preset, clientId)
+            onSave = { preset, apiKey, apiSecret, clientId ->
+                onSaveSettings(preset, apiKey, apiSecret, clientId)
                 showSettingsDialog = false
             }
         )

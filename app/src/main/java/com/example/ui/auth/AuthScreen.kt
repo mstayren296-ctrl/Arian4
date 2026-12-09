@@ -57,7 +57,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +85,7 @@ import com.example.data.FirebaseBootstrap
 import com.example.data.VesperRepository
 import com.example.ui.components.CloudSettingsDialog
 import com.example.ui.components.FrostedGlassCard
+import com.example.ui.components.PremiumGlassIconButton
 import com.example.ui.components.ShimmeringLuxuryButton
 import com.example.ui.components.VesperTextField
 import com.example.ui.theme.ChampagneGold
@@ -112,8 +112,10 @@ private const val TAG = "VesperAuth"
 fun AuthScreen(
     authScope: CoroutineScope,
     uploadPreset: String,
+    cloudinaryApiKey: String,
+    cloudinaryApiSecret: String,
     googleWebClientId: String,
-    onSaveSettings: (preset: String, webClientId: String) -> Unit
+    onSaveSettings: (preset: String, apiKey: String, apiSecret: String, webClientId: String) -> Unit
 ) {
     val context = LocalContext.current
     val repository = remember { VesperRepository() }
@@ -170,21 +172,13 @@ fun AuthScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
-                IconButton(
+                PremiumGlassIconButton(
+                    icon = Icons.Outlined.Settings,
+                    contentDescription = "Cloud settings",
                     onClick = { showSettingsDialog = true },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(ObsidianElevated.copy(alpha = 0.65f))
-                        .border(1.dp, GlassBorder, CircleShape)
-                        .testTag("auth_settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = "Cloud settings",
-                        tint = ChampagneGold
-                    )
-                }
+                    tint = ChampagneGold,
+                    testTag = "auth_settings_button"
+                )
             }
 
             Spacer(Modifier.height(10.dp))
@@ -514,10 +508,12 @@ fun AuthScreen(
         if (showSettingsDialog) {
             CloudSettingsDialog(
                 currentPreset = uploadPreset,
+                currentApiKey = cloudinaryApiKey,
+                currentApiSecret = cloudinaryApiSecret,
                 currentWebClientId = googleWebClientId,
                 onDismiss = { showSettingsDialog = false },
-                onSave = { preset, clientId ->
-                    onSaveSettings(preset, clientId)
+                onSave = { preset, apiKey, apiSecret, clientId ->
+                    onSaveSettings(preset, apiKey, apiSecret, clientId)
                     showSettingsDialog = false
                 }
             )
