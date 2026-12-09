@@ -36,8 +36,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -72,13 +70,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.data.VesperSettingsStore
 import com.example.ui.theme.AmberGlow
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldBright
@@ -647,16 +643,10 @@ fun VesperTextField(
 
 @Composable
 fun CloudSettingsDialog(
-    currentPreset: String,
-    currentApiKey: String = "",
-    currentApiSecret: String = "",
     currentWebClientId: String,
     onDismiss: () -> Unit,
-    onSave: (preset: String, apiKey: String, apiSecret: String, webClientId: String) -> Unit
+    onSave: (webClientId: String) -> Unit
 ) {
-    var presetInput by remember { mutableStateOf(currentPreset) }
-    var apiKeyInput by remember { mutableStateOf(currentApiKey) }
-    var apiSecretInput by remember { mutableStateOf(currentApiSecret) }
     var webClientInput by remember { mutableStateOf(currentWebClientId) }
 
     AlertDialog(
@@ -673,7 +663,7 @@ fun CloudSettingsDialog(
         },
         title = {
             Text(
-                text = "Cloud & Media Settings",
+                text = "Google Sign-In Settings",
                 style = MaterialTheme.typography.headlineLarge
             )
         },
@@ -683,72 +673,9 @@ fun CloudSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Cloud: ${VesperSettingsStore.CLOUDINARY_CLOUD_NAME}. Enter an Unsigned Upload Preset OR enter your Cloudinary API Key + Secret for signed uploads (no preset needed).",
+                    text = "Optional Firebase Web Client ID for one-tap Google Sign-In on this device.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MutedSilver
-                )
-                VesperTextField(
-                    value = presetInput,
-                    onValueChange = { presetInput = it },
-                    label = "Unsigned Upload Preset",
-                    placeholder = "vesper_unsigned",
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.CloudUpload,
-                            contentDescription = null,
-                            tint = ChampagneGold
-                        )
-                    },
-                    modifier = Modifier.testTag("cloudinary_preset_input")
-                )
-                VesperTextField(
-                    value = apiKeyInput,
-                    onValueChange = { raw ->
-                        val cleaned = raw.trim().removePrefix("CLOUDINARY_URL=").trim()
-                        if (cleaned.startsWith("cloudinary://", ignoreCase = true)) {
-                            val creds = cleaned.substringAfter("://").substringBefore("@").split(":")
-                            if (creds.size == 2 && creds[0].isNotBlank() && creds[1].isNotBlank()) {
-                                apiKeyInput = creds[0].trim()
-                                apiSecretInput = creds[1].trim()
-                            } else {
-                                apiKeyInput = raw
-                            }
-                        } else {
-                            apiKeyInput = raw
-                        }
-                    },
-                    label = "Cloudinary API Key (or paste CLOUDINARY_URL)",
-                    placeholder = "123456789012345",
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Key,
-                            contentDescription = null,
-                            tint = ChampagneGold
-                        )
-                    },
-                    modifier = Modifier.testTag("cloudinary_apikey_input")
-                )
-                OutlinedTextField(
-                    value = apiSecretInput,
-                    onValueChange = { apiSecretInput = it },
-                    label = { Text("Cloudinary API Secret (Optional)") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ChampagneGold,
-                        unfocusedBorderColor = GlassBorder,
-                        focusedLabelColor = ChampagneGold,
-                        unfocusedLabelColor = MutedSilver,
-                        focusedTextColor = IvoryText,
-                        unfocusedTextColor = IvoryText,
-                        cursorColor = ChampagneGold,
-                        focusedContainerColor = ObsidianElevated.copy(alpha = 0.72f),
-                        unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.48f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("cloudinary_apisecret_input")
                 )
                 VesperTextField(
                     value = webClientInput,
@@ -761,7 +688,7 @@ fun CloudSettingsDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(presetInput, apiKeyInput, apiSecretInput, webClientInput) },
+                onClick = { onSave(webClientInput) },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ChampagneGold,
                     contentColor = ObsidianVoid

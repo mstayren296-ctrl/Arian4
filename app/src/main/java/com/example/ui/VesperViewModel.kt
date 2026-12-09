@@ -60,15 +60,6 @@ class VesperViewModel(
     val currentUserId: String
 ) : ViewModel() {
 
-    val uploadPreset: StateFlow<String> = settingsStore.uploadPresetFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), VesperSettingsStore.DEFAULT_UPLOAD_PRESET)
-
-    val cloudinaryApiKey: StateFlow<String> = settingsStore.cloudinaryApiKeyFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
-
-    val cloudinaryApiSecret: StateFlow<String> = settingsStore.cloudinaryApiSecretFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
-
     val googleWebClientId: StateFlow<String> = settingsStore.googleWebClientIdFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
 
@@ -210,17 +201,10 @@ class VesperViewModel(
         _activeCommentPostId.value = null
     }
 
-    fun saveSettings(
-        preset: String,
-        apiKey: String,
-        apiSecret: String,
-        webClientId: String
-    ) {
+    fun saveSettings(webClientId: String) {
         viewModelScope.launch {
-            settingsStore.saveUploadPreset(preset)
-            settingsStore.saveCloudinaryCredentials(apiKey, apiSecret)
             settingsStore.saveGoogleWebClientId(webClientId)
-            _actionMessage.value = "Cloud settings updated."
+            _actionMessage.value = "Settings updated."
         }
     }
 
@@ -331,10 +315,7 @@ class VesperViewModel(
         viewModelScope.launch {
             val uploadRes = uploader.uploadAudioFile(
                 file = file,
-                uploadPreset = uploadPreset.value,
-                folder = "vesper/voice_notes",
-                apiKey = cloudinaryApiKey.value,
-                apiSecret = cloudinaryApiSecret.value
+                folder = "vesper/voice_notes"
             )
             file.delete()
             uploadRes.onSuccess { result ->
@@ -411,22 +392,9 @@ class VesperViewModel(
         isReel: Boolean,
         productTitle: String,
         productPrice: Double?,
-        productCategory: String,
-        presetOverride: String,
-        apiKeyOverride: String,
-        apiSecretOverride: String
+        productCategory: String
     ) {
         viewModelScope.launch {
-            val activePreset = presetOverride.trim()
-            if (activePreset != uploadPreset.value) {
-                settingsStore.saveUploadPreset(activePreset)
-            }
-            val activeKey = apiKeyOverride.trim()
-            val activeSecret = apiSecretOverride.trim()
-            if (activeKey != cloudinaryApiKey.value || activeSecret != cloudinaryApiSecret.value) {
-                settingsStore.saveCloudinaryCredentials(activeKey, activeSecret)
-            }
-
             _uploadStatus.value = UploadStatus.CompressingMedia(
                 progress = 0.02f,
                 detail = "Preparing media..."
@@ -451,7 +419,7 @@ class VesperViewModel(
                 val uploadDetail = if (prepared.wasCompressed) {
                     "Compressed $origSizeLabel → $finalSizeLabel • Uploading..."
                 } else {
-                    "Uploading $finalSizeLabel to Cloudinary..."
+                    "Uploading $finalSizeLabel..."
                 }
 
                 _uploadStatus.value = UploadStatus.UploadingMedia(0.03f, uploadDetail)
@@ -464,10 +432,7 @@ class VesperViewModel(
                 val uploadResult = uploader.uploadPreparedFile(
                     file = prepared.file,
                     mimeType = prepared.mimeType,
-                    uploadPreset = activePreset,
                     folder = folder,
-                    apiKey = activeKey,
-                    apiSecret = activeSecret,
                     onProgress = { progress ->
                         _uploadStatus.value = UploadStatus.UploadingMedia(progress, uploadDetail)
                     }
@@ -475,7 +440,7 @@ class VesperViewModel(
 
                 uploadResult.onFailure { err ->
                     _uploadStatus.value = UploadStatus.Error(
-                        err.localizedMessage ?: "Cloudinary upload failed."
+                        err.localizedMessage ?: "Media upload failed."
                     )
                     return@launch
                 }
@@ -543,10 +508,7 @@ class VesperViewModel(
             if (newAvatarUri != null) {
                 val res = uploader.uploadMedia(
                     uri = newAvatarUri,
-                    uploadPreset = uploadPreset.value,
                     folder = "vesper/avatars",
-                    apiKey = cloudinaryApiKey.value,
-                    apiSecret = cloudinaryApiSecret.value,
                     onProgress = {}
                 )
                 res.onFailure { err ->

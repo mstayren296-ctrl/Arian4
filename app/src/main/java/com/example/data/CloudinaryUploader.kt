@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 
 data class CloudinaryUploadResult(
     val secureUrl: String,
-    val resourceType: String, // "video" or "image"
+    val resourceType: String,
     val publicId: String
 )
 
@@ -36,10 +36,7 @@ class CloudinaryUploader(context: Context) {
 
     suspend fun uploadMedia(
         uri: Uri,
-        uploadPreset: String,
         folder: String,
-        apiKey: String = "",
-        apiSecret: String = "",
         onProgress: (Float) -> Unit
     ): Result<CloudinaryUploadResult> = withContext(Dispatchers.IO) {
         try {
@@ -77,10 +74,7 @@ class CloudinaryUploader(context: Context) {
                 fileName = fileName,
                 fileRequestBody = fileRequestBody,
                 fallbackMime = mimeType,
-                uploadPreset = uploadPreset,
                 folder = folder,
-                apiKey = apiKey,
-                apiSecret = apiSecret,
                 onProgress = onProgress
             )
         } catch (e: Exception) {
@@ -91,10 +85,7 @@ class CloudinaryUploader(context: Context) {
     suspend fun uploadPreparedFile(
         file: File,
         mimeType: String,
-        uploadPreset: String,
         folder: String,
-        apiKey: String = "",
-        apiSecret: String = "",
         onProgress: (Float) -> Unit
     ): Result<CloudinaryUploadResult> = withContext(Dispatchers.IO) {
         try {
@@ -127,10 +118,7 @@ class CloudinaryUploader(context: Context) {
                 fileName = file.name,
                 fileRequestBody = fileRequestBody,
                 fallbackMime = cleanMime,
-                uploadPreset = uploadPreset,
                 folder = folder,
-                apiKey = apiKey,
-                apiSecret = apiSecret,
                 onProgress = onProgress
             )
         } catch (e: Exception) {
@@ -140,10 +128,7 @@ class CloudinaryUploader(context: Context) {
 
     suspend fun uploadAudioFile(
         file: File,
-        uploadPreset: String,
-        folder: String,
-        apiKey: String = "",
-        apiSecret: String = ""
+        folder: String
     ): Result<CloudinaryUploadResult> = withContext(Dispatchers.IO) {
         try {
             val requestBody = file.asRequestBody("audio/mp4".toMediaTypeOrNull())
@@ -151,10 +136,7 @@ class CloudinaryUploader(context: Context) {
                 fileName = file.name,
                 fileRequestBody = requestBody,
                 fallbackMime = "video/mp4",
-                uploadPreset = uploadPreset,
                 folder = folder,
-                apiKey = apiKey,
-                apiSecret = apiSecret,
                 onProgress = {}
             )
         } catch (e: Exception) {
@@ -166,54 +148,38 @@ class CloudinaryUploader(context: Context) {
         fileName: String,
         fileRequestBody: RequestBody,
         fallbackMime: String,
-        uploadPreset: String,
         folder: String,
-        apiKey: String,
-        apiSecret: String,
         onProgress: (Float) -> Unit
     ): Result<CloudinaryUploadResult> {
-        val cleanKey = apiKey.trim()
-        val cleanSecret = apiSecret.trim()
-        val cleanPreset = uploadPreset.trim()
-
-        val bodyBuilder = MultipartBody.Builder().setType(MultipartBody.FORM)
-
-        if (cleanKey.isNotEmpty() && cleanSecret.isNotEmpty()) {
-            // Signed upload mode: no upload_preset required
-            val timestamp = (System.currentTimeMillis() / 1000L).toString()
-            val paramsToSign = buildString {
-                if (folder.isNotBlank()) append("folder=").append(folder).append("&")
-                append("timestamp=").append(timestamp)
-                if (cleanPreset.isNotBlank() && cleanPreset != VesperSettingsStore.DEFAULT_UPLOAD_PRESET) {
-                    // Keep minimal sorted params: folder, timestamp, upload_preset
-                }
-            }
-            val signature = sha1Hex(paramsToSign + cleanSecret)
-            bodyBuilder
-                .addFormDataPart("api_key", cleanKey)
-                .addFormDataPart("timestamp", timestamp)
-                .addFormDataPart("signature", signature)
-            if (folder.isNotBlank()) {
-                bodyBuilder.addFormDataPart("folder", folder)
-            }
-        } else {
-            if (cleanPreset.isBlank()) {
-                return Result.failure(
-                    IllegalStateException(
-                        "Enter your Cloudinary Unsigned Upload Preset (or switch to Signed Upload with API Key & Secret)."
-                    )
+        val config = CloudinaryConfigResolver.resolve()
+        if (!config.isConfigured) {
+            return Result.failure(
+                IllegalStateException(
+                    "Cloud media upload is currently unavailable."
                 )
-            }
-            bodyBuilder.addFormDataPart("upload_preset", cleanPreset)
-            if (folder.isNotBlank()) {
-                bodyBuilder.addFormDataPart("folder", folder)
-            }
+            )
         }
 
+        val timestamp = (System.currentTimeMillis() / 1000L).toString()
+        val paramsToSign = buildString {
+            if (folder.isNotBlank()) append("folder=").append(folder).append("&")
+            append("timestamp=").append(timestamp)
+        }
+        val signature = sha1Hex(paramsToSign + config.apiSecret)
+
+        val bodyBuilder = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("api_key", config.apiKey)
+            .addFormDataPart("timestamp", timestamp)
+            .addFormDataPart("signature", signature)
+
+        if (folder.isNotBlank()) {
+            bodyBuilder.addFormDataPart("folder", folder)
+        }
         bodyBuilder.addFormDataPart("file", fileName, fileRequestBody)
 
         val request = Request.Builder()
-            .url(VesperSettingsStore.CLOUDINARY_UPLOAD_ENDPOINT)
+            .url(config.uploadEndpoint)
             .post(bodyBuilder.build())
             .build()
 
@@ -224,12 +190,8 @@ class CloudinaryUploader(context: Context) {
                     JSONObject(rawBody).optJSONObject("error")?.optString("message")
                 }.getOrNull()?.takeIf { it.isNotBlank() }
 
-                val friendlyMsg = when {
-                    rawErr?.contains("Upload preset", ignoreCase = true) == true ->
-                        "Cloudinary preset \"$cleanPreset\" not found on cloud ${VesperSettingsStore.CLOUDINARY_CLOUD_NAME}. Create an Unsigned preset in Cloudinary Dashboard (Settings -> Upload -> Add upload preset -> Signing Mode: Unsigned) or enter your Cloudinary API Key & Secret below."
-                    !rawErr.isNullOrBlank() -> rawErr
-                    else -> "Cloudinary upload failed (HTTP ${response.code})."
-                }
+                val friendlyMsg = rawErr?.takeIf { it.isNotBlank() }
+                    ?: "Media upload failed (HTTP ${response.code})."
                 return Result.failure(IllegalStateException(friendlyMsg))
             }
 
@@ -240,7 +202,7 @@ class CloudinaryUploader(context: Context) {
             }
             val publicId = json.optString("public_id")
             if (secureUrl.isBlank()) {
-                return Result.failure(IllegalStateException("Cloudinary response missing secure_url."))
+                return Result.failure(IllegalStateException("Media upload response missing URL."))
             }
             onProgress(1f)
             return Result.success(

@@ -39,6 +39,14 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Configure Cloudinary environment secret if present
+        env:
+          CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
+        run: |
+          if [ -n "$CLOUDINARY_URL" ]; then
+            printf 'CLOUDINARY_URL=%s\n' "$CLOUDINARY_URL" > .env
+          fi
+
       - name: Build Debug APK
         run: |
           chmod +x ./gradlew

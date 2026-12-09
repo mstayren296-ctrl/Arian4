@@ -183,15 +183,6 @@ private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 private fun VesperRoot() {
     val context = LocalContext.current
     val settingsStore = remember(context) { VesperSettingsStore(context.applicationContext) }
-    val uploadPreset by settingsStore.uploadPresetFlow.collectAsStateWithLifecycle(
-        initialValue = VesperSettingsStore.DEFAULT_UPLOAD_PRESET
-    )
-    val cloudinaryApiKey by settingsStore.cloudinaryApiKeyFlow.collectAsStateWithLifecycle(
-        initialValue = ""
-    )
-    val cloudinaryApiSecret by settingsStore.cloudinaryApiSecretFlow.collectAsStateWithLifecycle(
-        initialValue = ""
-    )
     val googleWebClientId by settingsStore.googleWebClientIdFlow.collectAsStateWithLifecycle(
         initialValue = ""
     )
@@ -203,14 +194,9 @@ private fun VesperRoot() {
     if (user == null) {
         AuthScreen(
             authScope = scope,
-            uploadPreset = uploadPreset,
-            cloudinaryApiKey = cloudinaryApiKey,
-            cloudinaryApiSecret = cloudinaryApiSecret,
             googleWebClientId = googleWebClientId,
-            onSaveSettings = { preset, apiKey, apiSecret, clientId ->
+            onSaveSettings = { clientId ->
                 scope.launch {
-                    settingsStore.saveUploadPreset(preset)
-                    settingsStore.saveCloudinaryCredentials(apiKey, apiSecret)
                     settingsStore.saveGoogleWebClientId(clientId)
                 }
             }
@@ -270,9 +256,6 @@ private fun VesperAuthenticatedShell(
     val cartCount by viewModel.cartTotalCount.collectAsStateWithLifecycle()
     val cartTotalPrice by viewModel.cartTotalPrice.collectAsStateWithLifecycle()
     val uploadStatus by viewModel.uploadStatus.collectAsStateWithLifecycle()
-    val uploadPreset by viewModel.uploadPreset.collectAsStateWithLifecycle()
-    val cloudinaryApiKey by viewModel.cloudinaryApiKey.collectAsStateWithLifecycle()
-    val cloudinaryApiSecret by viewModel.cloudinaryApiSecret.collectAsStateWithLifecycle()
     val googleWebClientId by viewModel.googleWebClientId.collectAsStateWithLifecycle()
     val hasPromptedPermissions by viewModel.hasPromptedPermissions.collectAsStateWithLifecycle()
     val isMuted by viewModel.isMuted.collectAsStateWithLifecycle()
@@ -439,9 +422,6 @@ private fun VesperAuthenticatedShell(
                                 userProfile = userProfile,
                                 userPosts = myPosts,
                                 ordersState = ordersState,
-                                uploadPreset = uploadPreset,
-                                cloudinaryApiKey = cloudinaryApiKey,
-                                cloudinaryApiSecret = cloudinaryApiSecret,
                                 googleWebClientId = googleWebClientId,
                                 onSaveSettings = viewModel::saveSettings,
                                 onUpdateProfile = viewModel::updateProfile,
@@ -542,9 +522,6 @@ private fun VesperAuthenticatedShell(
         if (showUploadStudio) {
             UploadStudioModal(
                 initialTargetType = uploadInitialType,
-                currentPreset = uploadPreset,
-                currentApiKey = cloudinaryApiKey,
-                currentApiSecret = cloudinaryApiSecret,
                 uploadStatus = uploadStatus,
                 onDismiss = { showUploadStudio = false },
                 onResetStatus = viewModel::resetUploadStatus,

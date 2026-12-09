@@ -39,12 +39,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.HistoryToggleOff
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.Storefront
@@ -56,8 +54,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -79,7 +75,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -105,9 +100,6 @@ import kotlinx.coroutines.delay
 @Composable
 fun UploadStudioModal(
     initialTargetType: UploadTargetType,
-    currentPreset: String,
-    currentApiKey: String,
-    currentApiSecret: String,
     uploadStatus: UploadStatus,
     onDismiss: () -> Unit,
     onResetStatus: () -> Unit,
@@ -119,10 +111,7 @@ fun UploadStudioModal(
         isReel: Boolean,
         productTitle: String,
         productPrice: Double?,
-        productCategory: String,
-        presetOverride: String,
-        apiKeyOverride: String,
-        apiSecretOverride: String
+        productCategory: String
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -142,12 +131,6 @@ fun UploadStudioModal(
     var productPriceText by remember { mutableStateOf("") }
     var productCategory by remember { mutableStateOf("Atelier") }
 
-    var useSignedUpload by remember {
-        mutableStateOf(currentApiKey.isNotBlank() && currentApiSecret.isNotBlank())
-    }
-    var presetInput by remember(currentPreset) { mutableStateOf(currentPreset) }
-    var apiKeyInput by remember(currentApiKey) { mutableStateOf(currentApiKey) }
-    var apiSecretInput by remember(currentApiSecret) { mutableStateOf(currentApiSecret) }
     var localError by remember { mutableStateOf<String?>(null) }
 
     val handlePickedUri: (Uri?, Boolean?) -> Unit = { uri, hintedVideo ->
@@ -571,102 +554,6 @@ fun UploadStudioModal(
                 }
             }
 
-            // Cloudinary Auth Mode Switch (Unsigned Preset vs Signed API Key & Secret)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ObsidianElevated)
-                    .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
-                    .clickable { useSignedUpload = !useSignedUpload }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (useSignedUpload) "Signed Upload (API Key + Secret)" else "Unsigned Upload Preset",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = ChampagneGold
-                    )
-                    Text(
-                        text = if (useSignedUpload) "Works without creating an upload_preset" else "Toggle on if preset shows 'not found'",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MutedSilver
-                    )
-                }
-                Switch(
-                    checked = useSignedUpload,
-                    onCheckedChange = { useSignedUpload = it },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = ObsidianVoid,
-                        checkedTrackColor = ChampagneGold
-                    )
-                )
-            }
-
-            if (!useSignedUpload) {
-                VesperTextField(
-                    value = presetInput,
-                    onValueChange = { presetInput = it },
-                    label = "Cloudinary Unsigned Upload Preset",
-                    placeholder = "vesper_unsigned",
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.CloudUpload,
-                            contentDescription = null,
-                            tint = ChampagneGold
-                        )
-                    },
-                    modifier = Modifier.testTag("studio_upload_preset_input")
-                )
-            } else {
-                VesperTextField(
-                    value = apiKeyInput,
-                    onValueChange = { raw ->
-                        val parsed = parseCloudinaryUrl(raw)
-                        if (parsed != null) {
-                            apiKeyInput = parsed.first
-                            apiSecretInput = parsed.second
-                        } else {
-                            apiKeyInput = raw
-                        }
-                    },
-                    label = "Cloudinary API Key (or paste CLOUDINARY_URL)",
-                    placeholder = "123456789012345",
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Key,
-                            contentDescription = null,
-                            tint = ChampagneGold
-                        )
-                    },
-                    modifier = Modifier.testTag("studio_api_key_input")
-                )
-                OutlinedTextField(
-                    value = apiSecretInput,
-                    onValueChange = { apiSecretInput = it },
-                    label = { Text("Cloudinary API Secret") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ChampagneGold,
-                        unfocusedBorderColor = GlassBorder,
-                        focusedLabelColor = ChampagneGold,
-                        unfocusedLabelColor = MutedSilver,
-                        focusedTextColor = IvoryText,
-                        unfocusedTextColor = IvoryText,
-                        cursorColor = ChampagneGold,
-                        focusedContainerColor = ObsidianElevated.copy(alpha = 0.72f),
-                        unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.48f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("studio_api_secret_input")
-                )
-            }
-
             // Compression / Upload Progress / Error / Success Feedback
             AnimatedVisibility(visible = uploadStatus !is UploadStatus.Idle || localError != null) {
                 when (uploadStatus) {
@@ -720,7 +607,7 @@ fun UploadStudioModal(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = uploadStatus.detail.ifBlank { "Uploading to Cloudinary..." },
+                                    text = uploadStatus.detail.ifBlank { "Uploading media..." },
                                     style = MaterialTheme.typography.labelLarge,
                                     color = ChampagneGold,
                                     modifier = Modifier.weight(1f),
@@ -828,10 +715,6 @@ fun UploadStudioModal(
                         localError = "Please select or record a video or photo first."
                         return@ShimmeringLuxuryButton
                     }
-                    if (useSignedUpload && (apiKeyInput.isBlank() || apiSecretInput.isBlank())) {
-                        localError = "Enter both Cloudinary API Key and API Secret (or paste CLOUDINARY_URL)."
-                        return@ShimmeringLuxuryButton
-                    }
                     val parsedPrice = if (targetType == UploadTargetType.SHOP_PRODUCT) {
                         val p = productPriceText.toDoubleOrNull()
                         if (productTitle.isBlank() || p == null || p <= 0.0) {
@@ -849,10 +732,7 @@ fun UploadStudioModal(
                         publishAsReel,
                         productTitle,
                         parsedPrice,
-                        productCategory,
-                        if (useSignedUpload) "" else presetInput,
-                        if (useSignedUpload) apiKeyInput else "",
-                        if (useSignedUpload) apiSecretInput else ""
+                        productCategory
                     )
                 },
                 testTag = "studio_publish_button",
@@ -862,15 +742,6 @@ fun UploadStudioModal(
             Spacer(Modifier.height(10.dp))
         }
     }
-}
-
-private fun parseCloudinaryUrl(input: String): Pair<String, String>? {
-    val cleaned = input.trim().removePrefix("CLOUDINARY_URL=").trim()
-    if (!cleaned.startsWith("cloudinary://", ignoreCase = true)) return null
-    val body = cleaned.substringAfter("://").substringBefore("@")
-    val parts = body.split(":")
-    if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank()) return null
-    return parts[0].trim() to parts[1].trim()
 }
 
 private fun resolveFileSizeBytes(context: Context, uri: Uri): Long {

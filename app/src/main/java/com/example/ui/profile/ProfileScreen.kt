@@ -118,11 +118,8 @@ fun ProfileScreen(
     userProfile: UserProfile?,
     userPosts: List<PostItem>,
     ordersState: UiState<List<OrderRecord>>,
-    uploadPreset: String,
-    cloudinaryApiKey: String,
-    cloudinaryApiSecret: String,
     googleWebClientId: String,
-    onSaveSettings: (preset: String, apiKey: String, apiSecret: String, webClientId: String) -> Unit,
+    onSaveSettings: (webClientId: String) -> Unit,
     onUpdateProfile: (fullName: String, username: String, bio: String, avatarUri: Uri?, onResult: (Result<Unit>) -> Unit) -> Unit,
     onOpenPermissions: () -> Unit,
     onOpenUpload: () -> Unit,
@@ -629,13 +626,10 @@ fun ProfileScreen(
 
     if (showSettingsDialog) {
         CloudSettingsDialog(
-            currentPreset = uploadPreset,
-            currentApiKey = cloudinaryApiKey,
-            currentApiSecret = cloudinaryApiSecret,
             currentWebClientId = googleWebClientId,
             onDismiss = { showSettingsDialog = false },
-            onSave = { preset, apiKey, apiSecret, clientId ->
-                onSaveSettings(preset, apiKey, apiSecret, clientId)
+            onSave = { clientId ->
+                onSaveSettings(clientId)
                 showSettingsDialog = false
             }
         )

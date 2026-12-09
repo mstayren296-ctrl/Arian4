@@ -111,11 +111,8 @@ private const val TAG = "VesperAuth"
 @Composable
 fun AuthScreen(
     authScope: CoroutineScope,
-    uploadPreset: String,
-    cloudinaryApiKey: String,
-    cloudinaryApiSecret: String,
     googleWebClientId: String,
-    onSaveSettings: (preset: String, apiKey: String, apiSecret: String, webClientId: String) -> Unit
+    onSaveSettings: (webClientId: String) -> Unit
 ) {
     val context = LocalContext.current
     val repository = remember { VesperRepository() }
@@ -507,13 +504,10 @@ fun AuthScreen(
 
         if (showSettingsDialog) {
             CloudSettingsDialog(
-                currentPreset = uploadPreset,
-                currentApiKey = cloudinaryApiKey,
-                currentApiSecret = cloudinaryApiSecret,
                 currentWebClientId = googleWebClientId,
                 onDismiss = { showSettingsDialog = false },
-                onSave = { preset, apiKey, apiSecret, clientId ->
-                    onSaveSettings(preset, apiKey, apiSecret, clientId)
+                onSave = { clientId ->
+                    onSaveSettings(clientId)
                     showSettingsDialog = false
                 }
             )

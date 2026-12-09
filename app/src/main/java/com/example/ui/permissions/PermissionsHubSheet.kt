@@ -168,7 +168,7 @@ fun evaluateVesperPermissions(context: Context): List<VesperPermissionSpec> {
         VesperPermissionSpec(
             id = "cloud_sync",
             title = "8. Cloud Stream & Sync",
-            subtitle = "Real-time Firestore & Cloudinary media transport",
+            subtitle = "Real-time cloud media sync & playback",
             icon = Icons.Outlined.CloudDone,
             manifestPermission = null,
             isGranted = true
