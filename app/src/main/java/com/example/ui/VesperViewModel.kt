@@ -19,6 +19,7 @@ import com.example.data.UserProfile
 import com.example.data.VesperRepository
 import com.example.data.VesperSettingsStore
 import com.example.data.VoiceParticipant
+import com.example.media.VideoCompressionEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -42,7 +43,8 @@ enum class UploadTargetType {
 
 sealed interface UploadStatus {
     data object Idle : UploadStatus
-    data class UploadingMedia(val progress: Float) : UploadStatus
+    data class CompressingMedia(val progress: Float, val detail: String) : UploadStatus
+    data class UploadingMedia(val progress: Float, val detail: String = "") : UploadStatus
     data object PublishingToCloud : UploadStatus
     data class Success(val message: String) : UploadStatus
     data class Error(val message: String) : UploadStatus
@@ -52,6 +54,7 @@ sealed interface UploadStatus {
 class VesperViewModel(
     private val repository: VesperRepository,
     private val uploader: CloudinaryUploader,
+    private val compressor: VideoCompressionEngine,
     private val settingsStore: VesperSettingsStore,
     private val voiceEngine: GroupVoiceEngine,
     val currentUserId: String
@@ -68,6 +71,9 @@ class VesperViewModel(
 
     val googleWebClientId: StateFlow<String> = settingsStore.googleWebClientIdFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
+
+    val hasPromptedPermissions: StateFlow<Boolean> = settingsStore.hasPromptedPermissionsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
 
     val userProfile: StateFlow<UserProfile?> = repository.observeUserProfile(currentUserId)
         .catch { err ->
@@ -95,6 +101,9 @@ class VesperViewModel(
 
     val postsState: StateFlow<UiState<List<PostItem>>> = repository.observePosts()
         .toUiState("posts")
+
+    val userPostsState: StateFlow<UiState<List<PostItem>>> = repository.observeUserPosts(currentUserId)
+        .toUiState("userPosts")
 
     val reelsState: StateFlow<UiState<List<PostItem>>> = postsState.map { state ->
         when (state) {
@@ -212,6 +221,22 @@ class VesperViewModel(
             settingsStore.saveCloudinaryCredentials(apiKey, apiSecret)
             settingsStore.saveGoogleWebClientId(webClientId)
             _actionMessage.value = "Cloud settings updated."
+        }
+    }
+
+    fun markPermissionsPrompted() {
+        viewModelScope.launch {
+            settingsStore.setHasPromptedPermissions(true)
+        }
+    }
+
+    fun deletePost(postId: String) {
+        viewModelScope.launch {
+            repository.deletePost(postId)
+                .onSuccess { _actionMessage.value = "Video deleted from your account." }
+                .onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Failed to delete post."
+                }
         }
     }
 
@@ -380,6 +405,7 @@ class VesperViewModel(
 
     fun uploadAndPublish(
         mediaUri: Uri,
+        isVideoHint: Boolean?,
         targetType: UploadTargetType,
         captionOrDescription: String,
         isReel: Boolean,
@@ -401,75 +427,107 @@ class VesperViewModel(
                 settingsStore.saveCloudinaryCredentials(activeKey, activeSecret)
             }
 
-            _uploadStatus.value = UploadStatus.UploadingMedia(0.03f)
-            val folder = when (targetType) {
-                UploadTargetType.POST_OR_REEL -> if (isReel) "vesper/reels" else "vesper/posts"
-                UploadTargetType.STORY_24H -> "vesper/stories"
-                UploadTargetType.SHOP_PRODUCT -> "vesper/products"
-            }
-
-            val uploadResult = uploader.uploadMedia(
-                uri = mediaUri,
-                uploadPreset = activePreset,
-                folder = folder,
-                apiKey = activeKey,
-                apiSecret = activeSecret,
-                onProgress = { progress ->
-                    _uploadStatus.value = UploadStatus.UploadingMedia(progress)
-                }
+            _uploadStatus.value = UploadStatus.CompressingMedia(
+                progress = 0.02f,
+                detail = "Preparing media..."
             )
 
-            uploadResult.onFailure { err ->
+            val prepared = compressor.prepareMediaForUpload(
+                uri = mediaUri,
+                isVideoHint = isVideoHint,
+                onCompressionProgress = { progress, detail ->
+                    _uploadStatus.value = UploadStatus.CompressingMedia(progress, detail)
+                }
+            ).getOrElse { err ->
                 _uploadStatus.value = UploadStatus.Error(
-                    err.localizedMessage ?: "Cloudinary upload failed."
+                    err.localizedMessage ?: "Unable to prepare selected video/photo."
                 )
                 return@launch
             }
 
-            val cloudMedia = uploadResult.getOrThrow()
-            _uploadStatus.value = UploadStatus.PublishingToCloud
-            val profile = currentResolvedProfile()
-
-            val publishResult = when (targetType) {
-                UploadTargetType.POST_OR_REEL -> repository.publishPost(
-                    user = profile,
-                    mediaUrl = cloudMedia.secureUrl,
-                    mediaType = cloudMedia.resourceType,
-                    isReel = isReel || cloudMedia.resourceType == "video",
-                    caption = captionOrDescription
-                )
-                UploadTargetType.STORY_24H -> repository.publishStory(
-                    user = profile,
-                    mediaUrl = cloudMedia.secureUrl,
-                    mediaType = cloudMedia.resourceType,
-                    caption = captionOrDescription
-                )
-                UploadTargetType.SHOP_PRODUCT -> repository.publishProduct(
-                    user = profile,
-                    title = productTitle,
-                    description = captionOrDescription,
-                    price = productPrice ?: 0.0,
-                    category = productCategory,
-                    mediaUrl = cloudMedia.secureUrl,
-                    mediaType = cloudMedia.resourceType
-                )
-            }
-
-            publishResult
-                .onSuccess {
-                    _uploadStatus.value = UploadStatus.Success(
-                        when (targetType) {
-                            UploadTargetType.POST_OR_REEL -> "Published to Vesper Feed."
-                            UploadTargetType.STORY_24H -> "24h Story is now live."
-                            UploadTargetType.SHOP_PRODUCT -> "Listed in Vesper Atelier."
-                        }
-                    )
+            try {
+                val finalSizeLabel = VideoCompressionEngine.formatMb(prepared.finalBytes)
+                val origSizeLabel = VideoCompressionEngine.formatMb(prepared.originalBytes)
+                val uploadDetail = if (prepared.wasCompressed) {
+                    "Compressed $origSizeLabel → $finalSizeLabel • Uploading..."
+                } else {
+                    "Uploading $finalSizeLabel to Cloudinary..."
                 }
-                .onFailure { err ->
+
+                _uploadStatus.value = UploadStatus.UploadingMedia(0.03f, uploadDetail)
+                val folder = when (targetType) {
+                    UploadTargetType.POST_OR_REEL -> if (isReel || prepared.isVideo) "vesper/reels" else "vesper/posts"
+                    UploadTargetType.STORY_24H -> "vesper/stories"
+                    UploadTargetType.SHOP_PRODUCT -> "vesper/products"
+                }
+
+                val uploadResult = uploader.uploadPreparedFile(
+                    file = prepared.file,
+                    mimeType = prepared.mimeType,
+                    uploadPreset = activePreset,
+                    folder = folder,
+                    apiKey = activeKey,
+                    apiSecret = activeSecret,
+                    onProgress = { progress ->
+                        _uploadStatus.value = UploadStatus.UploadingMedia(progress, uploadDetail)
+                    }
+                )
+
+                uploadResult.onFailure { err ->
                     _uploadStatus.value = UploadStatus.Error(
-                        err.localizedMessage ?: "Failed to save item to Firestore."
+                        err.localizedMessage ?: "Cloudinary upload failed."
+                    )
+                    return@launch
+                }
+
+                val cloudMedia = uploadResult.getOrThrow()
+                _uploadStatus.value = UploadStatus.PublishingToCloud
+                val profile = currentResolvedProfile()
+
+                val publishResult = when (targetType) {
+                    UploadTargetType.POST_OR_REEL -> repository.publishPost(
+                        user = profile,
+                        mediaUrl = cloudMedia.secureUrl,
+                        mediaType = if (prepared.isVideo) "video" else cloudMedia.resourceType,
+                        isReel = isReel || prepared.isVideo || cloudMedia.resourceType == "video",
+                        caption = captionOrDescription
+                    )
+                    UploadTargetType.STORY_24H -> repository.publishStory(
+                        user = profile,
+                        mediaUrl = cloudMedia.secureUrl,
+                        mediaType = if (prepared.isVideo) "video" else cloudMedia.resourceType,
+                        caption = captionOrDescription
+                    )
+                    UploadTargetType.SHOP_PRODUCT -> repository.publishProduct(
+                        user = profile,
+                        title = productTitle,
+                        description = captionOrDescription,
+                        price = productPrice ?: 0.0,
+                        category = productCategory,
+                        mediaUrl = cloudMedia.secureUrl,
+                        mediaType = if (prepared.isVideo) "video" else cloudMedia.resourceType
                     )
                 }
+
+                publishResult
+                    .onSuccess {
+                        val sizeNote = if (prepared.wasCompressed) " ($origSizeLabel → $finalSizeLabel)" else ""
+                        _uploadStatus.value = UploadStatus.Success(
+                            when (targetType) {
+                                UploadTargetType.POST_OR_REEL -> "Published to Feed & your Account$sizeNote!"
+                                UploadTargetType.STORY_24H -> "24h Story is live$sizeNote!"
+                                UploadTargetType.SHOP_PRODUCT -> "Listed in Vesper Atelier$sizeNote!"
+                            }
+                        )
+                    }
+                    .onFailure { err ->
+                        _uploadStatus.value = UploadStatus.Error(
+                            err.localizedMessage ?: "Failed to save item to Firestore."
+                        )
+                    }
+            } finally {
+                runCatching { prepared.file.delete() }
+            }
         }
     }
 

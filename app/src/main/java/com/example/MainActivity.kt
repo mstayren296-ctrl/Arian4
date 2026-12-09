@@ -110,6 +110,7 @@ import com.example.data.FirebaseBootstrap
 import com.example.data.UiState
 import com.example.data.VesperRepository
 import com.example.data.VesperSettingsStore
+import com.example.media.VideoCompressionEngine
 import com.example.ui.UploadTargetType
 import com.example.ui.VesperViewModel
 import com.example.ui.auth.AuthScreen
@@ -118,6 +119,8 @@ import com.example.ui.feed.CommentsBottomSheet
 import com.example.ui.feed.FeedScreen
 import com.example.ui.feed.FullscreenStoryViewer
 import com.example.ui.lounge.GroupLoungeScreen
+import com.example.ui.permissions.PermissionsHubSheet
+import com.example.ui.permissions.hasPendingRuntimePermissions
 import com.example.ui.profile.ProfileScreen
 import com.example.ui.reels.ReelsScreen
 import com.example.ui.shop.AnimatedBagDrawerOverlay
@@ -222,6 +225,7 @@ private fun VesperRoot() {
                         VesperViewModel(
                             repository = VesperRepository(),
                             uploader = CloudinaryUploader(app),
+                            compressor = VideoCompressionEngine(app),
                             settingsStore = VesperSettingsStore(app),
                             voiceEngine = GroupVoiceEngine(app),
                             currentUserId = user.uid
@@ -248,6 +252,7 @@ private fun VesperAuthenticatedShell(
     viewModel: VesperViewModel,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_FEED
@@ -255,6 +260,7 @@ private fun VesperAuthenticatedShell(
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     val storiesState by viewModel.storiesState.collectAsStateWithLifecycle()
     val postsState by viewModel.postsState.collectAsStateWithLifecycle()
+    val userPostsState by viewModel.userPostsState.collectAsStateWithLifecycle()
     val reelsState by viewModel.reelsState.collectAsStateWithLifecycle()
     val productsState by viewModel.productsState.collectAsStateWithLifecycle()
     val ordersState by viewModel.ordersState.collectAsStateWithLifecycle()
@@ -268,6 +274,7 @@ private fun VesperAuthenticatedShell(
     val cloudinaryApiKey by viewModel.cloudinaryApiKey.collectAsStateWithLifecycle()
     val cloudinaryApiSecret by viewModel.cloudinaryApiSecret.collectAsStateWithLifecycle()
     val googleWebClientId by viewModel.googleWebClientId.collectAsStateWithLifecycle()
+    val hasPromptedPermissions by viewModel.hasPromptedPermissions.collectAsStateWithLifecycle()
     val isMuted by viewModel.isMuted.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
 
@@ -284,7 +291,17 @@ private fun VesperAuthenticatedShell(
     var showUploadStudio by remember { mutableStateOf(false) }
     var uploadInitialType by remember { mutableStateOf(UploadTargetType.POST_OR_REEL) }
     var showBagDrawer by remember { mutableStateOf(false) }
+    var showPermissionsSheet by remember { mutableStateOf(false) }
+    var isFirstLaunchPermPrompt by remember { mutableStateOf(false) }
     var storyViewerStartIndex by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(hasPromptedPermissions) {
+        if (!hasPromptedPermissions && hasPendingRuntimePermissions(context)) {
+            isFirstLaunchPermPrompt = true
+            showPermissionsSheet = true
+            viewModel.markPermissionsPrompted()
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(actionMessage) {
@@ -413,8 +430,11 @@ private fun VesperAuthenticatedShell(
                             )
                         }
                         composable(ROUTE_PROFILE) {
-                            val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
-                            val myPosts = allPosts.filter { it.userId == viewModel.currentUserId }
+                            val myDirectPosts = (userPostsState as? UiState.Success)?.data
+                            val fallbackMyPosts = (postsState as? UiState.Success)?.data
+                                ?.filter { it.userId == viewModel.currentUserId }
+                                .orEmpty()
+                            val myPosts = (myDirectPosts ?: fallbackMyPosts).ifEmpty { fallbackMyPosts }
                             ProfileScreen(
                                 userProfile = userProfile,
                                 userPosts = myPosts,
@@ -425,6 +445,12 @@ private fun VesperAuthenticatedShell(
                                 googleWebClientId = googleWebClientId,
                                 onSaveSettings = viewModel::saveSettings,
                                 onUpdateProfile = viewModel::updateProfile,
+                                onOpenPermissions = {
+                                    isFirstLaunchPermPrompt = false
+                                    showPermissionsSheet = true
+                                },
+                                onOpenUpload = { openUpload(UploadTargetType.POST_OR_REEL) },
+                                onDeletePost = viewModel::deletePost,
                                 onSignOut = onSignOut,
                                 modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                             )
@@ -535,6 +561,17 @@ private fun VesperAuthenticatedShell(
             onUpdateQuantity = viewModel::updateCartQuantity,
             onPlaceOrder = viewModel::checkoutBag
         )
+
+        // 8-Permission Guard Sheet (first launch + Profile access)
+        if (showPermissionsSheet) {
+            PermissionsHubSheet(
+                isFirstLaunchPrompt = isFirstLaunchPermPrompt,
+                onDismiss = {
+                    showPermissionsSheet = false
+                    isFirstLaunchPermPrompt = false
+                }
+            )
+        }
     }
 }
 

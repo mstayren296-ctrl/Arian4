@@ -703,8 +703,21 @@ fun CloudSettingsDialog(
                 )
                 VesperTextField(
                     value = apiKeyInput,
-                    onValueChange = { apiKeyInput = it },
-                    label = "Cloudinary API Key (Optional)",
+                    onValueChange = { raw ->
+                        val cleaned = raw.trim().removePrefix("CLOUDINARY_URL=").trim()
+                        if (cleaned.startsWith("cloudinary://", ignoreCase = true)) {
+                            val creds = cleaned.substringAfter("://").substringBefore("@").split(":")
+                            if (creds.size == 2 && creds[0].isNotBlank() && creds[1].isNotBlank()) {
+                                apiKeyInput = creds[0].trim()
+                                apiSecretInput = creds[1].trim()
+                            } else {
+                                apiKeyInput = raw
+                            }
+                        } else {
+                            apiKeyInput = raw
+                        }
+                    },
+                    label = "Cloudinary API Key (or paste CLOUDINARY_URL)",
                     placeholder = "123456789012345",
                     leadingIcon = {
                         Icon(

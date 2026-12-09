@@ -214,6 +214,17 @@ class VesperRepository(
                 )
             }
 
+    fun observeUserPosts(userId: String): Flow<List<PostItem>> =
+        db.collection("posts")
+            .whereEqualTo("userId", userId)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    PostItem::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            }
+
     suspend fun publishPost(
         user: UserProfile,
         mediaUrl: String,
@@ -242,6 +253,21 @@ class VesperRepository(
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.CREATE, "posts")
+        Result.failure(e)
+    }
+
+    suspend fun deletePost(postId: String): Result<Unit> = try {
+        val uid = requireUid()
+        val ref = db.collection("posts").document(postId)
+        val snap = ref.get().await()
+        val ownerId = snap.getString("userId").orEmpty()
+        check(ownerId == uid) { "You can only delete your own creations." }
+        ref.delete().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "posts/$postId")
         Result.failure(e)
     }
 

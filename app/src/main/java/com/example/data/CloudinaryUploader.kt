@@ -88,6 +88,56 @@ class CloudinaryUploader(context: Context) {
         }
     }
 
+    suspend fun uploadPreparedFile(
+        file: File,
+        mimeType: String,
+        uploadPreset: String,
+        folder: String,
+        apiKey: String = "",
+        apiSecret: String = "",
+        onProgress: (Float) -> Unit
+    ): Result<CloudinaryUploadResult> = withContext(Dispatchers.IO) {
+        try {
+            val totalBytes = file.length()
+            val cleanMime = mimeType.ifBlank { "video/mp4" }
+            val fileRequestBody = object : RequestBody() {
+                override fun contentType() = cleanMime.toMediaTypeOrNull()
+
+                override fun contentLength(): Long = totalBytes
+
+                override fun writeTo(sink: BufferedSink) {
+                    file.inputStream().use { stream ->
+                        val buffer = ByteArray(32 * 1024)
+                        var uploaded = 0L
+                        var read: Int
+                        onProgress(0.02f)
+                        while (stream.read(buffer).also { read = it } != -1) {
+                            sink.write(buffer, 0, read)
+                            uploaded += read
+                            if (totalBytes > 0L) {
+                                val fraction = (uploaded.toFloat() / totalBytes.toFloat()).coerceIn(0.02f, 0.96f)
+                                onProgress(fraction)
+                            }
+                        }
+                    }
+                }
+            }
+
+            executeCloudinaryRequest(
+                fileName = file.name,
+                fileRequestBody = fileRequestBody,
+                fallbackMime = cleanMime,
+                uploadPreset = uploadPreset,
+                folder = folder,
+                apiKey = apiKey,
+                apiSecret = apiSecret,
+                onProgress = onProgress
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun uploadAudioFile(
         file: File,
         uploadPreset: String,

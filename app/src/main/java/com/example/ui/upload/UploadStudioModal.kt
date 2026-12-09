@@ -1,6 +1,8 @@
 package com.example.ui.upload
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -8,6 +10,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.example.media.VideoCompressionEngine
+import java.io.File
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,8 +37,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.HistoryToggleOff
 import androidx.compose.material.icons.outlined.Image
@@ -58,6 +66,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -104,6 +113,7 @@ fun UploadStudioModal(
     onResetStatus: () -> Unit,
     onPublish: (
         mediaUri: Uri,
+        isVideoHint: Boolean?,
         targetType: UploadTargetType,
         captionOrDescription: String,
         isReel: Boolean,
@@ -122,7 +132,9 @@ fun UploadStudioModal(
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var selectedIsVideo by remember { mutableStateOf(false) }
     var selectedFileName by remember { mutableStateOf("") }
+    var selectedFileBytes by remember { mutableLongStateOf(0L) }
     var isPreviewMuted by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
     var caption by remember { mutableStateOf("") }
     var publishAsReel by remember { mutableStateOf(true) }
@@ -143,6 +155,7 @@ fun UploadStudioModal(
             selectedUri = uri
             selectedIsVideo = hintedVideo ?: detectIsVideo(context, uri)
             selectedFileName = resolveDisplayName(context, uri)
+            selectedFileBytes = resolveFileSizeBytes(context, uri)
             localError = null
             if (uploadStatus is UploadStatus.Error) {
                 onResetStatus()
@@ -162,9 +175,36 @@ fun UploadStudioModal(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> handlePickedUri(uri, null) }
 
+    val cameraVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) {
+            handlePickedUri(uri, true)
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val outDir = File(context.cacheDir, "camera_capture").apply { mkdirs() }
+            val videoFile = File(outDir, "vesper_cam_${System.currentTimeMillis()}.mp4")
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                videoFile
+            )
+            pendingCameraUri = uri
+            cameraVideoLauncher.launch(uri)
+        } else {
+            localError = "Camera permission is needed to record video. Grant it in Permissions or pick from Gallery."
+        }
+    }
+
     LaunchedEffect(uploadStatus) {
         if (uploadStatus is UploadStatus.Success) {
-            delay(950)
+            delay(1000)
             onResetStatus()
             onDismiss()
         }
@@ -172,7 +212,10 @@ fun UploadStudioModal(
 
     ModalBottomSheet(
         onDismissRequest = {
-            if (uploadStatus !is UploadStatus.UploadingMedia && uploadStatus !is UploadStatus.PublishingToCloud) {
+            if (uploadStatus !is UploadStatus.CompressingMedia &&
+                uploadStatus !is UploadStatus.UploadingMedia &&
+                uploadStatus !is UploadStatus.PublishingToCloud
+            ) {
                 onResetStatus()
                 onDismiss()
             }
@@ -292,15 +335,23 @@ fun UploadStudioModal(
                     }
                     if (selectedFileName.isNotBlank()) {
                         Surface(
-                            color = ObsidianVoid.copy(alpha = 0.78f),
+                            color = ObsidianVoid.copy(alpha = 0.82f),
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, GlassBorder),
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .padding(10.dp)
                         ) {
+                            val sizeSuffix = if (selectedFileBytes > 0L) {
+                                val sizeStr = VideoCompressionEngine.formatMb(selectedFileBytes)
+                                if (selectedIsVideo && selectedFileBytes > 14_500_000L) {
+                                    " • $sizeStr → ~12 MB"
+                                } else {
+                                    " • $sizeStr"
+                                }
+                            } else ""
                             Text(
-                                text = selectedFileName,
+                                text = "$selectedFileName$sizeSuffix",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ChampagneGold,
                                 maxLines = 1,
@@ -322,12 +373,12 @@ fun UploadStudioModal(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Choose a Video or Photo below",
+                            text = "Choose or Record a Video / Photo",
                             style = MaterialTheme.typography.titleMedium,
                             color = IvoryText
                         )
                         Text(
-                            text = "Instant playback preview + direct Cloudinary upload",
+                            text = "Large videos auto-compress to 10–15 MB HD before upload",
                             style = MaterialTheme.typography.labelSmall,
                             color = MutedSilver
                         )
@@ -335,7 +386,7 @@ fun UploadStudioModal(
                 }
             }
 
-            // Explicit Media Picker Action Row (Video / Photo / Files)
+            // Explicit Media Picker Action Row (Video / Camera / Photo / Files)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -352,15 +403,52 @@ fun UploadStudioModal(
                         containerColor = ObsidianElevated,
                         contentColor = ChampagneGold
                     ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .testTag("studio_pick_video_button")
                 ) {
-                    Icon(Icons.Outlined.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Outlined.Videocam, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text("Video", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            val outDir = File(context.cacheDir, "camera_capture").apply { mkdirs() }
+                            val videoFile = File(outDir, "vesper_cam_${System.currentTimeMillis()}.mp4")
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                videoFile
+                            )
+                            pendingCameraUri = uri
+                            cameraVideoLauncher.launch(uri)
+                        } else {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, RoseSilk.copy(alpha = 0.55f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = ObsidianElevated,
+                        contentColor = RoseSilk
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("studio_record_camera_button")
+                ) {
+                    Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Cam", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
 
                 OutlinedButton(
@@ -375,14 +463,14 @@ fun UploadStudioModal(
                         containerColor = ObsidianElevated,
                         contentColor = IvoryText
                     ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .testTag("studio_pick_photo_button")
                 ) {
-                    Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text("Photo", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
 
@@ -396,14 +484,14 @@ fun UploadStudioModal(
                         containerColor = ObsidianElevated,
                         contentColor = MutedSilver
                     ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .testTag("studio_browse_files_button")
                 ) {
-                    Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text("Files", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
             }
@@ -535,8 +623,16 @@ fun UploadStudioModal(
             } else {
                 VesperTextField(
                     value = apiKeyInput,
-                    onValueChange = { apiKeyInput = it },
-                    label = "Cloudinary API Key",
+                    onValueChange = { raw ->
+                        val parsed = parseCloudinaryUrl(raw)
+                        if (parsed != null) {
+                            apiKeyInput = parsed.first
+                            apiSecretInput = parsed.second
+                        } else {
+                            apiKeyInput = raw
+                        }
+                    },
+                    label = "Cloudinary API Key (or paste CLOUDINARY_URL)",
                     placeholder = "123456789012345",
                     leadingIcon = {
                         Icon(
@@ -571,9 +667,52 @@ fun UploadStudioModal(
                 )
             }
 
-            // Upload Progress / Error / Success Feedback
+            // Compression / Upload Progress / Error / Success Feedback
             AnimatedVisibility(visible = uploadStatus !is UploadStatus.Idle || localError != null) {
                 when (uploadStatus) {
+                    is UploadStatus.CompressingMedia -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Compress,
+                                        contentDescription = null,
+                                        tint = RoseSilk,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = uploadStatus.detail,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = RoseSilk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "${(uploadStatus.progress * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = IvoryText
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { uploadStatus.progress },
+                                color = RoseSilk,
+                                trackColor = ObsidianElevated,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                        }
+                    }
                     is UploadStatus.UploadingMedia -> {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
@@ -581,9 +720,12 @@ fun UploadStudioModal(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Uploading to Cloudinary...",
+                                    text = uploadStatus.detail.ifBlank { "Uploading to Cloudinary..." },
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = ChampagneGold
+                                    color = ChampagneGold,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "${(uploadStatus.progress * 100).toInt()}%",
@@ -669,10 +811,12 @@ fun UploadStudioModal(
                 }
             }
 
-            val isUploading = uploadStatus is UploadStatus.UploadingMedia || uploadStatus is UploadStatus.PublishingToCloud
+            val isUploading = uploadStatus is UploadStatus.CompressingMedia ||
+                uploadStatus is UploadStatus.UploadingMedia ||
+                uploadStatus is UploadStatus.PublishingToCloud
             ShimmeringLuxuryButton(
                 text = when (targetType) {
-                    UploadTargetType.POST_OR_REEL -> "Publish to Feed"
+                    UploadTargetType.POST_OR_REEL -> "Publish Video / Reel"
                     UploadTargetType.STORY_24H -> "Publish 24h Story"
                     UploadTargetType.SHOP_PRODUCT -> "List in Atelier"
                 },
@@ -681,11 +825,11 @@ fun UploadStudioModal(
                     localError = null
                     val uri = selectedUri
                     if (uri == null) {
-                        localError = "Please select a video or photo from your device first."
+                        localError = "Please select or record a video or photo first."
                         return@ShimmeringLuxuryButton
                     }
                     if (useSignedUpload && (apiKeyInput.isBlank() || apiSecretInput.isBlank())) {
-                        localError = "Enter both Cloudinary API Key and API Secret for signed upload."
+                        localError = "Enter both Cloudinary API Key and API Secret (or paste CLOUDINARY_URL)."
                         return@ShimmeringLuxuryButton
                     }
                     val parsedPrice = if (targetType == UploadTargetType.SHOP_PRODUCT) {
@@ -699,6 +843,7 @@ fun UploadStudioModal(
 
                     onPublish(
                         uri,
+                        selectedIsVideo,
                         targetType,
                         caption,
                         publishAsReel,
@@ -717,6 +862,29 @@ fun UploadStudioModal(
             Spacer(Modifier.height(10.dp))
         }
     }
+}
+
+private fun parseCloudinaryUrl(input: String): Pair<String, String>? {
+    val cleaned = input.trim().removePrefix("CLOUDINARY_URL=").trim()
+    if (!cleaned.startsWith("cloudinary://", ignoreCase = true)) return null
+    val body = cleaned.substringAfter("://").substringBefore("@")
+    val parts = body.split(":")
+    if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank()) return null
+    return parts[0].trim() to parts[1].trim()
+}
+
+private fun resolveFileSizeBytes(context: Context, uri: Uri): Long {
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (idx >= 0 && !cursor.isNull(idx)) {
+                    return cursor.getLong(idx)
+                }
+            }
+        }
+    }
+    return 0L
 }
 
 private fun detectIsVideo(context: Context, uri: Uri): Boolean {

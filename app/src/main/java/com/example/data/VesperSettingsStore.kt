@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -28,6 +29,10 @@ class VesperSettingsStore(context: Context) {
         prefs[KEY_GOOGLE_WEB_CLIENT_ID] ?: ""
     }
 
+    val hasPromptedPermissionsFlow: Flow<Boolean> = appContext.vesperDataStore.data.map { prefs ->
+        prefs[KEY_PROMPTED_PERMISSIONS] ?: false
+    }
+
     suspend fun saveUploadPreset(preset: String) {
         val cleaned = preset.trim()
         appContext.vesperDataStore.edit { prefs ->
@@ -48,6 +53,12 @@ class VesperSettingsStore(context: Context) {
         }
     }
 
+    suspend fun setHasPromptedPermissions(prompted: Boolean) {
+        appContext.vesperDataStore.edit { prefs ->
+            prefs[KEY_PROMPTED_PERMISSIONS] = prompted
+        }
+    }
+
     companion object {
         const val CLOUDINARY_CLOUD_NAME = "zmkreaym"
         const val CLOUDINARY_UPLOAD_ENDPOINT =
@@ -58,5 +69,6 @@ class VesperSettingsStore(context: Context) {
         private val KEY_CLOUDINARY_API_KEY = stringPreferencesKey("cloudinary_api_key")
         private val KEY_CLOUDINARY_API_SECRET = stringPreferencesKey("cloudinary_api_secret")
         private val KEY_GOOGLE_WEB_CLIENT_ID = stringPreferencesKey("google_web_client_id")
+        private val KEY_PROMPTED_PERMISSIONS = booleanPreferencesKey("has_prompted_permissions")
     }
 }
