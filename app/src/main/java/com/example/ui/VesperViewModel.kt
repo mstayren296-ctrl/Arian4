@@ -1,0 +1,374 @@
+package com.example.ui
+
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.CartEntry
+import com.example.data.CloudinaryUploader
+import com.example.data.CommentItem
+import com.example.data.OrderRecord
+import com.example.data.PostItem
+import com.example.data.ProductItem
+import com.example.data.StoryItem
+import com.example.data.UiState
+import com.example.data.UserProfile
+import com.example.data.VesperRepository
+import com.example.data.VesperSettingsStore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class UploadTargetType {
+    POST_OR_REEL,
+    STORY_24H,
+    SHOP_PRODUCT
+}
+
+sealed interface UploadStatus {
+    data object Idle : UploadStatus
+    data class UploadingMedia(val progress: Float) : UploadStatus
+    data object PublishingToCloud : UploadStatus
+    data class Success(val message: String) : UploadStatus
+    data class Error(val message: String) : UploadStatus
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class VesperViewModel(
+    private val repository: VesperRepository,
+    private val uploader: CloudinaryUploader,
+    private val settingsStore: VesperSettingsStore,
+    val currentUserId: String
+) : ViewModel() {
+
+    val uploadPreset: StateFlow<String> = settingsStore.uploadPresetFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), VesperSettingsStore.DEFAULT_UPLOAD_PRESET)
+
+    val googleWebClientId: StateFlow<String> = settingsStore.googleWebClientIdFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
+
+    val userProfile: StateFlow<UserProfile?> = repository.observeUserProfile(currentUserId)
+        .catch { err ->
+            unwrapOrThrowCancellation(err, "userProfile")
+            emit(null)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val storiesState: StateFlow<UiState<List<StoryItem>>> = repository.observeActiveStories()
+        .toUiState("stories")
+
+    val postsState: StateFlow<UiState<List<PostItem>>> = repository.observePosts()
+        .toUiState("posts")
+
+    val reelsState: StateFlow<UiState<List<PostItem>>> = postsState.map { state ->
+        when (state) {
+            is UiState.Loading -> UiState.Loading
+            is UiState.Error -> state
+            is UiState.Success -> UiState.Success(
+                state.data.filter { it.isReel || it.mediaType == "video" }
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val productsState: StateFlow<UiState<List<ProductItem>>> = repository.observeProducts()
+        .toUiState("products")
+
+    val ordersState: StateFlow<UiState<List<OrderRecord>>> = repository.observeUserOrders(currentUserId)
+        .toUiState("orders")
+
+    private val _activeCommentPostId = MutableStateFlow<String?>(null)
+    val activeCommentPostId: StateFlow<String?> = _activeCommentPostId.asStateFlow()
+
+    val commentsState: StateFlow<UiState<List<CommentItem>>> = _activeCommentPostId
+        .flatMapLatest { postId ->
+            if (postId.isNullOrBlank()) {
+                flowOf(UiState.Success(emptyList()))
+            } else {
+                repository.observeComments(postId)
+                    .map<List<CommentItem>, UiState<List<CommentItem>>> { UiState.Success(it) }
+                    .catch { err ->
+                        val msg = unwrapOrThrowCancellation(err, "comments")
+                        emit(UiState.Error(msg))
+                    }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(emptyList()))
+
+    private val _cartItems = MutableStateFlow<List<CartEntry>>(emptyList())
+    val cartItems: StateFlow<List<CartEntry>> = _cartItems.asStateFlow()
+
+    val cartTotalCount: StateFlow<Int> = _cartItems.map { list ->
+        list.sumOf { it.quantity }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+
+    val cartTotalPrice: StateFlow<Double> = _cartItems.map { list ->
+        list.sumOf { it.product.price * it.quantity }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0.0)
+
+    private val _uploadStatus = MutableStateFlow<UploadStatus>(UploadStatus.Idle)
+    val uploadStatus: StateFlow<UploadStatus> = _uploadStatus.asStateFlow()
+
+    private val _isMuted = MutableStateFlow(true)
+    val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
+
+    private val _actionMessage = MutableStateFlow<String?>(null)
+    val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
+    fun toggleGlobalMute() {
+        _isMuted.value = !_isMuted.value
+    }
+
+    fun clearActionMessage() {
+        _actionMessage.value = null
+    }
+
+    fun resetUploadStatus() {
+        _uploadStatus.value = UploadStatus.Idle
+    }
+
+    fun openCommentsForPost(postId: String) {
+        _activeCommentPostId.value = postId
+    }
+
+    fun closeComments() {
+        _activeCommentPostId.value = null
+    }
+
+    fun saveSettings(preset: String, webClientId: String) {
+        viewModelScope.launch {
+            settingsStore.saveUploadPreset(preset)
+            settingsStore.saveGoogleWebClientId(webClientId)
+            _actionMessage.value = "Cloud settings updated."
+        }
+    }
+
+    fun toggleLike(post: PostItem, forceLike: Boolean? = null) {
+        viewModelScope.launch {
+            repository.togglePostLike(post.id, forceLike).onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to update like."
+            }
+        }
+    }
+
+    fun sendComment(postId: String, text: String) {
+        val profile = currentResolvedProfile()
+        viewModelScope.launch {
+            repository.addComment(postId, profile, text).onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Unable to post comment."
+            }
+        }
+    }
+
+    fun markStoryViewed(story: StoryItem) {
+        if (story.viewerIds.contains(currentUserId)) return
+        viewModelScope.launch {
+            repository.markStoryViewed(story.id)
+        }
+    }
+
+    fun addToCart(product: ProductItem) {
+        val current = _cartItems.value.toMutableList()
+        val existingIdx = current.indexOfFirst { it.product.id == product.id }
+        if (existingIdx >= 0) {
+            val item = current[existingIdx]
+            current[existingIdx] = item.copy(quantity = item.quantity + 1)
+        } else {
+            current.add(CartEntry(product = product, quantity = 1))
+        }
+        _cartItems.value = current
+        _actionMessage.value = "Added ${product.title} to your Atelier Bag."
+    }
+
+    fun updateCartQuantity(productId: String, delta: Int) {
+        val current = _cartItems.value.mapNotNull { entry ->
+            if (entry.product.id == productId) {
+                val next = entry.quantity + delta
+                if (next <= 0) null else entry.copy(quantity = next)
+            } else entry
+        }
+        _cartItems.value = current
+    }
+
+    fun checkoutBag(shippingAddress: String, onSuccess: (orderId: String) -> Unit) {
+        val items = _cartItems.value
+        if (items.isEmpty()) return
+        val profile = currentResolvedProfile()
+        viewModelScope.launch {
+            repository.placeOrder(profile, shippingAddress, items)
+                .onSuccess { orderId ->
+                    _cartItems.value = emptyList()
+                    _actionMessage.value = "Order confirmed (#${orderId.take(6).uppercase()})."
+                    onSuccess(orderId)
+                }
+                .onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Order checkout failed."
+                }
+        }
+    }
+
+    fun uploadAndPublish(
+        mediaUri: Uri,
+        targetType: UploadTargetType,
+        captionOrDescription: String,
+        isReel: Boolean,
+        productTitle: String,
+        productPrice: Double?,
+        productCategory: String,
+        presetOverride: String
+    ) {
+        viewModelScope.launch {
+            val activePreset = presetOverride.trim().ifBlank { uploadPreset.value }
+            if (activePreset != uploadPreset.value) {
+                settingsStore.saveUploadPreset(activePreset)
+            }
+
+            _uploadStatus.value = UploadStatus.UploadingMedia(0.03f)
+            val folder = when (targetType) {
+                UploadTargetType.POST_OR_REEL -> if (isReel) "vesper/reels" else "vesper/posts"
+                UploadTargetType.STORY_24H -> "vesper/stories"
+                UploadTargetType.SHOP_PRODUCT -> "vesper/products"
+            }
+
+            val uploadResult = uploader.uploadMedia(
+                uri = mediaUri,
+                uploadPreset = activePreset,
+                folder = folder,
+                onProgress = { progress ->
+                    _uploadStatus.value = UploadStatus.UploadingMedia(progress)
+                }
+            )
+
+            uploadResult.onFailure { err ->
+                _uploadStatus.value = UploadStatus.Error(
+                    err.localizedMessage ?: "Cloudinary upload failed."
+                )
+                return@launch
+            }
+
+            val cloudMedia = uploadResult.getOrThrow()
+            _uploadStatus.value = UploadStatus.PublishingToCloud
+            val profile = currentResolvedProfile()
+
+            val publishResult = when (targetType) {
+                UploadTargetType.POST_OR_REEL -> repository.publishPost(
+                    user = profile,
+                    mediaUrl = cloudMedia.secureUrl,
+                    mediaType = cloudMedia.resourceType,
+                    isReel = isReel || cloudMedia.resourceType == "video",
+                    caption = captionOrDescription
+                )
+                UploadTargetType.STORY_24H -> repository.publishStory(
+                    user = profile,
+                    mediaUrl = cloudMedia.secureUrl,
+                    mediaType = cloudMedia.resourceType,
+                    caption = captionOrDescription
+                )
+                UploadTargetType.SHOP_PRODUCT -> repository.publishProduct(
+                    user = profile,
+                    title = productTitle,
+                    description = captionOrDescription,
+                    price = productPrice ?: 0.0,
+                    category = productCategory,
+                    mediaUrl = cloudMedia.secureUrl,
+                    mediaType = cloudMedia.resourceType
+                )
+            }
+
+            publishResult
+                .onSuccess {
+                    _uploadStatus.value = UploadStatus.Success(
+                        when (targetType) {
+                            UploadTargetType.POST_OR_REEL -> "Published to Vesper Feed."
+                            UploadTargetType.STORY_24H -> "24h Story is now live."
+                            UploadTargetType.SHOP_PRODUCT -> "Listed in Vesper Atelier."
+                        }
+                    )
+                }
+                .onFailure { err ->
+                    _uploadStatus.value = UploadStatus.Error(
+                        err.localizedMessage ?: "Failed to save item to Firestore."
+                    )
+                }
+        }
+    }
+
+    fun updateProfile(
+        fullName: String,
+        username: String,
+        bio: String,
+        newAvatarUri: Uri?,
+        onDone: () -> Unit
+    ) {
+        viewModelScope.launch {
+            var avatarUrl: String? = null
+            if (newAvatarUri != null) {
+                val res = uploader.uploadMedia(
+                    uri = newAvatarUri,
+                    uploadPreset = uploadPreset.value,
+                    folder = "vesper/avatars",
+                    onProgress = {}
+                )
+                res.onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Avatar upload failed."
+                    return@launch
+                }
+                avatarUrl = res.getOrNull()?.secureUrl
+            }
+            repository.updateUserProfile(currentUserId, fullName, username, bio, avatarUrl)
+                .onSuccess {
+                    _actionMessage.value = "Profile updated."
+                    onDone()
+                }
+                .onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Failed to update profile."
+                }
+        }
+    }
+
+    private fun currentResolvedProfile(): UserProfile {
+        val loaded = userProfile.value
+        if (loaded != null) return loaded
+        val authUser = com.example.data.FirebaseBootstrap.auth.currentUser
+        return UserProfile(
+            id = currentUserId,
+            uid = currentUserId,
+            fullName = authUser?.displayName ?: "Vesper Member",
+            username = authUser?.email?.substringBefore("@") ?: "member",
+            email = authUser?.email.orEmpty(),
+            avatarUrl = authUser?.photoUrl?.toString().orEmpty()
+        )
+    }
+
+    private fun <T> Flow<T>.toUiState(streamName: String): StateFlow<UiState<T>> =
+        map<T, UiState<T>> { UiState.Success(it) }
+            .catch { err ->
+                val msg = unwrapOrThrowCancellation(err, streamName)
+                emit(UiState.Error(msg))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    private fun unwrapOrThrowCancellation(error: Throwable, streamName: String): String {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(TAG, "Error observing $streamName", rootError)
+        return rootError.localizedMessage ?: "Unable to sync $streamName."
+    }
+
+    private companion object {
+        const val TAG = "VesperVM"
+    }
+}

@@ -1,0 +1,45 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.vesperDataStore by preferencesDataStore(name = "vesper_settings")
+
+class VesperSettingsStore(context: Context) {
+    private val appContext = context.applicationContext
+
+    val uploadPresetFlow: Flow<String> = appContext.vesperDataStore.data.map { prefs ->
+        prefs[KEY_UPLOAD_PRESET] ?: DEFAULT_UPLOAD_PRESET
+    }
+
+    val googleWebClientIdFlow: Flow<String> = appContext.vesperDataStore.data.map { prefs ->
+        prefs[KEY_GOOGLE_WEB_CLIENT_ID] ?: ""
+    }
+
+    suspend fun saveUploadPreset(preset: String) {
+        val cleaned = preset.trim().ifBlank { DEFAULT_UPLOAD_PRESET }
+        appContext.vesperDataStore.edit { prefs ->
+            prefs[KEY_UPLOAD_PRESET] = cleaned
+        }
+    }
+
+    suspend fun saveGoogleWebClientId(clientId: String) {
+        appContext.vesperDataStore.edit { prefs ->
+            prefs[KEY_GOOGLE_WEB_CLIENT_ID] = clientId.trim()
+        }
+    }
+
+    companion object {
+        const val CLOUDINARY_CLOUD_NAME = "zmkreaym"
+        const val CLOUDINARY_UPLOAD_ENDPOINT =
+            "https://api.cloudinary.com/v1_1/$CLOUDINARY_CLOUD_NAME/auto/upload"
+        const val DEFAULT_UPLOAD_PRESET = "ml_default"
+
+        private val KEY_UPLOAD_PRESET = stringPreferencesKey("cloudinary_upload_preset")
+        private val KEY_GOOGLE_WEB_CLIENT_ID = stringPreferencesKey("google_web_client_id")
+    }
+}

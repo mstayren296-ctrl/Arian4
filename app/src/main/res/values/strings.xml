@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">Vesper</string>
+    <string name="brand_tagline">Obsidian Social &amp; Atelier</string>
+    <string name="auth_welcome_title">Enter the Atelier</string>
+    <string name="auth_welcome_subtitle">Real-time cinema reels, ephemeral 24-hour stories, and curated collector drops.</string>
+    <string name="auth_sign_in_tab">Sign In</string>
+    <string name="auth_sign_up_tab">Create Account</string>
+    <string name="auth_full_name_label">Full Name</string>
+    <string name="auth_username_label">Username</string>
+    <string name="auth_email_label">Email Address</string>
+    <string name="auth_password_label">Password</string>
+    <string name="auth_sign_in_cta">Sign In to Vesper</string>
+    <string name="auth_sign_up_cta">Join Vesper</string>
+    <string name="auth_google_cta">Continue with Google</string>
+    <string name="nav_feed">Feed</string>
+    <string name="nav_reels">Reels</string>
+    <string name="nav_upload">Create</string>
+    <string name="nav_shop">Atelier</string>
+    <string name="nav_profile">Profile</string>
+    <string name="empty_feed_title">No posts yet</string>
+    <string name="empty_feed_subtitle">No posts yet — tap \'+\' to upload your first video or product!</string>
+    <string name="empty_reels_title">No reels yet</string>
+    <string name="empty_reels_subtitle">Tap \'+\' to publish the first vertical cinema reel to Vesper.</string>
+    <string name="empty_shop_title">Atelier vault is empty</string>
+    <string name="empty_shop_subtitle">Tap \'+\' to list your first luxury piece in the storefront.</string>
+    <string name="empty_stories_hint">Add Story</string>
+</resources>
