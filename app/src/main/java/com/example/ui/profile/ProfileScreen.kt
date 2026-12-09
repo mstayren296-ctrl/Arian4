@@ -693,12 +693,17 @@ private fun ProfileMediaGridCard(
 ) {
     val isVideo = post.mediaType == "video" || post.isReel
     val posterUrl = remember(post.mediaUrl, isVideo) {
-        if (isVideo && post.mediaUrl.contains("/video/upload/")) {
-            val replaced = post.mediaUrl.replace("/video/upload/", "/video/upload/so_0,f_jpg/")
-            val lastDot = replaced.lastIndexOf('.')
-            if (lastDot > replaced.lastIndexOf('/')) "${replaced.substring(0, lastDot)}.jpg" else "$replaced.jpg"
-        } else {
-            post.mediaUrl
+        when {
+            isVideo && post.mediaUrl.contains("ik.imagekit.io", ignoreCase = true) -> {
+                val baseUrl = post.mediaUrl.substringBefore('?').trimEnd('/')
+                "$baseUrl/ik-thumbnail.jpg?tr=so-0"
+            }
+            isVideo && post.mediaUrl.contains("/video/upload/") -> {
+                val replaced = post.mediaUrl.replace("/video/upload/", "/video/upload/so_0,f_jpg/")
+                val lastDot = replaced.lastIndexOf('.')
+                if (lastDot > replaced.lastIndexOf('/')) "${replaced.substring(0, lastDot)}.jpg" else "$replaced.jpg"
+            }
+            else -> post.mediaUrl
         }
     }
 

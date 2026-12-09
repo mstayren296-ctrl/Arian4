@@ -6,10 +6,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.GroupVoiceEngine
 import com.example.data.CartEntry
-import com.example.data.CloudinaryUploader
 import com.example.data.CommentItem
 import com.example.data.GroupMessage
 import com.example.data.GroupRoom
+import com.example.data.ImageKitUploader
 import com.example.data.OrderRecord
 import com.example.data.PostItem
 import com.example.data.ProductItem
@@ -53,7 +53,7 @@ sealed interface UploadStatus {
 @OptIn(ExperimentalCoroutinesApi::class)
 class VesperViewModel(
     private val repository: VesperRepository,
-    private val uploader: CloudinaryUploader,
+    private val uploader: ImageKitUploader,
     private val compressor: VideoCompressionEngine,
     private val settingsStore: VesperSettingsStore,
     private val voiceEngine: GroupVoiceEngine,

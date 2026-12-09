@@ -39,12 +39,17 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Configure Cloudinary environment secret if present
+      - name: Configure ImageKit environment secret if present
         env:
-          CLOUDINARY_URL: ${{ secrets.CLOUDINARY_URL }}
+          IMAGEKIT_PRIVATE_KEY: ${{ secrets.IMAGEKIT_PRIVATE_KEY }}
+          IMAGEKIT_URL_ENDPOINT: ${{ secrets.IMAGEKIT_URL_ENDPOINT }}
         run: |
-          if [ -n "$CLOUDINARY_URL" ]; then
-            printf 'CLOUDINARY_URL=%s\n' "$CLOUDINARY_URL" > .env
+          : > .env
+          if [ -n "$IMAGEKIT_PRIVATE_KEY" ]; then
+            printf 'IMAGEKIT_PRIVATE_KEY=%s\n' "$IMAGEKIT_PRIVATE_KEY" >> .env
+          fi
+          if [ -n "$IMAGEKIT_URL_ENDPOINT" ]; then
+            printf 'IMAGEKIT_URL_ENDPOINT=%s\n' "$IMAGEKIT_URL_ENDPOINT" >> .env
           fi
 
       - name: Build Debug APK

@@ -105,8 +105,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.audio.GroupVoiceEngine
-import com.example.data.CloudinaryUploader
 import com.example.data.FirebaseBootstrap
+import com.example.data.ImageKitUploader
 import com.example.data.UiState
 import com.example.data.VesperRepository
 import com.example.data.VesperSettingsStore
@@ -210,7 +210,7 @@ private fun VesperRoot() {
                         val app = checkNotNull(this[APPLICATION_KEY])
                         VesperViewModel(
                             repository = VesperRepository(),
-                            uploader = CloudinaryUploader(app),
+                            uploader = ImageKitUploader(app),
                             compressor = VideoCompressionEngine(app),
                             settingsStore = VesperSettingsStore(app),
                             voiceEngine = GroupVoiceEngine(app),

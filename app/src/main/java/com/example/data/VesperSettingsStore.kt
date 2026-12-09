@@ -11,65 +11,71 @@ import kotlinx.coroutines.flow.map
 
 private val Context.vesperDataStore by preferencesDataStore(name = "vesper_settings")
 
-data class ResolvedCloudinaryConfig(
-    val cloudName: String,
-    val apiKey: String,
-    val apiSecret: String
+data class ResolvedImageKitConfig(
+    val urlEndpoint: String,
+    val privateKey: String
 ) {
     val uploadEndpoint: String
-        get() = "https://api.cloudinary.com/v1_1/$cloudName/auto/upload"
+        get() = "https://upload.imagekit.io/api/v1/files/upload"
+
+    val hasPlaceholder: Boolean
+        get() = privateKey.contains("your_imagekit", ignoreCase = true) ||
+            privateKey.contains("<") ||
+            privateKey.contains(">")
 
     val isConfigured: Boolean
-        get() = apiKey.isNotBlank() &&
-            apiSecret.isNotBlank() &&
-            !apiKey.contains("your_api_key", ignoreCase = true) &&
-            !apiSecret.contains("your_api_secret", ignoreCase = true) &&
-            !apiKey.startsWith("<") &&
-            !apiSecret.startsWith("<")
+        get() = privateKey.isNotBlank() && !hasPlaceholder
+
+    companion object {
+        const val DEFAULT_URL_ENDPOINT = "https://ik.imagekit.io/emoudvvoe"
+
+        fun parse(
+            rawPrivateKey: String,
+            rawUrlEndpoint: String = DEFAULT_URL_ENDPOINT
+        ): ResolvedImageKitConfig {
+            val cleanKey = rawPrivateKey
+                .trim()
+                .removeSurrounding("\"")
+                .removeSurrounding("'")
+                .let { value ->
+                    if (value.startsWith("IMAGEKIT_PRIVATE_KEY=", ignoreCase = true)) {
+                        value.substringAfter("=")
+                    } else {
+                        value
+                    }
+                }
+                .trim()
+                .removeSurrounding("\"")
+                .removeSurrounding("'")
+
+            val cleanEndpoint = rawUrlEndpoint
+                .trim()
+                .removeSurrounding("\"")
+                .removeSurrounding("'")
+                .let { value ->
+                    if (value.startsWith("IMAGEKIT_URL_ENDPOINT=", ignoreCase = true)) {
+                        value.substringAfter("=")
+                    } else {
+                        value
+                    }
+                }
+                .trim()
+                .trimEnd('/')
+                .ifBlank { DEFAULT_URL_ENDPOINT }
+
+            return ResolvedImageKitConfig(
+                urlEndpoint = cleanEndpoint,
+                privateKey = cleanKey
+            )
+        }
+    }
 }
 
-object CloudinaryConfigResolver {
-    private const val DEFAULT_CLOUD_NAME = "zmkreaym"
-
-    fun resolve(): ResolvedCloudinaryConfig {
-        val raw = BuildConfig.CLOUDINARY_URL
-            .trim()
-            .removeSurrounding("\"")
-            .removeSurrounding("'")
-            .let { value ->
-                if (value.startsWith("CLOUDINARY_URL=", ignoreCase = true)) {
-                    value.substringAfter("=")
-                } else {
-                    value
-                }
-            }
-            .trim()
-            .removeSurrounding("\"")
-            .removeSurrounding("'")
-        if (raw.startsWith("cloudinary://", ignoreCase = true)) {
-            val withoutScheme = raw.substringAfter("://")
-            val credsPart = withoutScheme.substringBefore("@", "")
-            val cloudPart = withoutScheme.substringAfter("@", DEFAULT_CLOUD_NAME)
-                .substringBefore("/")
-                .substringBefore("?")
-                .trim()
-                .ifBlank { DEFAULT_CLOUD_NAME }
-
-            val pieces = credsPart.split(":")
-            if (pieces.size == 2) {
-                return ResolvedCloudinaryConfig(
-                    cloudName = cloudPart,
-                    apiKey = pieces[0].trim(),
-                    apiSecret = pieces[1].trim()
-                )
-            }
-        }
-        return ResolvedCloudinaryConfig(
-            cloudName = DEFAULT_CLOUD_NAME,
-            apiKey = "",
-            apiSecret = ""
-        )
-    }
+object ImageKitConfigResolver {
+    fun resolve(): ResolvedImageKitConfig = ResolvedImageKitConfig.parse(
+        rawPrivateKey = BuildConfig.IMAGEKIT_PRIVATE_KEY,
+        rawUrlEndpoint = BuildConfig.IMAGEKIT_URL_ENDPOINT
+    )
 }
 
 class VesperSettingsStore(context: Context) {
