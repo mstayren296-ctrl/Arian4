@@ -175,9 +175,10 @@ class ImageKitUploader(context: Context) {
     ): Result<ImageKitUploadResult> {
         val config = ImageKitConfigResolver.resolve()
         if (!config.isConfigured) {
+            val reason = if (config.hasPlaceholder) "placeholder config in APK build" else "empty config in APK build"
             return Result.failure(
                 IllegalStateException(
-                    "Cloud media upload is currently unavailable."
+                    "Cloud media upload is currently unavailable ($reason)."
                 )
             )
         }

@@ -44,9 +44,12 @@ jobs:
           IMAGEKIT_PRIVATE_KEY: ${{ secrets.IMAGEKIT_PRIVATE_KEY }}
           IMAGEKIT_URL_ENDPOINT: ${{ secrets.IMAGEKIT_URL_ENDPOINT }}
         run: |
-          : > .env
+          rm -f .env
           if [ -n "$IMAGEKIT_PRIVATE_KEY" ]; then
             printf 'IMAGEKIT_PRIVATE_KEY=%s\n' "$IMAGEKIT_PRIVATE_KEY" >> .env
+            echo "IMAGEKIT_PRIVATE_KEY injected from GitHub Secrets."
+          else
+            echo "::warning::IMAGEKIT_PRIVATE_KEY secret is not set in GitHub Repository Secrets!"
           fi
           if [ -n "$IMAGEKIT_URL_ENDPOINT" ]; then
             printf 'IMAGEKIT_URL_ENDPOINT=%s\n' "$IMAGEKIT_URL_ENDPOINT" >> .env
