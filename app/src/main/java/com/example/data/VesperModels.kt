@@ -8,6 +8,9 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
+const val MONETIZATION_FOLLOWERS_GOAL = 3_000L
+const val MONETIZATION_WATCH_TIME_GOAL_MIN = 20_000_000L
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -20,15 +23,32 @@ data class UserProfile(
     @PropertyName("profile_pic_file_id")
     val profilePicFileId: String = "",
     val avatarUrl: String = "",
+    val bannerUrl: String = "",
     val bio: String = "",
     val followersCount: Long = 0L,
     val followingCount: Long = 0L,
     val followers: List<String> = emptyList(),
     val following: List<String> = emptyList(),
+    val watchTimeMinutes: Long = 0L,
+    val totalViews: Long = 0L,
+    val totalLikesReceived: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
+    val resolvedUid: String
+        get() = uid.ifBlank { id }
+
     val resolvedAvatarRef: String
         get() = profilePicFileId.ifBlank { avatarUrl }
+
+    val resolvedFollowersCount: Long
+        get() = maxOf(followersCount, followers.size.toLong())
+
+    val resolvedFollowingCount: Long
+        get() = maxOf(followingCount, following.size.toLong())
+
+    val isMonetized: Boolean
+        get() = resolvedFollowersCount >= MONETIZATION_FOLLOWERS_GOAL &&
+            watchTimeMinutes >= MONETIZATION_WATCH_TIME_GOAL_MIN
 }
 
 @Keep
@@ -84,9 +104,18 @@ data class PostItem(
     @get:PropertyName("reel")
     @PropertyName("reel")
     val isReel: Boolean = false,
+    val title: String = "",
     val caption: String = "",
+    val category: String = "General",
+    val visibility: String = "Public",
+    val durationSec: Int = 0,
+    val aspectRatio: Float = 16f / 9f,
+    val viewsCount: Long = 0L,
+    val watchTimeMinutes: Long = 0L,
     val likedBy: List<String> = emptyList(),
+    val dislikedBy: List<String> = emptyList(),
     val likesCount: Long = 0L,
+    val dislikesCount: Long = 0L,
     val commentsCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     val timestamp: Timestamp? = null
@@ -107,6 +136,15 @@ data class PostItem(
         get() = telegramThumbFileId.ifBlank {
             if (resolvedMediaType == "image") resolvedMediaRef else ""
         }
+
+    val resolvedTitle: String
+        get() = title.ifBlank {
+            caption.lineSequence().firstOrNull()?.take(90).orEmpty()
+        }
+
+    fun isVisibleTo(currentUid: String): Boolean {
+        return !visibility.equals("Private", ignoreCase = true) || resolvedAuthorId == currentUid
+    }
 }
 
 data class PagedPostsResult(
@@ -124,6 +162,8 @@ data class CommentItem(
     val username: String = "",
     val userAvatarUrl: String = "",
     val text: String = "",
+    val mediaUrl: String = "",
+    val mediaType: String = "",
     val createdAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
@@ -200,6 +240,8 @@ data class GroupMessage(
     val senderUsername: String = "",
     val senderAvatarUrl: String = "",
     val text: String = "",
+    val mediaUrl: String = "",
+    val mediaType: String = "",
     val audioUrl: String = "",
     val audioDurationSec: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null

@@ -649,7 +649,41 @@ fun CloudSettingsDialog(
     onDismiss: () -> Unit,
     onSave: (webClientId: String) -> Unit
 ) {
-    var webClientInput by remember { mutableStateOf(currentWebClientId) }
+    CloudSettingsDialog(
+        currentWebClientId = currentWebClientId,
+        currentBotToken = "",
+        currentChannelId = com.example.data.ResolvedTelegramConfig.DEFAULT_CHANNEL_ID,
+        followersCount = 0L,
+        watchTimeMinutes = 0L,
+        showMonetizationSection = false,
+        onTestTelegram = null,
+        onDismiss = onDismiss,
+        onSave = { clientId, _, _ -> onSave(clientId) }
+    )
+}
+
+@Composable
+fun CloudSettingsDialog(
+    currentWebClientId: String,
+    currentBotToken: String,
+    currentChannelId: String,
+    followersCount: Long,
+    watchTimeMinutes: Long,
+    showMonetizationSection: Boolean = true,
+    onTestTelegram: (((Result<String>) -> Unit) -> Unit)? = null,
+    onDismiss: () -> Unit,
+    onSave: (webClientId: String, botToken: String, channelId: String) -> Unit
+) {
+    var webClientInput by remember(currentWebClientId) { mutableStateOf(currentWebClientId) }
+    var botTokenInput by remember(currentBotToken) { mutableStateOf(currentBotToken) }
+    var channelIdInput by remember(currentChannelId) { mutableStateOf(currentChannelId) }
+    var isTesting by remember { mutableStateOf(false) }
+    var testResultText by remember { mutableStateOf<String?>(null) }
+    var testIsError by remember { mutableStateOf(false) }
+
+    val followersGoal = com.example.data.MONETIZATION_FOLLOWERS_GOAL
+    val watchGoal = com.example.data.MONETIZATION_WATCH_TIME_GOAL_MIN
+    val isMonetized = followersCount >= followersGoal && watchTimeMinutes >= watchGoal
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -665,8 +699,8 @@ fun CloudSettingsDialog(
         },
         title = {
             Text(
-                text = "Google Sign-In Settings",
-                style = MaterialTheme.typography.headlineLarge
+                text = "App Settings & Monetization",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
         },
         text = {
@@ -674,10 +708,157 @@ fun CloudSettingsDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (showMonetizationSection) {
+                    Surface(
+                        color = ObsidianElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isMonetized) com.example.ui.theme.EmeraldSuccess else GlassBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Creator Monetization",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = IvoryText
+                                )
+                                Surface(
+                                    color = if (isMonetized) {
+                                        com.example.ui.theme.EmeraldSuccess.copy(alpha = 0.16f)
+                                    } else {
+                                        ChampagneGold.copy(alpha = 0.14f)
+                                    },
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (isMonetized) "MONETIZATION ON" else "LOCKED",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isMonetized) com.example.ui.theme.EmeraldSuccess else ChampagneGold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Requirements to turn Monetization ON:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSilver
+                            )
+                            Text(
+                                text = "• Followers: $followersCount / 3,000",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = IvoryText
+                            )
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { (followersCount.toFloat() / followersGoal.toFloat()).coerceIn(0f, 1f) },
+                                color = ChampagneGold,
+                                trackColor = Color.White,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                            )
+                            Text(
+                                text = "• Watch Time: $watchTimeMinutes / 20,000,000 min",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = IvoryText
+                            )
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { (watchTimeMinutes.toFloat() / watchGoal.toFloat()).coerceIn(0f, 1f) },
+                                color = com.example.ui.theme.EmeraldSuccess,
+                                trackColor = Color.White,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                            )
+                        }
+                    }
+                }
+
                 Text(
-                    text = "Optional Firebase Web Client ID for one-tap Google Sign-In on this device.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MutedSilver
+                    text = "Telegram Cloud Storage (Bot API & Channel)",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = IvoryText
+                )
+                VesperTextField(
+                    value = botTokenInput,
+                    onValueChange = {
+                        botTokenInput = it
+                        testResultText = null
+                    },
+                    label = "Telegram Bot Token",
+                    placeholder = "123456789:ABCdef... (leave blank if in .env)",
+                    modifier = Modifier.testTag("telegram_bot_token_input")
+                )
+                VesperTextField(
+                    value = channelIdInput,
+                    onValueChange = {
+                        channelIdInput = it
+                        testResultText = null
+                    },
+                    label = "Telegram Channel ID",
+                    placeholder = "-1006085305046",
+                    modifier = Modifier.testTag("telegram_channel_id_input")
+                )
+
+                if (onTestTelegram != null) {
+                    androidx.compose.material3.OutlinedButton(
+                        enabled = !isTesting,
+                        onClick = {
+                            onSave(webClientInput, botTokenInput, channelIdInput)
+                            isTesting = true
+                            testResultText = null
+                            onTestTelegram.invoke { res ->
+                                isTesting = false
+                                res.onSuccess { msg ->
+                                    testIsError = false
+                                    testResultText = msg
+                                }.onFailure { err ->
+                                    testIsError = true
+                                    testResultText = err.localizedMessage ?: "Telegram connection failed."
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                            .testTag("test_telegram_connection_button")
+                    ) {
+                        if (isTesting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ChampagneGold)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = if (isTesting) "Testing..." else "Test Telegram Connection",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ChampagneGold
+                        )
+                    }
+                }
+
+                if (testResultText != null) {
+                    Text(
+                        text = testResultText.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (testIsError) com.example.ui.theme.RubyError else com.example.ui.theme.EmeraldSuccess
+                    )
+                }
+
+                Text(
+                    text = "Google Sign-In",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = IvoryText
                 )
                 VesperTextField(
                     value = webClientInput,
@@ -690,10 +871,10 @@ fun CloudSettingsDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(webClientInput) },
+                onClick = { onSave(webClientInput, botTokenInput, channelIdInput) },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ChampagneGold,
-                    contentColor = ObsidianVoid
+                    contentColor = Color.White
                 ),
                 modifier = Modifier.testTag("save_cloud_settings_button")
             ) {

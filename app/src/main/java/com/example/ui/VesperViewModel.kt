@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.Application
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -12,7 +13,10 @@ import com.example.data.GroupRoom
 import com.example.data.OrderRecord
 import com.example.data.PostItem
 import com.example.data.ProductItem
+import com.example.data.ResolvedTelegramConfig
 import com.example.data.StoryItem
+import com.example.data.TelegramConfigResolver
+import com.example.data.TelegramMediaCache
 import com.example.data.TelegramMediaRefs
 import com.example.data.TelegramStorageService
 import com.example.data.UiState
@@ -31,14 +35,17 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
 enum class UploadTargetType {
-    POST_OR_REEL,
+    LONG_VIDEO,
+    SHORT_VIDEO,
     STORY_24H,
     SHOP_PRODUCT
 }
@@ -59,11 +66,18 @@ class VesperViewModel(
     private val compressor: VideoCompressionEngine,
     private val settingsStore: VesperSettingsStore,
     private val voiceEngine: GroupVoiceEngine,
+    private val mediaCache: TelegramMediaCache,
     val currentUserId: String
 ) : ViewModel() {
 
     val googleWebClientId: StateFlow<String> = settingsStore.googleWebClientIdFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
+
+    val telegramBotToken: StateFlow<String> = settingsStore.telegramBotTokenFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
+
+    val telegramChannelId: StateFlow<String> = settingsStore.telegramChannelIdFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), ResolvedTelegramConfig.DEFAULT_CHANNEL_ID)
 
     val hasPromptedPermissions: StateFlow<Boolean> = settingsStore.hasPromptedPermissionsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
@@ -75,6 +89,9 @@ class VesperViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
+    val allCreatorsState: StateFlow<UiState<List<UserProfile>>> = repository.observeAllCreators()
+        .toUiState("creators")
+
     val followingUserIds: StateFlow<Set<String>> = repository.observeFollowing(currentUserId)
         .map { it.toSet() }
         .catch { emit(emptySet()) }
@@ -82,6 +99,9 @@ class VesperViewModel(
 
     private val _postsState = MutableStateFlow<UiState<List<PostItem>>>(UiState.Loading)
     val postsState: StateFlow<UiState<List<PostItem>>> = _postsState.asStateFlow()
+
+    private val _isRefreshingFeed = MutableStateFlow(false)
+    val isRefreshingFeed: StateFlow<Boolean> = _isRefreshingFeed.asStateFlow()
 
     private val _isLoadingMorePosts = MutableStateFlow(false)
     val isLoadingMorePosts: StateFlow<Boolean> = _isLoadingMorePosts.asStateFlow()
@@ -92,7 +112,41 @@ class VesperViewModel(
     private var lastPostCursor: DocumentSnapshot? = null
     private var isFetchingPosts = false
 
+    private val _activeWatchPost = MutableStateFlow<PostItem?>(null)
+    val activeWatchPost: StateFlow<PostItem?> = _activeWatchPost.asStateFlow()
+
+    private val _minimizedWatchPost = MutableStateFlow<PostItem?>(null)
+    val minimizedWatchPost: StateFlow<PostItem?> = _minimizedWatchPost.asStateFlow()
+
+    private val _selectedCreatorChannel = MutableStateFlow<UserProfile?>(null)
+    val selectedCreatorChannel: StateFlow<UserProfile?> = _selectedCreatorChannel.asStateFlow()
+
+    val selectedCreatorPostsState: StateFlow<UiState<List<PostItem>>> = _selectedCreatorChannel
+        .flatMapLatest { creator ->
+            if (creator == null) {
+                flowOf(UiState.Success(emptyList()))
+            } else {
+                repository.observeUserPosts(creator.resolvedUid)
+                    .map<List<PostItem>, UiState<List<PostItem>>> { UiState.Success(it) }
+                    .catch { err ->
+                        val msg = unwrapOrThrowCancellation(err, "creatorPosts")
+                        emit(UiState.Error(msg))
+                    }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(emptyList()))
+
     init {
+        viewModelScope.launch {
+            combine(
+                settingsStore.telegramBotTokenFlow,
+                settingsStore.telegramChannelIdFlow
+            ) { token, channel -> token to channel }
+                .collect { (token, channel) ->
+                    TelegramConfigResolver.updateRuntimeOverrides(token, channel)
+                }
+        }
+
         viewModelScope.launch {
             val authUser = com.example.data.FirebaseBootstrap.auth.currentUser
             if (authUser != null && authUser.uid == currentUserId) {
@@ -104,6 +158,29 @@ class VesperViewModel(
                 )
             }
         }
+
+        // Real-time feed subscription so uploads from any user show up instantly across accounts
+        viewModelScope.launch {
+            repository.observeFeedPosts(limit = 40)
+                .catch { err ->
+                    val msg = unwrapOrThrowCancellation(err, "feedPosts")
+                    if (_postsState.value !is UiState.Success) {
+                        _postsState.value = UiState.Error(msg)
+                    }
+                }
+                .collect { livePosts ->
+                    val existing = (_postsState.value as? UiState.Success)?.data.orEmpty()
+                    val merged = if (existing.size > livePosts.size) {
+                        val liveIds = livePosts.map { it.resolvedPostId }.toHashSet()
+                        livePosts + existing.filterNot { liveIds.contains(it.resolvedPostId) }
+                    } else {
+                        livePosts
+                    }
+                    _postsState.value = UiState.Success(merged)
+                    syncActiveWatchPostFromList(merged)
+                }
+        }
+
         refreshFeed()
     }
 
@@ -117,9 +194,17 @@ class VesperViewModel(
         when (state) {
             is UiState.Loading -> UiState.Loading
             is UiState.Error -> state
-            is UiState.Success -> UiState.Success(
-                state.data.filter { it.isReel || it.resolvedMediaType == "video" }
-            )
+            is UiState.Success -> {
+                val shorts = state.data.filter {
+                    it.isReel || (it.resolvedMediaType == "video" && it.aspectRatio < 1f)
+                }
+                val fallbackVideos = if (shorts.isEmpty()) {
+                    state.data.filter { it.resolvedMediaType == "video" }
+                } else {
+                    shorts
+                }
+                UiState.Success(fallbackVideos)
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -156,6 +241,10 @@ class VesperViewModel(
     val isVoiceMuted: StateFlow<Boolean> = voiceEngine.isMuted
     val isSpeakerOn: StateFlow<Boolean> = voiceEngine.isSpeakerOn
     val localSpeakingLevel: StateFlow<Float> = voiceEngine.localSpeakingLevel
+    val voiceError: StateFlow<String?> = voiceEngine.voiceError
+
+    private val _isRefreshingGroups = MutableStateFlow(false)
+    val isRefreshingGroups: StateFlow<Boolean> = _isRefreshingGroups.asStateFlow()
 
     private val _isRecordingVoiceNote = MutableStateFlow(false)
     val isRecordingVoiceNote: StateFlow<Boolean> = _isRecordingVoiceNote.asStateFlow()
@@ -180,7 +269,7 @@ class VesperViewModel(
     private val _uploadStatus = MutableStateFlow<UploadStatus>(UploadStatus.Idle)
     val uploadStatus: StateFlow<UploadStatus> = _uploadStatus.asStateFlow()
 
-    private val _isMuted = MutableStateFlow(true)
+    private val _isMuted = MutableStateFlow(false)
     val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
 
     private val _actionMessage = MutableStateFlow<String?>(null)
@@ -190,6 +279,7 @@ class VesperViewModel(
         if (isFetchingPosts) return
         viewModelScope.launch {
             isFetchingPosts = true
+            _isRefreshingFeed.value = true
             if (_postsState.value !is UiState.Success) {
                 _postsState.value = UiState.Loading
             }
@@ -201,6 +291,8 @@ class VesperViewModel(
                 lastPostCursor = page.lastVisibleSnapshot
                 _hasMorePosts.value = page.hasMore
                 _postsState.value = UiState.Success(page.posts)
+                syncActiveWatchPostFromList(page.posts)
+                prebufferUpcomingVideos(page.posts, 0)
             }.onFailure { err ->
                 if (_postsState.value !is UiState.Success) {
                     _postsState.value = UiState.Error(
@@ -210,6 +302,7 @@ class VesperViewModel(
                     _actionMessage.value = err.localizedMessage ?: "Failed to refresh feed."
                 }
             }
+            _isRefreshingFeed.value = false
             isFetchingPosts = false
         }
     }
@@ -239,6 +332,87 @@ class VesperViewModel(
         }
     }
 
+    fun prebufferUpcomingVideos(posts: List<PostItem>, currentIndex: Int) {
+        if (posts.isEmpty()) return
+        val start = (currentIndex + 1).coerceAtLeast(0)
+        val end = (currentIndex + 3).coerceAtMost(posts.lastIndex)
+        if (start > end) return
+        viewModelScope.launch {
+            for (idx in start..end) {
+                val p = posts[idx]
+                if (p.resolvedMediaType == "video" && p.resolvedMediaRef.isNotBlank()) {
+                    mediaCache.prebufferVideo(p.resolvedMediaRef)
+                }
+            }
+        }
+    }
+
+    fun openWatchPost(post: PostItem) {
+        _minimizedWatchPost.value = null
+        _activeWatchPost.value = post
+        if (post.resolvedPostId.isNotBlank()) {
+            loadCommentsForPost(post)
+            viewModelScope.launch {
+                repository.recordViewAndWatchTime(
+                    postId = post.resolvedPostId,
+                    authorId = post.resolvedAuthorId,
+                    incrementViews = true,
+                    watchTimeMinutesDelta = 0L
+                )
+            }
+            updatePostInLoadedFeed(post.resolvedPostId) { it.copy(viewsCount = it.viewsCount + 1) }
+        }
+    }
+
+    fun minimizeWatchPost() {
+        val current = _activeWatchPost.value
+        _activeWatchPost.value = null
+        _minimizedWatchPost.value = current
+    }
+
+    fun closeWatchPost() {
+        _activeWatchPost.value = null
+        _minimizedWatchPost.value = null
+    }
+
+    fun recordWatchMinutes(post: PostItem, minutesDelta: Long) {
+        if (minutesDelta <= 0L || post.resolvedPostId.isBlank()) return
+        viewModelScope.launch {
+            repository.recordViewAndWatchTime(
+                postId = post.resolvedPostId,
+                authorId = post.resolvedAuthorId,
+                incrementViews = false,
+                watchTimeMinutesDelta = minutesDelta
+            )
+        }
+    }
+
+    fun openCreatorChannelById(creatorId: String, fallbackName: String = "", fallbackUsername: String = "", fallbackAvatar: String = "") {
+        val existing = (allCreatorsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.resolvedUid == creatorId }
+        _selectedCreatorChannel.value = existing ?: UserProfile(
+            id = creatorId,
+            uid = creatorId,
+            fullName = fallbackName,
+            username = fallbackUsername,
+            avatarUrl = fallbackAvatar
+        )
+        viewModelScope.launch {
+            val fresh = repository.getUserProfileOnce(creatorId)
+            if (fresh != null) {
+                _selectedCreatorChannel.value = fresh
+            }
+        }
+    }
+
+    fun openCreatorChannel(creator: UserProfile) {
+        _selectedCreatorChannel.value = creator
+    }
+
+    fun closeCreatorChannel() {
+        _selectedCreatorChannel.value = null
+    }
+
     fun toggleGlobalMute() {
         _isMuted.value = !_isMuted.value
     }
@@ -253,12 +427,40 @@ class VesperViewModel(
 
     fun openCommentsForPost(postId: String) {
         _activeCommentPostId.value = postId
+        val loadedPost = findLoadedPost(postId)
+        if (loadedPost != null) {
+            loadCommentsForPost(loadedPost)
+        } else {
+            _commentsState.value = UiState.Loading
+            viewModelScope.launch {
+                val post = repository.getPostOnce(postId)
+                if (post != null) {
+                    loadCommentsForPost(post)
+                } else {
+                    _commentsState.value = UiState.Success(emptyList())
+                }
+            }
+        }
+    }
+
+    private fun findLoadedPost(postId: String): PostItem? {
+        if (postId.isBlank()) return null
+        (_activeWatchPost.value)?.takeIf { it.resolvedPostId == postId }?.let { return it }
+        (_minimizedWatchPost.value)?.takeIf { it.resolvedPostId == postId }?.let { return it }
+        (_postsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.resolvedPostId == postId }?.let { return it }
+        (userPostsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.resolvedPostId == postId }?.let { return it }
+        (selectedCreatorPostsState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.resolvedPostId == postId }?.let { return it }
+        return null
+    }
+
+    private fun loadCommentsForPost(post: PostItem) {
+        val postId = post.resolvedPostId
         _commentsState.value = UiState.Loading
         viewModelScope.launch {
-            val loadedPost = (_postsState.value as? UiState.Success)?.data
-                ?.firstOrNull { it.resolvedPostId == postId }
-                ?: repository.getPostOnce(postId)
-            val msgId = loadedPost?.telegramCommentMessageId ?: 0L
+            val msgId = post.telegramCommentMessageId
             if (msgId <= 0L) {
                 _commentsState.value = UiState.Success(emptyList())
                 return@launch
@@ -279,10 +481,17 @@ class VesperViewModel(
         _activeCommentPostId.value = null
     }
 
-    fun saveSettings(webClientId: String) {
+    fun saveSettings(webClientId: String, botToken: String = telegramBotToken.value, channelId: String = telegramChannelId.value) {
         viewModelScope.launch {
             settingsStore.saveGoogleWebClientId(webClientId)
-            _actionMessage.value = "Settings updated."
+            settingsStore.saveTelegramConfig(botToken, channelId)
+            _actionMessage.value = "Settings saved."
+        }
+    }
+
+    fun testTelegramConnection(onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            onResult(telegramStorage.testConnection())
         }
     }
 
@@ -293,17 +502,27 @@ class VesperViewModel(
     }
 
     fun deletePost(postId: String) {
+        if (postId.isBlank()) return
+        // Optimistic immediate UI removal
+        val current = (_postsState.value as? UiState.Success)?.data
+        if (current != null) {
+            _postsState.value = UiState.Success(current.filterNot { it.resolvedPostId == postId })
+        }
+        if (_activeWatchPost.value?.resolvedPostId == postId) {
+            _activeWatchPost.value = null
+        }
+        if (_minimizedWatchPost.value?.resolvedPostId == postId) {
+            _minimizedWatchPost.value = null
+        }
+
         viewModelScope.launch {
             repository.deletePost(postId)
                 .onSuccess {
-                    val current = (_postsState.value as? UiState.Success)?.data
-                    if (current != null) {
-                        _postsState.value = UiState.Success(current.filterNot { it.resolvedPostId == postId })
-                    }
-                    _actionMessage.value = "Creation deleted from your account."
+                    _actionMessage.value = "Video deleted from your channel."
                 }
                 .onFailure { err ->
                     _actionMessage.value = err.localizedMessage ?: "Failed to delete post."
+                    refreshFeed()
                 }
         }
     }
@@ -312,20 +531,65 @@ class VesperViewModel(
         val postId = post.resolvedPostId
         if (postId.isBlank()) return
         val currentlyLiked = post.likedBy.contains(currentUserId)
+        val currentlyDisliked = post.dislikedBy.contains(currentUserId)
         val shouldLike = forceLike ?: !currentlyLiked
-        if (shouldLike != currentlyLiked) {
-            updatePostInLoadedFeed(postId) { item ->
-                val updatedLikes = if (shouldLike) {
-                    (item.likedBy + currentUserId).distinct()
-                } else {
-                    item.likedBy.filterNot { it == currentUserId }
-                }
-                item.copy(likedBy = updatedLikes, likesCount = updatedLikes.size.toLong())
+        if (shouldLike == currentlyLiked) return
+
+        updatePostInLoadedFeed(postId) { item ->
+            val updatedLikes = if (shouldLike) {
+                (item.likedBy + currentUserId).distinct()
+            } else {
+                item.likedBy.filterNot { it == currentUserId }
+            }
+            val updatedDislikes = if (shouldLike) {
+                item.dislikedBy.filterNot { it == currentUserId }
+            } else {
+                item.dislikedBy
+            }
+            item.copy(
+                likedBy = updatedLikes,
+                likesCount = updatedLikes.size.toLong(),
+                dislikedBy = updatedDislikes,
+                dislikesCount = updatedDislikes.size.toLong()
+            )
+        }
+
+        viewModelScope.launch {
+            repository.togglePostLike(postId, shouldLike, currentlyDisliked).onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to update like."
             }
         }
+    }
+
+    fun toggleDislike(post: PostItem) {
+        val postId = post.resolvedPostId
+        if (postId.isBlank()) return
+        val currentlyDisliked = post.dislikedBy.contains(currentUserId)
+        val currentlyLiked = post.likedBy.contains(currentUserId)
+        val shouldDislike = !currentlyDisliked
+
+        updatePostInLoadedFeed(postId) { item ->
+            val updatedDislikes = if (shouldDislike) {
+                (item.dislikedBy + currentUserId).distinct()
+            } else {
+                item.dislikedBy.filterNot { it == currentUserId }
+            }
+            val updatedLikes = if (shouldDislike) {
+                item.likedBy.filterNot { it == currentUserId }
+            } else {
+                item.likedBy
+            }
+            item.copy(
+                likedBy = updatedLikes,
+                likesCount = updatedLikes.size.toLong(),
+                dislikedBy = updatedDislikes,
+                dislikesCount = updatedDislikes.size.toLong()
+            )
+        }
+
         viewModelScope.launch {
-            repository.togglePostLike(postId, forceLike).onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: "Failed to update like."
+            repository.togglePostDislike(postId, shouldDislike, currentlyLiked).onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to update dislike."
             }
         }
     }
@@ -333,28 +597,88 @@ class VesperViewModel(
     fun toggleFollowUser(targetUserId: String) {
         if (targetUserId.isBlank() || targetUserId == currentUserId) return
         viewModelScope.launch {
-            repository.toggleFollowUser(currentUserId, targetUserId).onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: "Unable to update follow."
+            repository.toggleFollowUser(currentUserId, targetUserId)
+                .onSuccess { nowFollowing ->
+                    _selectedCreatorChannel.value?.let { ch ->
+                        if (ch.resolvedUid == targetUserId) {
+                            val updatedFollowers = if (nowFollowing) {
+                                (ch.followers + currentUserId).distinct()
+                            } else {
+                                ch.followers.filterNot { it == currentUserId }
+                            }
+                            val delta = if (nowFollowing) 1L else -1L
+                            _selectedCreatorChannel.value = ch.copy(
+                                followers = updatedFollowers,
+                                followersCount = (ch.resolvedFollowersCount + delta).coerceAtLeast(0L)
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Unable to update subscription."
+                }
+        }
+    }
+
+    suspend fun fetchUsersByIds(uids: List<String>): List<UserProfile> {
+        val cleanIds = uids.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty()) return emptyList()
+        val cachedMap = buildMap<String, UserProfile> {
+            userProfile.value?.let { put(it.resolvedUid, it) }
+            (allCreatorsState.value as? UiState.Success)?.data?.forEach { put(it.resolvedUid, it) }
+        }
+        val missingIds = cleanIds.filterNot { cachedMap.containsKey(it) }
+        val fetchedMissing = if (missingIds.isNotEmpty()) {
+            repository.getUsersByIds(missingIds).associateBy { it.resolvedUid }
+        } else {
+            emptyMap()
+        }
+        val combined = cachedMap + fetchedMissing
+        return cleanIds.mapNotNull { id ->
+            combined[id] ?: UserProfile(
+                id = id,
+                uid = id,
+                fullName = "Vesper User",
+                username = "member_${id.take(5)}"
+            )
+        }
+    }
+
+    fun refreshProfileAndChannel() {
+        refreshFeed()
+        val selectedId = _selectedCreatorChannel.value?.resolvedUid
+        if (!selectedId.isNullOrBlank()) {
+            viewModelScope.launch {
+                repository.getUserProfileOnce(selectedId)?.let { fresh ->
+                    _selectedCreatorChannel.value = fresh
+                }
             }
         }
     }
 
-    fun sendComment(postId: String, text: String, onResult: (Result<Unit>) -> Unit = {}) {
+    fun sendComment(
+        postId: String,
+        text: String,
+        mediaUri: Uri? = null,
+        mediaTypeHint: String = "",
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
         val profile = currentResolvedProfile()
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) {
-            onResult(Result.failure(IllegalArgumentException("Comment cannot be empty.")))
+        if (trimmed.isEmpty() && mediaUri == null) {
+            onResult(Result.failure(IllegalArgumentException("Enter a comment or attach media.")))
             return
         }
 
-        // Instant optimistic feedback in milliseconds
         val optimisticComment = CommentItem(
             id = "opt_${System.currentTimeMillis()}",
             postId = postId,
             userId = currentUserId,
             username = profile.username,
-            userAvatarUrl = profile.avatarUrl,
+            userAvatarUrl = profile.resolvedAvatarRef,
             text = trimmed,
+            mediaUrl = mediaUri?.toString().orEmpty(),
+            mediaType = mediaTypeHint,
             createdAtMillis = System.currentTimeMillis()
         )
         val currentComments = (_commentsState.value as? UiState.Success)?.data.orEmpty()
@@ -366,8 +690,28 @@ class VesperViewModel(
 
         viewModelScope.launch {
             try {
-                val loadedPost = (_postsState.value as? UiState.Success)?.data
-                    ?.firstOrNull { it.resolvedPostId == postId }
+                var uploadedMediaRef = ""
+                var resolvedType = mediaTypeHint
+                if (mediaUri != null) {
+                    val isVideo = mediaTypeHint == "video"
+                    val prepared = if (isVideo) {
+                        compressor.prepareMediaForUpload(mediaUri, isVideoHint = true) { _, _ -> }.getOrNull()
+                    } else null
+                    val tgRes = if (prepared != null) {
+                        telegramStorage.uploadPreparedMedia(prepared, captionHint = "vesper_comment|@$postId") {}
+                            .also { runCatching { prepared.file?.delete() } }
+                    } else {
+                        telegramStorage.uploadMedia(mediaUri, isVideoHint = isVideo, captionHint = "vesper_comment|@$postId") {}
+                    }
+                    tgRes.onSuccess { uploaded ->
+                        uploadedMediaRef = uploaded.storageRef
+                        if (resolvedType.isBlank()) resolvedType = uploaded.resourceType
+                    }.onFailure { err ->
+                        _actionMessage.value = err.localizedMessage ?: "Attachment upload failed."
+                    }
+                }
+
+                val loadedPost = findLoadedPost(postId)
                     ?: repository.getPostOnce(postId)
 
                 var msgId = loadedPost?.telegramCommentMessageId ?: 0L
@@ -387,10 +731,12 @@ class VesperViewModel(
                         commentMessageId = msgId,
                         postId = postId,
                         user = profile,
-                        text = trimmed
+                        text = trimmed,
+                        mediaRef = uploadedMediaRef,
+                        mediaType = resolvedType
                     )
                     appendRes.onSuccess { updatedList ->
-                        if (_activeCommentPostId.value == postId) {
+                        if (_activeCommentPostId.value == postId || _activeWatchPost.value?.resolvedPostId == postId) {
                             _commentsState.value = UiState.Success(updatedList)
                         }
                         repository.incrementPostCommentCount(postId, exactCount = updatedList.size.toLong())
@@ -408,6 +754,43 @@ class VesperViewModel(
         }
     }
 
+    fun deleteComment(postId: String, comment: CommentItem) {
+        if (postId.isBlank()) return
+        val currentComments = (_commentsState.value as? UiState.Success)?.data.orEmpty()
+        val updatedLocal = currentComments.filterNot {
+            (it.id.isNotBlank() && it.id == comment.id) ||
+                (it.createdAtMillis == comment.createdAtMillis && it.userId == comment.userId && it.text == comment.text)
+        }
+        _commentsState.value = UiState.Success(updatedLocal)
+        updatePostInLoadedFeed(postId) {
+            it.copy(commentsCount = updatedLocal.size.toLong().coerceAtLeast(0L))
+        }
+
+        viewModelScope.launch {
+            val loadedPost = findLoadedPost(postId) ?: repository.getPostOnce(postId)
+            val msgId = loadedPost?.telegramCommentMessageId ?: 0L
+            if (msgId > 0L) {
+                telegramStorage.deleteComment(msgId, postId, comment)
+                    .onSuccess { updatedList ->
+                        if (_activeCommentPostId.value == postId || _activeWatchPost.value?.resolvedPostId == postId) {
+                            _commentsState.value = UiState.Success(updatedList)
+                        }
+                        repository.incrementPostCommentCount(postId, exactCount = updatedList.size.toLong())
+                        updatePostInLoadedFeed(postId) {
+                            it.copy(commentsCount = updatedList.size.toLong())
+                        }
+                        _actionMessage.value = "Comment deleted."
+                    }
+                    .onFailure { err ->
+                        _actionMessage.value = err.localizedMessage ?: "Failed to delete comment from Telegram."
+                    }
+            } else {
+                repository.incrementPostCommentCount(postId, exactCount = updatedLocal.size.toLong())
+                _actionMessage.value = "Comment deleted."
+            }
+        }
+    }
+
     fun markStoryViewed(story: StoryItem) {
         if (story.viewerIds.contains(currentUserId)) return
         viewModelScope.launch {
@@ -416,6 +799,16 @@ class VesperViewModel(
     }
 
     // Group Lounge Operations
+    fun refreshGroups() {
+        viewModelScope.launch {
+            _isRefreshingGroups.value = true
+            repository.fetchGroupsOnce().onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Unable to refresh groups."
+            }
+            _isRefreshingGroups.value = false
+        }
+    }
+
     fun openGroupRoom(room: GroupRoom) {
         _selectedGroup.value = room
     }
@@ -425,28 +818,82 @@ class VesperViewModel(
     }
 
     fun createGroup(name: String, topic: String, onResult: (Result<String>) -> Unit) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            onResult(Result.failure(IllegalArgumentException("Enter a group name.")))
+            return
+        }
+        val cleanTopic = topic.trim().ifBlank { "Live Voice & Salon Chat" }
         val profile = currentResolvedProfile()
+        val preId = repository.newGroupId()
+
+        // Instant optimistic entry into the newly created group
+        _selectedGroup.value = GroupRoom(
+            id = preId,
+            name = cleanName,
+            topic = cleanTopic,
+            creatorId = currentUserId,
+            creatorUsername = profile.username.ifBlank { "member" },
+            lastMessagePreview = "Group created by @${profile.username.ifBlank { "member" }}"
+        )
+        onResult(Result.success(preId))
+
         viewModelScope.launch {
-            val res = repository.createGroup(profile, name, topic)
-            res.onSuccess { newId ->
-                _selectedGroup.value = GroupRoom(
-                    id = newId,
-                    name = name.trim(),
-                    topic = topic.trim().ifBlank { "Live Voice & Salon Chat" },
-                    creatorId = currentUserId,
-                    creatorUsername = profile.username
-                )
-            }.onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: "Failed to create group."
-            }
-            onResult(res)
+            repository.createGroup(profile, cleanName, cleanTopic, preallocatedId = preId)
+                .onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Group sync error — please retry."
+                }
         }
     }
 
-    fun sendGroupText(groupId: String, text: String, onResult: (Result<Unit>) -> Unit = {}) {
+    fun deleteGroupMessage(groupId: String, messageId: String) {
+        if (groupId.isBlank() || messageId.isBlank()) return
+        viewModelScope.launch {
+            repository.deleteGroupMessage(groupId, messageId)
+                .onSuccess { _actionMessage.value = "Message deleted." }
+                .onFailure { err -> _actionMessage.value = err.localizedMessage ?: "Unable to delete message." }
+        }
+    }
+
+    fun sendGroupText(
+        groupId: String,
+        text: String,
+        mediaUri: Uri? = null,
+        mediaTypeHint: String = "",
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
         val profile = currentResolvedProfile()
         viewModelScope.launch {
-            val res = repository.sendGroupMessage(groupId, profile, text)
+            var uploadedMediaRef = ""
+            var resolvedType = mediaTypeHint
+            if (mediaUri != null) {
+                val isVideo = mediaTypeHint == "video"
+                val prepared = if (isVideo) {
+                    compressor.prepareMediaForUpload(mediaUri, isVideoHint = true) { _, _ -> }.getOrNull()
+                } else null
+                val tgRes = if (prepared != null) {
+                    telegramStorage.uploadPreparedMedia(prepared, captionHint = "vesper_lounge|$groupId") {}
+                        .also { runCatching { prepared.file?.delete() } }
+                } else {
+                    telegramStorage.uploadMedia(mediaUri, isVideoHint = isVideo, captionHint = "vesper_lounge|$groupId") {}
+                }
+                tgRes.onSuccess { uploaded ->
+                    uploadedMediaRef = uploaded.storageRef
+                    if (resolvedType.isBlank()) resolvedType = uploaded.resourceType
+                }.onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Media upload failed."
+                    onResult(Result.failure(err))
+                    return@launch
+                }
+            }
+
+            val res = repository.sendGroupMessage(
+                groupId = groupId,
+                user = profile,
+                text = text,
+                mediaUrl = uploadedMediaRef,
+                mediaType = resolvedType
+            )
             res.onFailure { err ->
                 _actionMessage.value = err.localizedMessage ?: "Failed to send message."
             }
@@ -503,6 +950,7 @@ class VesperViewModel(
         voiceEngine.joinVoiceRoom(groupId, currentUserId, currentResolvedProfile())
     }
 
+    fun clearVoiceError() = voiceEngine.clearVoiceError()
     fun toggleVoiceMute() = voiceEngine.toggleMute()
     fun toggleVoiceSpeaker() = voiceEngine.toggleSpeakerphone()
     fun leaveVoiceRoom() = voiceEngine.leaveVoiceRoom()
@@ -549,33 +997,55 @@ class VesperViewModel(
         }
     }
 
+    suspend fun inspectSelectedVideo(uri: Uri) = compressor.inspectVideoAndExtractFrames(uri)
+
     fun uploadAndPublish(
         mediaUri: Uri,
         isVideoHint: Boolean?,
         targetType: UploadTargetType,
+        title: String,
         captionOrDescription: String,
-        isReel: Boolean,
+        category: String,
+        visibility: String,
+        trimStartMs: Long?,
+        trimEndMs: Long?,
+        musicUri: Uri?,
+        replaceOriginalAudio: Boolean,
+        customThumbUri: Uri?,
+        selectedFrameThumbFile: File?,
+        durationSec: Int,
+        aspectRatio: Float,
         productTitle: String,
         productPrice: Double?,
         productCategory: String
     ) {
         viewModelScope.launch {
+            var tempThumbFile: File? = null
             try {
                 _uploadStatus.value = UploadStatus.CompressingMedia(
                     progress = 0.02f,
-                    detail = "Preparing media..."
+                    detail = "Preparing media in background..."
                 )
+
+                if (customThumbUri != null) {
+                    tempThumbFile = compressor.compressThumbnailUnder100Kb(customThumbUri)
+                }
+                val resolvedThumbFile = tempThumbFile ?: selectedFrameThumbFile
 
                 val prepared = compressor.prepareMediaForUpload(
                     uri = mediaUri,
                     isVideoHint = isVideoHint,
+                    trimStartMs = trimStartMs,
+                    trimEndMs = trimEndMs,
+                    musicUri = musicUri,
+                    replaceOriginalAudio = replaceOriginalAudio,
                     onCompressionProgress = { progress, detail ->
                         _uploadStatus.value = UploadStatus.CompressingMedia(progress, detail)
                     }
                 ).getOrElse { err ->
-                    _uploadStatus.value = UploadStatus.Error(
-                        err.localizedMessage ?: "Unable to prepare selected video/photo."
-                    )
+                    val msg = err.localizedMessage ?: "Unable to prepare selected video/photo."
+                    _uploadStatus.value = UploadStatus.Error(msg)
+                    _actionMessage.value = msg
                     return@launch
                 }
 
@@ -583,21 +1053,23 @@ class VesperViewModel(
                     val finalSizeLabel = VideoCompressionEngine.formatMb(prepared.finalBytes)
                     val origSizeLabel = VideoCompressionEngine.formatMb(prepared.originalBytes)
                     val uploadDetail = if (prepared.wasCompressed) {
-                        "Optimized $origSizeLabel → $finalSizeLabel • Sending..."
+                        "Optimized $origSizeLabel -> $finalSizeLabel • Uploading to Telegram..."
                     } else {
-                        "Sending $finalSizeLabel to cloud..."
+                        "Uploading $finalSizeLabel to Telegram..."
                     }
 
                     _uploadStatus.value = UploadStatus.UploadingMedia(0.03f, uploadDetail)
                     val profile = currentResolvedProfile()
                     val tag = when (targetType) {
-                        UploadTargetType.POST_OR_REEL -> "vesper_post|@${profile.username}"
+                        UploadTargetType.LONG_VIDEO -> "vesper_video|@${profile.username}|$title"
+                        UploadTargetType.SHORT_VIDEO -> "vesper_short|@${profile.username}|$title"
                         UploadTargetType.STORY_24H -> "vesper_story|@${profile.username}"
                         UploadTargetType.SHOP_PRODUCT -> "vesper_product|$productTitle"
                     }
 
                     val uploadResult = telegramStorage.uploadPreparedMedia(
                         prepared = prepared,
+                        thumbnailFile = resolvedThumbFile,
                         captionHint = tag,
                         onProgress = { progress ->
                             _uploadStatus.value = UploadStatus.UploadingMedia(progress, uploadDetail)
@@ -605,9 +1077,9 @@ class VesperViewModel(
                     )
 
                     uploadResult.onFailure { err ->
-                        _uploadStatus.value = UploadStatus.Error(
-                            err.localizedMessage ?: "Telegram media upload failed."
-                        )
+                        val msg = err.localizedMessage ?: "Telegram media upload failed."
+                        _uploadStatus.value = UploadStatus.Error(msg)
+                        _actionMessage.value = msg
                         return@launch
                     }
 
@@ -616,7 +1088,8 @@ class VesperViewModel(
                     val finalMediaType = if (prepared.isVideo) "video" else tgMedia.resourceType
 
                     when (targetType) {
-                        UploadTargetType.POST_OR_REEL -> {
+                        UploadTargetType.LONG_VIDEO, UploadTargetType.SHORT_VIDEO -> {
+                            val isShort = targetType == UploadTargetType.SHORT_VIDEO
                             val commentThreadRes = telegramStorage.createCommentThreadMessage()
                             val commentMessageId = commentThreadRes.getOrDefault(0L)
                             val publishRes = repository.publishPost(
@@ -625,20 +1098,26 @@ class VesperViewModel(
                                 telegramThumbFileId = tgMedia.thumbnailFileId,
                                 telegramCommentMessageId = commentMessageId,
                                 mediaType = finalMediaType,
-                                isReel = isReel || prepared.isVideo || finalMediaType == "video",
-                                caption = captionOrDescription
+                                isReel = isShort,
+                                title = title.ifBlank { captionOrDescription.take(60) },
+                                caption = captionOrDescription,
+                                category = category,
+                                visibility = visibility,
+                                durationSec = durationSec,
+                                aspectRatio = if (isShort) 9f / 16f else aspectRatio
                             )
                             publishRes.onSuccess { createdPost ->
                                 val current = (_postsState.value as? UiState.Success)?.data.orEmpty()
                                 _postsState.value = UiState.Success(
                                     (listOf(createdPost) + current).distinctBy { it.resolvedPostId }
                                 )
-                                val sizeNote = if (prepared.wasCompressed) " ($origSizeLabel → $finalSizeLabel)" else ""
-                                _uploadStatus.value = UploadStatus.Success("Published to Feed & your Account$sizeNote!")
+                                val label = if (isShort) "Short" else "Video"
+                                _uploadStatus.value = UploadStatus.Success("$label published to Telegram & Feed!")
+                                _actionMessage.value = "$label published live!"
                             }.onFailure { err ->
-                                _uploadStatus.value = UploadStatus.Error(
-                                    err.localizedMessage ?: "Failed to index post in Firestore."
-                                )
+                                val msg = err.localizedMessage ?: "Failed to index post in Firestore."
+                                _uploadStatus.value = UploadStatus.Error(msg)
+                                _actionMessage.value = msg
                             }
                         }
 
@@ -649,12 +1128,12 @@ class VesperViewModel(
                                 mediaType = finalMediaType,
                                 caption = captionOrDescription
                             ).onSuccess {
-                                val sizeNote = if (prepared.wasCompressed) " ($origSizeLabel → $finalSizeLabel)" else ""
-                                _uploadStatus.value = UploadStatus.Success("24h Story is live$sizeNote!")
+                                _uploadStatus.value = UploadStatus.Success("24h Story is live!")
+                                _actionMessage.value = "24h Story published!"
                             }.onFailure { err ->
-                                _uploadStatus.value = UploadStatus.Error(
-                                    err.localizedMessage ?: "Failed to index story in Firestore."
-                                )
+                                val msg = err.localizedMessage ?: "Failed to publish story."
+                                _uploadStatus.value = UploadStatus.Error(msg)
+                                _actionMessage.value = msg
                             }
                         }
 
@@ -669,12 +1148,12 @@ class VesperViewModel(
                                 telegramThumbFileId = tgMedia.thumbnailFileId,
                                 mediaType = finalMediaType
                             ).onSuccess {
-                                val sizeNote = if (prepared.wasCompressed) " ($origSizeLabel → $finalSizeLabel)" else ""
-                                _uploadStatus.value = UploadStatus.Success("Listed in Vesper Atelier$sizeNote!")
+                                _uploadStatus.value = UploadStatus.Success("Listed in Vesper Atelier!")
+                                _actionMessage.value = "Listed in Vesper Atelier!"
                             }.onFailure { err ->
-                                _uploadStatus.value = UploadStatus.Error(
-                                    err.localizedMessage ?: "Failed to index product in Firestore."
-                                )
+                                val msg = err.localizedMessage ?: "Failed to index product."
+                                _uploadStatus.value = UploadStatus.Error(msg)
+                                _actionMessage.value = msg
                             }
                         }
                     }
@@ -683,7 +1162,11 @@ class VesperViewModel(
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Unhandled exception in uploadAndPublish", t)
-                _uploadStatus.value = UploadStatus.Error(t.localizedMessage ?: "An unexpected error occurred during upload.")
+                val msg = t.localizedMessage ?: "An unexpected error occurred during upload."
+                _uploadStatus.value = UploadStatus.Error(msg)
+                _actionMessage.value = msg
+            } finally {
+                runCatching { tempThumbFile?.delete() }
             }
         }
     }
@@ -721,7 +1204,7 @@ class VesperViewModel(
                     profilePicFileId = newProfilePicFileId
                 )
                 updateRes.onSuccess {
-                    _actionMessage.value = "Profile updated."
+                    _actionMessage.value = "Profile saved."
                 }.onFailure { err ->
                     _actionMessage.value = err.localizedMessage ?: "Failed to update profile."
                 }
@@ -739,11 +1222,28 @@ class VesperViewModel(
         voiceEngine.release()
     }
 
+    private fun syncActiveWatchPostFromList(posts: List<PostItem>) {
+        val activeId = _activeWatchPost.value?.resolvedPostId ?: return
+        posts.firstOrNull { it.resolvedPostId == activeId }?.let { updated ->
+            _activeWatchPost.value = updated
+        }
+    }
+
     private fun updatePostInLoadedFeed(postId: String, transform: (PostItem) -> PostItem) {
-        val current = (_postsState.value as? UiState.Success)?.data ?: return
-        _postsState.value = UiState.Success(
-            current.map { item -> if (item.resolvedPostId == postId) transform(item) else item }
-        )
+        val current = (_postsState.value as? UiState.Success)?.data
+        if (current != null) {
+            _postsState.value = UiState.Success(
+                current.map { item -> if (item.resolvedPostId == postId) transform(item) else item }
+            )
+        }
+        val active = _activeWatchPost.value
+        if (active != null && active.resolvedPostId == postId) {
+            _activeWatchPost.value = transform(active)
+        }
+        val minimized = _minimizedWatchPost.value
+        if (minimized != null && minimized.resolvedPostId == postId) {
+            _minimizedWatchPost.value = transform(minimized)
+        }
     }
 
     private fun currentResolvedProfile(): UserProfile {

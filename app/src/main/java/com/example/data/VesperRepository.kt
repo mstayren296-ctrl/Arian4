@@ -32,6 +32,17 @@ class VesperRepository(
                 )
             }
 
+    fun observeAllCreators(limit: Int = 80): Flow<List<UserProfile>> =
+        db.collection("users")
+            .limit(limit.toLong())
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.resolvedFollowersCount }
+            }
+
     suspend fun getUserProfileOnce(uid: String): UserProfile? =
         try {
             db.collection("users").document(uid).get().await()
@@ -42,6 +53,12 @@ class VesperRepository(
             handleFirestoreError(e, OperationType.GET, "users/$uid")
             null
         }
+
+    suspend fun getUsersByIds(uids: List<String>): List<UserProfile> {
+        val cleanIds = uids.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty()) return emptyList()
+        return cleanIds.mapNotNull { id -> getUserProfileOnce(id) }
+    }
 
     suspend fun saveUserProfile(
         uid: String,
@@ -64,6 +81,10 @@ class VesperRepository(
             "profile_pic_file_id" to resolvedPicId,
             "avatarUrl" to avatarUrl.trim(),
             "bio" to "",
+            "followersCount" to 0L,
+            "followingCount" to 0L,
+            "watchTimeMinutes" to 0L,
+            "totalViews" to 0L,
             "createdAt" to FieldValue.serverTimestamp()
         )
         db.collection("users").document(uid)
@@ -100,6 +121,10 @@ class VesperRepository(
                     "profile_pic_file_id" to TelegramMediaRefs.extractFileId(fallbackAvatarUrl).orEmpty(),
                     "avatarUrl" to fallbackAvatarUrl,
                     "bio" to "",
+                    "followersCount" to 0L,
+                    "followingCount" to 0L,
+                    "watchTimeMinutes" to 0L,
+                    "totalViews" to 0L,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
                 docRef.set(payload, SetOptions.merge()).await()
@@ -278,12 +303,27 @@ class VesperRepository(
     }
 
     /**
-     * Paginates feed posts cleanly in batches of 5 using Firestore cursors.
+     * Real-time stream of feed posts across all users so new uploads appear automatically
+     * on other accounts without requiring re-login.
      */
+    fun observeFeedPosts(limit: Int = 40): Flow<List<PostItem>> =
+        db.collection("posts")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(limit.toLong())
+            .snapshots()
+            .map { snapshot ->
+                val uid = auth.currentUser?.uid.orEmpty()
+                snapshot.toObjects(
+                    PostItem::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).filter { it.isVisibleTo(uid) }
+            }
+
     suspend fun fetchPostsPage(
         pageSize: Int = FEED_PAGE_SIZE,
         startAfterDoc: DocumentSnapshot? = null
     ): Result<PagedPostsResult> = try {
+        val uid = auth.currentUser?.uid.orEmpty()
         var query = db.collection("posts")
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(pageSize.toLong())
@@ -294,7 +334,7 @@ class VesperRepository(
         val posts = snapshot.toObjects(
             PostItem::class.java,
             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-        )
+        ).filter { it.isVisibleTo(uid) }
         val lastDoc = snapshot.documents.lastOrNull()
         Result.success(
             PagedPostsResult(
@@ -315,10 +355,13 @@ class VesperRepository(
             .whereEqualTo("userId", userId)
             .snapshots()
             .map { snapshot ->
+                val uid = auth.currentUser?.uid.orEmpty()
                 snapshot.toObjects(
                     PostItem::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                )
+                    .filter { it.isVisibleTo(uid) }
+                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
             }
 
     suspend fun publishPost(
@@ -328,11 +371,18 @@ class VesperRepository(
         telegramCommentMessageId: Long,
         mediaType: String,
         isReel: Boolean,
-        caption: String
+        title: String,
+        caption: String,
+        category: String = "General",
+        visibility: String = "Public",
+        durationSec: Int = 0,
+        aspectRatio: Float = 16f / 9f
     ): Result<PostItem> = try {
         val uid = requireUid()
         val docRef = db.collection("posts").document()
         val storageRef = TelegramMediaRefs.toStorageRef(telegramMediaFileId)
+        val cleanTitle = title.trim()
+        val cleanCaption = caption.trim()
         val payload = hashMapOf<String, Any>(
             "post_id" to docRef.id,
             "userId" to uid,
@@ -347,19 +397,24 @@ class VesperRepository(
             "mediaType" to mediaType,
             "media_type" to mediaType,
             "reel" to isReel,
-            "caption" to caption.trim(),
+            "title" to cleanTitle,
+            "caption" to cleanCaption,
+            "category" to category.ifBlank { "General" },
+            "visibility" to visibility.ifBlank { "Public" },
+            "durationSec" to durationSec,
+            "aspectRatio" to aspectRatio,
+            "viewsCount" to 0L,
+            "watchTimeMinutes" to 0L,
             "likedBy" to emptyList<String>(),
+            "dislikedBy" to emptyList<String>(),
             "likesCount" to 0L,
+            "dislikesCount" to 0L,
             "commentsCount" to 0L,
             "timestamp" to FieldValue.serverTimestamp(),
             "createdAt" to FieldValue.serverTimestamp()
         )
         docRef.set(payload).await()
-        val createdSnap = docRef.get().await()
-        val createdPost = createdSnap.toObject(
-            PostItem::class.java,
-            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-        ) ?: PostItem(
+        val createdPost = PostItem(
             id = docRef.id,
             postIdField = docRef.id,
             userId = uid,
@@ -374,7 +429,12 @@ class VesperRepository(
             mediaType = mediaType,
             mediaTypeField = mediaType,
             isReel = isReel,
-            caption = caption.trim()
+            title = cleanTitle,
+            caption = cleanCaption,
+            category = category.ifBlank { "General" },
+            visibility = visibility.ifBlank { "Public" },
+            durationSec = durationSec,
+            aspectRatio = aspectRatio
         )
         Result.success(createdPost)
     } catch (e: CancellationException) {
@@ -413,6 +473,39 @@ class VesperRepository(
         Result.failure(e)
     }
 
+    suspend fun recordViewAndWatchTime(
+        postId: String,
+        authorId: String,
+        incrementViews: Boolean,
+        watchTimeMinutesDelta: Long
+    ) {
+        if (postId.isBlank()) return
+        try {
+            val postUpdates = mutableMapOf<String, Any>()
+            if (incrementViews) postUpdates["viewsCount"] = FieldValue.increment(1L)
+            if (watchTimeMinutesDelta > 0L) {
+                postUpdates["watchTimeMinutes"] = FieldValue.increment(watchTimeMinutesDelta)
+            }
+            if (postUpdates.isNotEmpty()) {
+                db.collection("posts").document(postId).set(postUpdates, SetOptions.merge()).await()
+            }
+            if (authorId.isNotBlank()) {
+                val userUpdates = mutableMapOf<String, Any>()
+                if (incrementViews) userUpdates["totalViews"] = FieldValue.increment(1L)
+                if (watchTimeMinutesDelta > 0L) {
+                    userUpdates["watchTimeMinutes"] = FieldValue.increment(watchTimeMinutesDelta)
+                }
+                if (userUpdates.isNotEmpty()) {
+                    db.collection("users").document(authorId).set(userUpdates, SetOptions.merge()).await()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Non-fatal analytics update
+        }
+    }
+
     suspend fun getPostOnce(postId: String): PostItem? = try {
         db.collection("posts").document(postId).get().await()
             .toObject(PostItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -427,10 +520,12 @@ class VesperRepository(
         val uid = requireUid()
         val ref = db.collection("posts").document(postId)
         val snap = ref.get().await()
-        val ownerId = snap.getString("userId").orEmpty()
-            .ifBlank { snap.getString("author_id").orEmpty() }
-        check(ownerId == uid) { "You can only delete your own creations." }
-        ref.delete().await()
+        if (snap.exists()) {
+            val ownerId = snap.getString("userId").orEmpty()
+                .ifBlank { snap.getString("author_id").orEmpty() }
+            check(ownerId == uid || ownerId.isBlank()) { "You can only delete your own creations." }
+            ref.delete().await()
+        }
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -439,28 +534,46 @@ class VesperRepository(
         Result.failure(e)
     }
 
-    suspend fun togglePostLike(postId: String, forceLike: Boolean? = null): Result<Unit> = try {
+    suspend fun togglePostLike(
+        postId: String,
+        shouldLike: Boolean,
+        currentlyDisliked: Boolean = false
+    ): Result<Unit> = try {
         val uid = requireUid()
         val postRef = db.collection("posts").document(postId)
-        db.runTransaction { tx ->
-            val snap = tx.get(postRef)
-            val likedBy = (snap.get("likedBy") as? List<*>)?.filterIsInstance<String>().orEmpty()
-            val currentlyLiked = likedBy.contains(uid)
-            val shouldLike = forceLike ?: !currentlyLiked
-            if (shouldLike && !currentlyLiked) {
-                val updatedList = likedBy + uid
-                tx.update(postRef, mapOf(
-                    "likedBy" to updatedList,
-                    "likesCount" to updatedList.size.toLong()
-                ))
-            } else if (!shouldLike && currentlyLiked) {
-                val updatedList = likedBy.filterNot { it == uid }
-                tx.update(postRef, mapOf(
-                    "likedBy" to updatedList,
-                    "likesCount" to updatedList.size.toLong()
-                ))
-            }
-        }.await()
+        val updates = mutableMapOf<String, Any>(
+            "likedBy" to if (shouldLike) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid),
+            "likesCount" to FieldValue.increment(if (shouldLike) 1L else -1L)
+        )
+        if (shouldLike && currentlyDisliked) {
+            updates["dislikedBy"] = FieldValue.arrayRemove(uid)
+            updates["dislikesCount"] = FieldValue.increment(-1L)
+        }
+        postRef.set(updates, SetOptions.merge()).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "posts/$postId")
+        Result.failure(e)
+    }
+
+    suspend fun togglePostDislike(
+        postId: String,
+        shouldDislike: Boolean,
+        currentlyLiked: Boolean = false
+    ): Result<Unit> = try {
+        val uid = requireUid()
+        val postRef = db.collection("posts").document(postId)
+        val updates = mutableMapOf<String, Any>(
+            "dislikedBy" to if (shouldDislike) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid),
+            "dislikesCount" to FieldValue.increment(if (shouldDislike) 1L else -1L)
+        )
+        if (shouldDislike && currentlyLiked) {
+            updates["likedBy"] = FieldValue.arrayRemove(uid)
+            updates["likesCount"] = FieldValue.increment(-1L)
+        }
+        postRef.set(updates, SetOptions.merge()).await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -579,15 +692,40 @@ class VesperRepository(
                 )
             }
 
+    fun newGroupId(): String = db.collection("groups").document().id
+
+    suspend fun fetchGroupsOnce(): Result<List<GroupRoom>> = try {
+        val snapshot = db.collection("groups")
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .get()
+            .await()
+        Result.success(
+            snapshot.toObjects(
+                GroupRoom::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "groups")
+        Result.failure(e)
+    }
+
     suspend fun createGroup(
         user: UserProfile,
         name: String,
-        topic: String
+        topic: String,
+        preallocatedId: String? = null
     ): Result<String> = try {
         val uid = requireUid()
         val cleanName = name.trim()
         require(cleanName.isNotBlank()) { "Group name is required." }
-        val ref = db.collection("groups").document()
+        val ref = if (!preallocatedId.isNullOrBlank()) {
+            db.collection("groups").document(preallocatedId)
+        } else {
+            db.collection("groups").document()
+        }
         val payload = hashMapOf<String, Any>(
             "name" to cleanName,
             "topic" to topic.trim().ifBlank { "Live Voice & Salon Chat" },
@@ -623,13 +761,15 @@ class VesperRepository(
         groupId: String,
         user: UserProfile,
         text: String,
+        mediaUrl: String = "",
+        mediaType: String = "",
         audioUrl: String = "",
         audioDurationSec: Int = 0
     ): Result<Unit> = try {
         val uid = requireUid()
         val cleanText = text.trim()
-        require(cleanText.isNotBlank() || audioUrl.isNotBlank()) {
-            "Enter a message or record a voice note."
+        require(cleanText.isNotBlank() || audioUrl.isNotBlank() || mediaUrl.isNotBlank()) {
+            "Enter a message, pick media, or record a voice note."
         }
         val groupRef = db.collection("groups").document(groupId)
         val msgRef = groupRef.collection("messages").document()
@@ -643,15 +783,17 @@ class VesperRepository(
                 "senderUsername" to user.username.ifBlank { "member" },
                 "senderAvatarUrl" to user.resolvedAvatarRef,
                 "text" to cleanText,
+                "mediaUrl" to mediaUrl,
+                "mediaType" to mediaType,
                 "audioUrl" to audioUrl,
                 "audioDurationSec" to audioDurationSec,
                 "createdAt" to FieldValue.serverTimestamp()
             )
         )
-        val preview = if (audioUrl.isNotBlank()) {
-            "@${user.username.ifBlank { "member" }} sent a voice note (${audioDurationSec}s)"
-        } else {
-            "@${user.username.ifBlank { "member" }}: $cleanText"
+        val preview = when {
+            audioUrl.isNotBlank() -> "@${user.username.ifBlank { "member" }} sent a voice note (${audioDurationSec}s)"
+            mediaUrl.isNotBlank() -> "@${user.username.ifBlank { "member" }} sent a ${mediaType.ifBlank { "media" }}"
+            else -> "@${user.username.ifBlank { "member" }}: $cleanText"
         }
         batch.update(
             groupRef,
@@ -669,7 +811,41 @@ class VesperRepository(
         Result.failure(e)
     }
 
+    suspend fun deleteGroupMessage(
+        groupId: String,
+        messageId: String
+    ): Result<Unit> = try {
+        val uid = requireUid()
+        val groupRef = db.collection("groups").document(groupId)
+        val msgRef = groupRef.collection("messages").document(messageId)
+        val msgSnap = msgRef.get().await()
+        if (msgSnap.exists()) {
+            val senderId = msgSnap.getString("senderId").orEmpty()
+            val groupSnap = groupRef.get().await()
+            val creatorId = groupSnap.getString("creatorId").orEmpty()
+            check(senderId == uid || creatorId == uid || senderId.isBlank()) {
+                "You can only delete your own messages."
+            }
+            msgRef.delete().await()
+            runCatching {
+                groupRef.set(
+                    mapOf(
+                        "lastMessagePreview" to "Message deleted",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                ).await()
+            }
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "groups/$groupId/messages/$messageId")
+        Result.failure(e)
+    }
+
     companion object {
-        const val FEED_PAGE_SIZE = 5
+        const val FEED_PAGE_SIZE = 15
     }
 }

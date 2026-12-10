@@ -63,6 +63,13 @@ class GroupVoiceEngine(context: Context) {
     private val _participants = MutableStateFlow<List<VoiceParticipant>>(emptyList())
     val participants: StateFlow<List<VoiceParticipant>> = _participants.asStateFlow()
 
+    private val _voiceError = MutableStateFlow<String?>(null)
+    val voiceError: StateFlow<String?> = _voiceError.asStateFlow()
+
+    fun clearVoiceError() {
+        _voiceError.value = null
+    }
+
     private var captureJob: Job? = null
     private var membersRef: DatabaseReference? = null
     private var membersListener: ValueEventListener? = null
@@ -90,6 +97,7 @@ class GroupVoiceEngine(context: Context) {
 
         currentUid = uid
         currentUser = user
+        _voiceError.value = null
         _activeGroupId.value = groupId
         _isMuted.value = false
         _isSpeakerOn.value = true
@@ -130,6 +138,7 @@ class GroupVoiceEngine(context: Context) {
 
             override fun onCancelled(error: DatabaseError) {
                 Log.w(TAG, "Members listener cancelled: ${error.message}")
+                _voiceError.value = "Voice room sync error: ${error.message}"
             }
         }
         membersListener = mListener
@@ -153,6 +162,7 @@ class GroupVoiceEngine(context: Context) {
 
             override fun onCancelled(error: DatabaseError) {
                 Log.w(TAG, "Audio listener cancelled: ${error.message}")
+                _voiceError.value = "Voice audio stream error: ${error.message}"
             }
         }
         audioListener = aListener
@@ -209,7 +219,7 @@ class GroupVoiceEngine(context: Context) {
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(FRAME_SAMPLES * 4)
 
-            val recorder = AudioRecord(
+            var recorder = AudioRecord(
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -217,19 +227,37 @@ class GroupVoiceEngine(context: Context) {
                 minBuf
             )
             if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                runCatching { recorder.release() }
+                recorder = AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf
+                )
+            }
+            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                runCatching { recorder.release() }
                 Log.e(TAG, "AudioRecord failed to initialize")
+                _voiceError.value = "Microphone capture could not start. Check audio permissions."
                 return@launch
             }
 
-            val aec = if (AcousticEchoCanceler.isAvailable()) {
-                AcousticEchoCanceler.create(recorder.audioSessionId)?.apply { enabled = true }
-            } else null
-            val ns = if (NoiseSuppressor.isAvailable()) {
-                NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true }
-            } else null
-            val agc = if (AutomaticGainControl.isAvailable()) {
-                AutomaticGainControl.create(recorder.audioSessionId)?.apply { enabled = true }
-            } else null
+            val aec = runCatching {
+                if (AcousticEchoCanceler.isAvailable()) {
+                    AcousticEchoCanceler.create(recorder.audioSessionId)?.apply { enabled = true }
+                } else null
+            }.getOrNull()
+            val ns = runCatching {
+                if (NoiseSuppressor.isAvailable()) {
+                    NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true }
+                } else null
+            }.getOrNull()
+            val agc = runCatching {
+                if (AutomaticGainControl.isAvailable()) {
+                    AutomaticGainControl.create(recorder.audioSessionId)?.apply { enabled = true }
+                } else null
+            }.getOrNull()
 
             val pcmBuffer = ShortArray(FRAME_SAMPLES)
             val encoderState = ImaAdpcm.State()
@@ -256,8 +284,8 @@ class GroupVoiceEngine(context: Context) {
                         pushMemberPresence(speakingLevel = rms)
                     }
 
-                    // Noise gate to avoid broadcasting background silence
-                    if (rms < 0.014f) continue
+                    // Light noise gate to avoid flooding RTDB with dead silence
+                    if (rms < 0.006f) continue
 
                     val encoded = ImaAdpcm.encode(pcmBuffer, read, encoderState)
                     val b64 = Base64.encodeToString(encoded, Base64.NO_WRAP)
@@ -349,11 +377,13 @@ class GroupVoiceEngine(context: Context) {
             mapOf(
                 "fullName" to currentUser.fullName.ifBlank { currentUser.username.ifBlank { "Vesper Member" } },
                 "username" to currentUser.username.ifBlank { "member" },
-                "avatarUrl" to currentUser.avatarUrl,
+                "avatarUrl" to currentUser.resolvedAvatarRef,
                 "isMuted" to _isMuted.value,
                 "speakingLevel" to speakingLevel.toDouble()
             )
-        )
+        ).addOnFailureListener { err ->
+            Log.w(TAG, "Presence update failed: ${err.message}")
+        }
     }
 
     private fun configureCommunicationAudio(speakerOn: Boolean) {

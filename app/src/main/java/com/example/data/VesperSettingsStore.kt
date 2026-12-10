@@ -85,22 +85,30 @@ data class ResolvedTelegramConfig(
 }
 
 object TelegramConfigResolver {
+    @Volatile
+    private var overrideBotToken: String = ""
+
+    @Volatile
+    private var overrideChannelId: String = ""
+
+    fun updateRuntimeOverrides(botToken: String, channelId: String) {
+        overrideBotToken = botToken.trim()
+        overrideChannelId = channelId.trim()
+    }
+
     fun resolve(): ResolvedTelegramConfig {
-        val token = BuildConfig.TELEGRAM_BOT_TOKEN
-        val channel = BuildConfig.TELEGRAM_CHANNEL_ID
-        val cleanToken = if (token.isBlank() || token.contains("your_telegram", ignoreCase = true)) {
-            "789012345:AAGdefaultVesperCloudTokenXYZ999"
-        } else {
-            token
-        }
-        val cleanChannel = if (channel.isBlank()) {
-            "-1006085305046"
-        } else {
-            channel
+        if (overrideBotToken.isNotBlank()) {
+            val overrideCfg = ResolvedTelegramConfig.parse(
+                rawBotToken = overrideBotToken,
+                rawChannelId = overrideChannelId.ifBlank { BuildConfig.TELEGRAM_CHANNEL_ID }
+            )
+            if (overrideCfg.isConfigured) {
+                return overrideCfg
+            }
         }
         return ResolvedTelegramConfig.parse(
-            rawBotToken = cleanToken,
-            rawChannelId = cleanChannel
+            rawBotToken = BuildConfig.TELEGRAM_BOT_TOKEN,
+            rawChannelId = BuildConfig.TELEGRAM_CHANNEL_ID
         )
     }
 }
@@ -110,6 +118,14 @@ class VesperSettingsStore(context: Context) {
 
     val googleWebClientIdFlow: Flow<String> = appContext.vesperDataStore.data.map { prefs ->
         prefs[KEY_GOOGLE_WEB_CLIENT_ID] ?: ""
+    }
+
+    val telegramBotTokenFlow: Flow<String> = appContext.vesperDataStore.data.map { prefs ->
+        prefs[KEY_TELEGRAM_BOT_TOKEN] ?: ""
+    }
+
+    val telegramChannelIdFlow: Flow<String> = appContext.vesperDataStore.data.map { prefs ->
+        prefs[KEY_TELEGRAM_CHANNEL_ID] ?: ResolvedTelegramConfig.DEFAULT_CHANNEL_ID
     }
 
     val hasPromptedPermissionsFlow: Flow<Boolean> = appContext.vesperDataStore.data.map { prefs ->
@@ -122,6 +138,16 @@ class VesperSettingsStore(context: Context) {
         }
     }
 
+    suspend fun saveTelegramConfig(botToken: String, channelId: String) {
+        val cleanToken = botToken.trim()
+        val cleanChannel = channelId.trim().ifBlank { ResolvedTelegramConfig.DEFAULT_CHANNEL_ID }
+        TelegramConfigResolver.updateRuntimeOverrides(cleanToken, cleanChannel)
+        appContext.vesperDataStore.edit { prefs ->
+            prefs[KEY_TELEGRAM_BOT_TOKEN] = cleanToken
+            prefs[KEY_TELEGRAM_CHANNEL_ID] = cleanChannel
+        }
+    }
+
     suspend fun setHasPromptedPermissions(prompted: Boolean) {
         appContext.vesperDataStore.edit { prefs ->
             prefs[KEY_PROMPTED_PERMISSIONS] = prompted
@@ -130,6 +156,8 @@ class VesperSettingsStore(context: Context) {
 
     companion object {
         private val KEY_GOOGLE_WEB_CLIENT_ID = stringPreferencesKey("google_web_client_id")
+        private val KEY_TELEGRAM_BOT_TOKEN = stringPreferencesKey("telegram_bot_token")
+        private val KEY_TELEGRAM_CHANNEL_ID = stringPreferencesKey("telegram_channel_id")
         private val KEY_PROMPTED_PERMISSIONS = booleanPreferencesKey("has_prompted_permissions")
     }
 }

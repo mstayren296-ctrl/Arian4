@@ -126,4 +126,46 @@ class ExampleUnitTest {
         assertTrue(trimmedList.isNotEmpty())
         assertEquals("user_100", trimmedList.last().username)
     }
+
+    @Test
+    fun telegramCommentCodec_deletesCommentCleanly() {
+        val (firstJson, _) = TelegramCommentCodec.appendAndSerialize(
+            existingRawText = "[]",
+            newComment = TelegramCommentRecord(
+                user = "alice",
+                userId = "u1",
+                text = "First comment",
+                time = 1001L
+            )
+        )
+        val (secondJson, twoComments) = TelegramCommentCodec.appendAndSerialize(
+            existingRawText = firstJson,
+            newComment = TelegramCommentRecord(
+                user = "bob",
+                userId = "u2",
+                text = "Delete me",
+                time = 1002L
+            )
+        )
+        assertEquals(2, twoComments.size)
+
+        val (afterDeleteJson, remaining) = TelegramCommentCodec.deleteAndSerialize(
+            existingRawText = secondJson,
+            targetTime = 1002L,
+            targetUserId = "u2",
+            targetText = "Delete me"
+        )
+        assertEquals(1, remaining.size)
+        assertEquals("alice", remaining[0].username)
+        assertEquals("First comment", remaining[0].text)
+
+        val (emptyJson, noneLeft) = TelegramCommentCodec.deleteAndSerialize(
+            existingRawText = afterDeleteJson,
+            targetTime = 1001L,
+            targetUserId = "u1",
+            targetText = "First comment"
+        )
+        assertEquals("[]", emptyJson)
+        assertTrue(noneLeft.isEmpty())
+    }
 }

@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,9 +14,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +44,7 @@ class TelegramMediaCache private constructor(context: Context) {
     private val telegramService = TelegramStorageService(appContext)
     private val fileCacheDir = File(appContext.cacheDir, "vesper_tg_files").apply { mkdirs() }
     private val fileMutexes = ConcurrentHashMap<String, Mutex>()
+    private val prebufferedKeys = ConcurrentHashMap.newKeySet<String>()
 
     private val downloadClient = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
@@ -65,16 +69,12 @@ class TelegramMediaCache private constructor(context: Context) {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
-    /**
-     * Resolves an image, avatar, thumbnail, or audio reference to a local cached File if it is a
-     * Telegram file_id, downloading via dynamic `getFile` on first access and serving instantaneously
-     * from disk on all subsequent renders. Non-Telegram URLs (https://, content://) pass straight through.
-     */
     suspend fun resolveCachedFileModel(rawRef: String, defaultExt: String = "bin"): Any? {
         val trimmed = rawRef.trim()
         if (trimmed.isBlank()) return null
 
         val fileId = TelegramMediaRefs.extractFileId(trimmed) ?: return trimmed
+        if (fileId.startsWith("local_upload_")) return null
         val safeKey = sha256Hex(fileId)
         val cachedExisting = findExistingCachedFile(safeKey)
         if (cachedExisting != null) {
@@ -130,11 +130,6 @@ class TelegramMediaCache private constructor(context: Context) {
         }
     }
 
-    /**
-     * Resolves a video reference for ExoPlayer. Telegram file_ids use a stable customCacheKey
-     * (`tg_<hash>`) inside Media3 SimpleCache so even after Telegram's temporary `file_path`
-     * URL expires, already-cached chunks stream immediately from disk with zero re-downloads.
-     */
     suspend fun resolveVideoSource(rawRef: String): Result<ResolvedVideoPlaybackSource> {
         val trimmed = rawRef.trim()
         if (trimmed.isBlank()) {
@@ -148,12 +143,44 @@ class TelegramMediaCache private constructor(context: Context) {
                 )
             )
 
+        if (fileId.startsWith("local_upload_")) {
+            return Result.failure(IllegalStateException("This post was uploaded before Telegram storage was configured."))
+        }
+
         val cacheKey = "tg_${sha256Hex(fileId)}"
         return telegramService.resolveFreshFileUrl(fileId).map { freshUrl ->
             ResolvedVideoPlaybackSource(
                 playbackUri = freshUrl,
                 cacheKey = cacheKey
             )
+        }
+    }
+
+    /**
+     * Pre-buffers the first ~1.5 MB of upcoming Feed or Shorts videos in the background
+     * so playback begins instantaneously when swiping or tapping.
+     */
+    suspend fun prebufferVideo(rawRef: String, maxBytes: Long = 1_500_000L) {
+        val trimmed = rawRef.trim()
+        if (trimmed.isBlank()) return
+        val source = resolveVideoSource(trimmed).getOrNull() ?: return
+        val key = source.cacheKey ?: sha256Hex(source.playbackUri)
+        if (!prebufferedKeys.add(key)) return
+
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val dataSource = (videoCacheDataSourceFactory as CacheDataSource.Factory).createDataSource()
+                val dataSpec = DataSpec.Builder()
+                    .setUri(source.playbackUri)
+                    .setKey(source.cacheKey ?: key)
+                    .setPosition(0L)
+                    .setLength(maxBytes)
+                    .build()
+                CacheWriter(dataSource, dataSpec, null, null).cache()
+            }.onFailure { err ->
+                prebufferedKeys.remove(key)
+                Log.d("TelegramMediaCache", "Prebuffer skipped for $key: ${err.message}")
+            }
         }
     }
 

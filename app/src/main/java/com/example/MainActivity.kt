@@ -8,14 +8,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -34,6 +29,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,27 +37,37 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -71,6 +77,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,15 +89,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,42 +109,46 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import coil.compose.AsyncImage
 import com.example.audio.GroupVoiceEngine
 import com.example.data.FirebaseBootstrap
+import com.example.data.PostItem
+import com.example.data.TelegramMediaCache
 import com.example.data.TelegramStorageService
 import com.example.data.UiState
 import com.example.data.VesperRepository
 import com.example.data.VesperSettingsStore
+import com.example.data.rememberResolvedMediaModel
 import com.example.media.VideoCompressionEngine
+import com.example.ui.UploadStatus
 import com.example.ui.UploadTargetType
 import com.example.ui.VesperViewModel
 import com.example.ui.auth.AuthScreen
 import com.example.ui.components.AnimatedVoiceOrb
+import com.example.ui.components.CloudSettingsDialog
 import com.example.ui.feed.CommentsBottomSheet
 import com.example.ui.feed.FeedScreen
 import com.example.ui.feed.FullscreenStoryViewer
 import com.example.ui.lounge.GroupLoungeScreen
 import com.example.ui.permissions.PermissionsHubSheet
-import com.example.ui.permissions.hasPendingRuntimePermissions
 import com.example.ui.profile.ProfileScreen
 import com.example.ui.reels.ReelsScreen
+import com.example.ui.search.CreatorChannelDialog
+import com.example.ui.search.SearchScreen
 import com.example.ui.shop.AnimatedBagDrawerOverlay
 import com.example.ui.shop.ShopScreen
-import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.GlassSurface
-import com.example.ui.theme.IridescentViolet
 import com.example.ui.theme.IvoryText
-import com.example.ui.theme.LuxuryGradientBrush
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.RoseSilk
 import com.example.ui.theme.RubyError
 import com.example.ui.theme.VesperTheme
+import com.example.ui.theme.YoutubeRed
 import com.example.ui.upload.UploadStudioModal
+import com.example.ui.watch.WatchVideoScreen
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.NonCancellable
@@ -161,8 +169,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         FirebaseBootstrap.ensureInitialized(this)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(ObsidianVoid.toArgb()),
-            navigationBarStyle = SystemBarStyle.dark(ObsidianVoid.toArgb())
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.WHITE,
+                android.graphics.Color.WHITE
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.WHITE,
+                android.graphics.Color.WHITE
+            )
         )
         setContent {
             VesperTheme {
@@ -182,11 +196,9 @@ private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 
 @Composable
 private fun VesperRoot() {
-    val context = LocalContext.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val settingsStore = remember(context) { VesperSettingsStore(context.applicationContext) }
-    val googleWebClientId by settingsStore.googleWebClientIdFlow.collectAsStateWithLifecycle(
-        initialValue = ""
-    )
+    val googleWebClientId by settingsStore.googleWebClientIdFlow.collectAsStateWithLifecycle(initialValue = "")
     val scope = rememberCoroutineScope()
     val auth = remember { FirebaseBootstrap.auth }
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
@@ -215,6 +227,7 @@ private fun VesperRoot() {
                             compressor = VideoCompressionEngine(app),
                             settingsStore = VesperSettingsStore(app),
                             voiceEngine = GroupVoiceEngine(app),
+                            mediaCache = TelegramMediaCache.getInstance(app),
                             currentUserId = user.uid
                         )
                     }
@@ -239,14 +252,15 @@ private fun VesperAuthenticatedShell(
     viewModel: VesperViewModel,
     onSignOut: () -> Unit
 ) {
-    val context = LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_FEED
 
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
+    val allCreatorsState by viewModel.allCreatorsState.collectAsStateWithLifecycle()
     val storiesState by viewModel.storiesState.collectAsStateWithLifecycle()
     val postsState by viewModel.postsState.collectAsStateWithLifecycle()
+    val isRefreshingFeed by viewModel.isRefreshingFeed.collectAsStateWithLifecycle()
     val isLoadingMorePosts by viewModel.isLoadingMorePosts.collectAsStateWithLifecycle()
     val hasMorePosts by viewModel.hasMorePosts.collectAsStateWithLifecycle()
     val followingUserIds by viewModel.followingUserIds.collectAsStateWithLifecycle()
@@ -256,16 +270,23 @@ private fun VesperAuthenticatedShell(
     val ordersState by viewModel.ordersState.collectAsStateWithLifecycle()
     val commentsState by viewModel.commentsState.collectAsStateWithLifecycle()
     val activeCommentPostId by viewModel.activeCommentPostId.collectAsStateWithLifecycle()
+    val activeWatchPost by viewModel.activeWatchPost.collectAsStateWithLifecycle()
+    val minimizedWatchPost by viewModel.minimizedWatchPost.collectAsStateWithLifecycle()
+    val selectedCreatorChannel by viewModel.selectedCreatorChannel.collectAsStateWithLifecycle()
+    val selectedCreatorPostsState by viewModel.selectedCreatorPostsState.collectAsStateWithLifecycle()
+
     val cartItems by viewModel.cartItems.collectAsStateWithLifecycle()
     val cartCount by viewModel.cartTotalCount.collectAsStateWithLifecycle()
     val cartTotalPrice by viewModel.cartTotalPrice.collectAsStateWithLifecycle()
     val uploadStatus by viewModel.uploadStatus.collectAsStateWithLifecycle()
     val googleWebClientId by viewModel.googleWebClientId.collectAsStateWithLifecycle()
-    val hasPromptedPermissions by viewModel.hasPromptedPermissions.collectAsStateWithLifecycle()
+    val telegramBotToken by viewModel.telegramBotToken.collectAsStateWithLifecycle()
+    val telegramChannelId by viewModel.telegramChannelId.collectAsStateWithLifecycle()
     val isMuted by viewModel.isMuted.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
 
     val groupsState by viewModel.groupsState.collectAsStateWithLifecycle()
+    val isRefreshingGroups by viewModel.isRefreshingGroups.collectAsStateWithLifecycle()
     val selectedGroup by viewModel.selectedGroup.collectAsStateWithLifecycle()
     val groupMessagesState by viewModel.groupMessagesState.collectAsStateWithLifecycle()
     val activeVoiceGroupId by viewModel.activeVoiceGroupId.collectAsStateWithLifecycle()
@@ -273,16 +294,16 @@ private fun VesperAuthenticatedShell(
     val isVoiceMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
     val isSpeakerOn by viewModel.isSpeakerOn.collectAsStateWithLifecycle()
     val localSpeakingLevel by viewModel.localSpeakingLevel.collectAsStateWithLifecycle()
+    val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
     val isRecordingVoiceNote by viewModel.isRecordingVoiceNote.collectAsStateWithLifecycle()
 
     var showUploadStudio by remember { mutableStateOf(false) }
-    var uploadInitialType by remember { mutableStateOf(UploadTargetType.POST_OR_REEL) }
+    var uploadInitialType by remember { mutableStateOf(UploadTargetType.LONG_VIDEO) }
     var showBagDrawer by remember { mutableStateOf(false) }
     var showPermissionsSheet by remember { mutableStateOf(false) }
-    var isFirstLaunchPermPrompt by remember { mutableStateOf(false) }
+    var showSearchScreen by remember { mutableStateOf(false) }
+    var showCloudSettings by remember { mutableStateOf(false) }
     var storyViewerStartIndex by remember { mutableStateOf<Int?>(null) }
-
-    // Permissions prompt is now accessible on-demand from Profile/Settings rather than blocking startup.
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(actionMessage) {
@@ -299,6 +320,14 @@ private fun VesperAuthenticatedShell(
         showUploadStudio = true
     }
 
+    val navigateToTab: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(ROUTE_FEED) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -307,9 +336,22 @@ private fun VesperAuthenticatedShell(
         val isExpanded = maxWidth >= 840.dp
 
         BackHandler(
-            enabled = activeCommentPostId != null || showUploadStudio || storyViewerStartIndex != null || showBagDrawer || showPermissionsSheet || currentRoute != ROUTE_FEED
+            enabled = activeWatchPost != null ||
+                selectedCreatorChannel != null ||
+                showSearchScreen ||
+                showCloudSettings ||
+                activeCommentPostId != null ||
+                showUploadStudio ||
+                storyViewerStartIndex != null ||
+                showBagDrawer ||
+                showPermissionsSheet ||
+                currentRoute != ROUTE_FEED
         ) {
             when {
+                activeWatchPost != null -> viewModel.minimizeWatchPost()
+                selectedCreatorChannel != null -> viewModel.closeCreatorChannel()
+                showSearchScreen -> showSearchScreen = false
+                showCloudSettings -> showCloudSettings = false
                 activeCommentPostId != null -> viewModel.closeComments()
                 showUploadStudio -> showUploadStudio = false
                 storyViewerStartIndex != null -> storyViewerStartIndex = null
@@ -327,11 +369,48 @@ private fun VesperAuthenticatedShell(
         Scaffold(
             containerColor = ObsidianVoid,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = {
-                SnackbarHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier.padding(bottom = if (isExpanded) 16.dp else 92.dp)
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            topBar = {
+                YouTubeTopAppBar(
+                    cartCount = cartCount,
+                    onSearchClick = { showSearchScreen = true },
+                    onRefreshClick = {
+                        when (currentRoute) {
+                            ROUTE_LOUNGE -> viewModel.refreshGroups()
+                            ROUTE_PROFILE -> viewModel.refreshProfileAndChannel()
+                            else -> viewModel.refreshFeed()
+                        }
+                    },
+                    onSettingsClick = { showCloudSettings = true },
+                    onBagClick = { showBagDrawer = true }
                 )
+            },
+            bottomBar = {
+                if (!isExpanded) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        val mini = minimizedWatchPost
+                        if (mini != null && activeWatchPost == null) {
+                            WatchMiniPlayerBar(
+                                post = mini,
+                                onExpand = { viewModel.openWatchPost(mini) },
+                                onClose = { viewModel.closeWatchPost() }
+                            )
+                        }
+                        VesperCompactBottomBar(
+                            currentRoute = currentRoute,
+                            isVoiceActive = activeVoiceGroupId != null,
+                            onNavigate = navigateToTab,
+                            onUploadClick = {
+                                val defaultTarget = if (currentRoute == ROUTE_REELS) {
+                                    UploadTargetType.SHORT_VIDEO
+                                } else {
+                                    UploadTargetType.LONG_VIDEO
+                                }
+                                openUpload(defaultTarget)
+                            }
+                        )
+                    }
+                }
             }
         ) { innerPadding ->
             Row(
@@ -342,26 +421,58 @@ private fun VesperAuthenticatedShell(
                 if (isExpanded) {
                     VesperNavigationRail(
                         currentRoute = currentRoute,
-                        onNavigate = { route ->
-                            navController.navigate(route) {
-                                popUpTo(ROUTE_FEED) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        onUploadClick = { openUpload(UploadTargetType.POST_OR_REEL) }
+                        onNavigate = navigateToTab,
+                        onUploadClick = { openUpload(UploadTargetType.LONG_VIDEO) }
                     )
                 }
 
-                Box(
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                 ) {
+                    // Live Background Upload Progress Banner
+                    UploadProgressBanner(
+                        status = uploadStatus,
+                        onDismiss = viewModel::resetUploadStatus
+                    )
+
+                    // Floating Live Voice Mini-Bar when in a call outside Lounge
+                    val activeGroupName = remember(activeVoiceGroupId, groupsState) {
+                        (groupsState as? UiState.Success)?.data
+                            ?.firstOrNull { it.id == activeVoiceGroupId }?.name ?: "Live Voice Lounge"
+                    }
+                    AnimatedVisibility(
+                        visible = activeVoiceGroupId != null && currentRoute != ROUTE_LOUNGE,
+                        enter = fadeIn() + slideInVertically { -it },
+                        exit = fadeOut() + slideOutVertically { -it }
+                    ) {
+                        LiveVoiceMiniBar(
+                            roomName = activeGroupName,
+                            avatarUrl = userProfile?.resolvedAvatarRef.orEmpty(),
+                            participantCount = voiceParticipants.size,
+                            isMuted = isVoiceMuted,
+                            speakingLevel = localSpeakingLevel,
+                            onOpenLounge = {
+                                val targetRoom = (groupsState as? UiState.Success)?.data
+                                    ?.firstOrNull { it.id == activeVoiceGroupId }
+                                if (targetRoom != null) {
+                                    viewModel.openGroupRoom(targetRoom)
+                                }
+                                navigateToTab(ROUTE_LOUNGE)
+                            },
+                            onToggleMute = viewModel::toggleVoiceMute,
+                            onLeave = viewModel::leaveVoiceRoom,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+
                     NavHost(
                         navController = navController,
                         startDestination = ROUTE_FEED,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
                     ) {
                         composable(ROUTE_FEED) {
                             FeedScreen(
@@ -369,22 +480,37 @@ private fun VesperAuthenticatedShell(
                                 currentUserId = viewModel.currentUserId,
                                 storiesState = storiesState,
                                 postsState = postsState,
+                                isRefreshing = isRefreshingFeed,
                                 isLoadingMorePosts = isLoadingMorePosts,
                                 hasMorePosts = hasMorePosts,
                                 followingUserIds = followingUserIds,
-                                cartCount = cartCount,
                                 isMuted = isMuted,
                                 onToggleMute = viewModel::toggleGlobalMute,
                                 onLoadMorePosts = viewModel::loadMorePosts,
                                 onRefreshFeed = viewModel::refreshFeed,
+                                onPrebufferAround = viewModel::prebufferUpcomingVideos,
                                 onToggleFollow = viewModel::toggleFollowUser,
                                 onOpenUploadForStory = { openUpload(UploadTargetType.STORY_24H) },
-                                onOpenUploadForPost = { openUpload(UploadTargetType.POST_OR_REEL) },
-                                onOpenCartDrawer = { showBagDrawer = true },
+                                onOpenUploadForPost = { openUpload(UploadTargetType.LONG_VIDEO) },
                                 onOpenStoryViewer = { startIndex -> storyViewerStartIndex = startIndex },
+                                onOpenWatchPost = { post ->
+                                    if (post.isReel) {
+                                        navigateToTab(ROUTE_REELS)
+                                    } else {
+                                        viewModel.openWatchPost(post)
+                                    }
+                                },
+                                onOpenCreatorChannel = { post ->
+                                    viewModel.openCreatorChannelById(
+                                        creatorId = post.resolvedAuthorId,
+                                        fallbackName = post.userFullName,
+                                        fallbackUsername = post.username,
+                                        fallbackAvatar = post.userAvatarUrl
+                                    )
+                                },
                                 onLikePost = viewModel::toggleLike,
                                 onOpenComments = { post -> viewModel.openCommentsForPost(post.resolvedPostId) },
-                                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                                onDeletePost = { post -> viewModel.deletePost(post.resolvedPostId) }
                             )
                         }
                         composable(ROUTE_REELS) {
@@ -396,16 +522,28 @@ private fun VesperAuthenticatedShell(
                                 isMuted = isMuted,
                                 onToggleMute = viewModel::toggleGlobalMute,
                                 onLoadMorePosts = viewModel::loadMorePosts,
+                                onRefreshReels = viewModel::refreshFeed,
+                                onPrebufferAround = viewModel::prebufferUpcomingVideos,
                                 onToggleFollow = viewModel::toggleFollowUser,
+                                onOpenCreatorChannel = { post ->
+                                    viewModel.openCreatorChannelById(
+                                        creatorId = post.resolvedAuthorId,
+                                        fallbackName = post.userFullName,
+                                        fallbackUsername = post.username,
+                                        fallbackAvatar = post.userAvatarUrl
+                                    )
+                                },
                                 onLikeReel = viewModel::toggleLike,
                                 onOpenComments = { post -> viewModel.openCommentsForPost(post.resolvedPostId) },
-                                onOpenUploadReel = { openUpload(UploadTargetType.POST_OR_REEL) }
+                                onDeleteReel = { post -> viewModel.deletePost(post.resolvedPostId) },
+                                onOpenUploadReel = { openUpload(UploadTargetType.SHORT_VIDEO) }
                             )
                         }
                         composable(ROUTE_LOUNGE) {
                             GroupLoungeScreen(
                                 currentUserId = viewModel.currentUserId,
                                 groupsState = groupsState,
+                                isRefreshingGroups = isRefreshingGroups,
                                 selectedGroup = selectedGroup,
                                 messagesState = groupMessagesState,
                                 activeVoiceGroupId = activeVoiceGroupId,
@@ -413,19 +551,22 @@ private fun VesperAuthenticatedShell(
                                 isVoiceMuted = isVoiceMuted,
                                 isSpeakerOn = isSpeakerOn,
                                 localSpeakingLevel = localSpeakingLevel,
+                                voiceError = voiceError,
                                 isRecordingVoiceNote = isRecordingVoiceNote,
+                                onRefreshGroups = viewModel::refreshGroups,
+                                onClearVoiceError = viewModel::clearVoiceError,
                                 onOpenGroup = viewModel::openGroupRoom,
                                 onCloseGroup = viewModel::closeGroupRoom,
                                 onCreateGroup = viewModel::createGroup,
                                 onSendGroupText = viewModel::sendGroupText,
+                                onDeleteGroupMessage = viewModel::deleteGroupMessage,
                                 onStartVoiceNote = viewModel::startVoiceNoteRecording,
                                 onStopAndSendVoiceNote = viewModel::stopAndSendVoiceNote,
                                 onCancelVoiceNote = viewModel::cancelVoiceNoteRecording,
                                 onJoinVoiceRoom = viewModel::joinVoiceRoom,
                                 onToggleVoiceMute = viewModel::toggleVoiceMute,
                                 onToggleVoiceSpeaker = viewModel::toggleVoiceSpeaker,
-                                onLeaveVoiceRoom = viewModel::leaveVoiceRoom,
-                                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                                onLeaveVoiceRoom = viewModel::leaveVoiceRoom
                             )
                         }
                         composable(ROUTE_SHOP) {
@@ -434,92 +575,148 @@ private fun VesperAuthenticatedShell(
                                 cartCount = cartCount,
                                 onAddToCart = viewModel::addToCart,
                                 onOpenCartDrawer = { showBagDrawer = true },
-                                onOpenUploadProduct = { openUpload(UploadTargetType.SHOP_PRODUCT) },
-                                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                                onOpenUploadProduct = { openUpload(UploadTargetType.SHOP_PRODUCT) }
                             )
                         }
                         composable(ROUTE_PROFILE) {
                             val myDirectPosts = (userPostsState as? UiState.Success)?.data
                             val fallbackMyPosts = (postsState as? UiState.Success)?.data
-                                ?.filter { it.userId == viewModel.currentUserId }
+                                ?.filter { it.resolvedAuthorId == viewModel.currentUserId }
                                 .orEmpty()
                             val myPosts = (myDirectPosts ?: fallbackMyPosts).ifEmpty { fallbackMyPosts }
                             ProfileScreen(
                                 userProfile = userProfile,
                                 userPosts = myPosts,
                                 ordersState = ordersState,
+                                currentUserId = viewModel.currentUserId,
+                                followingUserIds = followingUserIds,
                                 googleWebClientId = googleWebClientId,
+                                telegramBotToken = telegramBotToken,
+                                telegramChannelId = telegramChannelId,
                                 onSaveSettings = viewModel::saveSettings,
+                                onTestTelegram = viewModel::testTelegramConnection,
                                 onUpdateProfile = viewModel::updateProfile,
-                                onOpenPermissions = {
-                                    isFirstLaunchPermPrompt = false
-                                    showPermissionsSheet = true
-                                },
-                                onOpenUpload = { openUpload(UploadTargetType.POST_OR_REEL) },
+                                onToggleFollow = viewModel::toggleFollowUser,
+                                onFetchUsers = viewModel::fetchUsersByIds,
+                                onOpenCreator = viewModel::openCreatorChannel,
+                                onRefreshProfile = viewModel::refreshProfileAndChannel,
+                                onOpenPermissions = { showPermissionsSheet = true },
+                                onOpenUpload = { openUpload(UploadTargetType.LONG_VIDEO) },
+                                onOpenWatchPost = viewModel::openWatchPost,
                                 onDeletePost = viewModel::deletePost,
-                                onSignOut = onSignOut,
-                                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                                onSignOut = onSignOut
                             )
                         }
                     }
-
-                    // Floating Live Voice Mini-Bar when in a call outside Lounge
-                    val activeGroupName = remember(activeVoiceGroupId, groupsState) {
-                        (groupsState as? UiState.Success)?.data
-                            ?.firstOrNull { it.id == activeVoiceGroupId }?.name ?: "Live Voice Lounge"
-                    }
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = activeVoiceGroupId != null && currentRoute != ROUTE_LOUNGE,
-                        enter = fadeIn() + slideInVertically { -it },
-                        exit = fadeOut() + slideOutVertically { -it },
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .windowInsetsPadding(WindowInsets.statusBars)
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                    ) {
-                        LiveVoiceMiniBar(
-                            roomName = activeGroupName,
-                            avatarUrl = userProfile?.avatarUrl.orEmpty(),
-                            participantCount = voiceParticipants.size,
-                            isMuted = isVoiceMuted,
-                            speakingLevel = localSpeakingLevel,
-                            onOpenLounge = {
-                                val targetRoom = (groupsState as? UiState.Success)?.data
-                                    ?.firstOrNull { it.id == activeVoiceGroupId }
-                                if (targetRoom != null) {
-                                    viewModel.openGroupRoom(targetRoom)
-                                }
-                                navController.navigate(ROUTE_LOUNGE) {
-                                    popUpTo(ROUTE_FEED) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            onToggleMute = viewModel::toggleVoiceMute,
-                            onLeave = viewModel::leaveVoiceRoom
-                        )
-                    }
-
-                    if (!isExpanded) {
-                        FloatingGlassBottomBar(
-                            currentRoute = currentRoute,
-                            isVoiceActive = activeVoiceGroupId != null,
-                            onNavigate = { route ->
-                                navController.navigate(route) {
-                                    popUpTo(ROUTE_FEED) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            onUploadClick = { openUpload(UploadTargetType.POST_OR_REEL) },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(horizontal = 12.dp, vertical = 12.dp)
-                        )
-                    }
                 }
             }
+        }
+
+        // Fullscreen YouTube Watch Video Screen
+        val watchPost = activeWatchPost
+        if (watchPost != null) {
+            val allLoaded = (postsState as? UiState.Success)?.data.orEmpty()
+            val related = remember(allLoaded, watchPost.resolvedPostId) {
+                allLoaded.filter {
+                    it.resolvedPostId != watchPost.resolvedPostId &&
+                        it.isVisibleTo(viewModel.currentUserId)
+                }
+            }
+            WatchVideoScreen(
+                post = watchPost,
+                relatedPosts = related,
+                commentsState = commentsState,
+                currentUserId = viewModel.currentUserId,
+                followingUserIds = followingUserIds,
+                isMuted = isMuted,
+                onToggleMute = viewModel::toggleGlobalMute,
+                onToggleLike = { p -> viewModel.toggleLike(p, null) },
+                onToggleDislike = { p -> viewModel.toggleDislike(p) },
+                onToggleFollow = viewModel::toggleFollowUser,
+                onOpenCreatorChannel = { p ->
+                    viewModel.openCreatorChannelById(
+                        creatorId = p.resolvedAuthorId,
+                        fallbackName = p.userFullName,
+                        fallbackUsername = p.username,
+                        fallbackAvatar = p.userAvatarUrl
+                    )
+                },
+                onSendComment = { text, mediaUri, mediaType ->
+                    viewModel.sendComment(watchPost.resolvedPostId, text, mediaUri, mediaType) {}
+                },
+                onDeleteComment = { comment ->
+                    viewModel.deleteComment(watchPost.resolvedPostId, comment)
+                },
+                onSelectRelatedVideo = viewModel::openWatchPost,
+                onWatchMinuteTick = { mins -> viewModel.recordWatchMinutes(watchPost, mins) },
+                onDeletePost = { p -> viewModel.deletePost(p.resolvedPostId) },
+                onMinimize = viewModel::minimizeWatchPost,
+                onClose = viewModel::closeWatchPost
+            )
+        }
+
+        // Fullscreen Search Screen (Videos & Users)
+        if (showSearchScreen) {
+            SearchScreen(
+                postsState = postsState,
+                creatorsState = allCreatorsState,
+                currentUserId = viewModel.currentUserId,
+                followingUserIds = followingUserIds,
+                onToggleFollow = viewModel::toggleFollowUser,
+                onSelectVideo = { post ->
+                    showSearchScreen = false
+                    if (post.isReel) {
+                        navigateToTab(ROUTE_REELS)
+                    } else {
+                        viewModel.openWatchPost(post)
+                    }
+                },
+                onSelectCreator = { creator ->
+                    viewModel.openCreatorChannel(creator)
+                },
+                onClose = { showSearchScreen = false }
+            )
+        }
+
+        // Creator Channel Profile Modal
+        val creatorChannel = selectedCreatorChannel
+        if (creatorChannel != null) {
+            CreatorChannelDialog(
+                creator = creatorChannel,
+                postsState = selectedCreatorPostsState,
+                currentUserId = viewModel.currentUserId,
+                followingUserIds = followingUserIds,
+                onToggleFollow = viewModel::toggleFollowUser,
+                onSelectVideo = { post ->
+                    if (post.isReel) {
+                        navigateToTab(ROUTE_REELS)
+                    } else {
+                        viewModel.openWatchPost(post)
+                    }
+                },
+                onSelectCreator = viewModel::openCreatorChannel,
+                onFetchUsers = viewModel::fetchUsersByIds,
+                onRefreshChannel = viewModel::refreshProfileAndChannel,
+                onDismiss = viewModel::closeCreatorChannel
+            )
+        }
+
+        // App Settings, Telegram Cloud & Monetization Modal
+        if (showCloudSettings) {
+            CloudSettingsDialog(
+                currentWebClientId = googleWebClientId,
+                currentBotToken = telegramBotToken,
+                currentChannelId = telegramChannelId,
+                followersCount = userProfile?.resolvedFollowersCount ?: 0L,
+                watchTimeMinutes = userProfile?.watchTimeMinutes ?: 0L,
+                showMonetizationSection = true,
+                onTestTelegram = viewModel::testTelegramConnection,
+                onDismiss = { showCloudSettings = false },
+                onSave = { clientId, botToken, channelId ->
+                    viewModel.saveSettings(clientId, botToken, channelId)
+                    showCloudSettings = false
+                }
+            )
         }
 
         // Fullscreen 24h Story Viewer
@@ -534,13 +731,27 @@ private fun VesperAuthenticatedShell(
             )
         }
 
-        // Slide-up Real-Time Comment Drawer
+        // Slide-up Real-Time Comment Drawer (with Photo / GIF / Video attachments)
         val commentTargetId = activeCommentPostId
         if (!commentTargetId.isNullOrBlank()) {
+            val targetAuthorId = (postsState as? UiState.Success)?.data
+                ?.firstOrNull { it.resolvedPostId == commentTargetId }?.resolvedAuthorId
+                ?: (userPostsState as? UiState.Success)?.data
+                    ?.firstOrNull { it.resolvedPostId == commentTargetId }?.resolvedAuthorId
+                ?: (selectedCreatorPostsState as? UiState.Success)?.data
+                    ?.firstOrNull { it.resolvedPostId == commentTargetId }?.resolvedAuthorId
+                ?: ""
             CommentsBottomSheet(
                 commentsState = commentsState,
+                currentUserId = viewModel.currentUserId,
+                postAuthorId = targetAuthorId,
+                onDeleteComment = { comment ->
+                    viewModel.deleteComment(commentTargetId, comment)
+                },
                 onDismiss = viewModel::closeComments,
-                onSendComment = { text, onResult -> viewModel.sendComment(commentTargetId, text, onResult) }
+                onSendComment = { text, mediaUri, mediaType, onResult ->
+                    viewModel.sendComment(commentTargetId, text, mediaUri, mediaType, onResult)
+                }
             )
         }
 
@@ -549,6 +760,7 @@ private fun VesperAuthenticatedShell(
             UploadStudioModal(
                 initialTargetType = uploadInitialType,
                 uploadStatus = uploadStatus,
+                onInspectVideo = viewModel::inspectSelectedVideo,
                 onDismiss = { showUploadStudio = false },
                 onResetStatus = viewModel::resetUploadStatus,
                 onPublish = viewModel::uploadAndPublish
@@ -565,15 +777,290 @@ private fun VesperAuthenticatedShell(
             onPlaceOrder = viewModel::checkoutBag
         )
 
-        // 8-Permission Guard Sheet (first launch + Profile access)
+        // Permissions Hub Sheet
         if (showPermissionsSheet) {
             PermissionsHubSheet(
-                isFirstLaunchPrompt = isFirstLaunchPermPrompt,
-                onDismiss = {
-                    showPermissionsSheet = false
-                    isFirstLaunchPermPrompt = false
-                }
+                isFirstLaunchPrompt = false,
+                onDismiss = { showPermissionsSheet = false }
             )
+        }
+    }
+}
+
+@Composable
+private fun YouTubeTopAppBar(
+    cartCount: Int,
+    onSearchClick: () -> Unit,
+    onRefreshClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+    onBagClick: () -> Unit
+) {
+    Surface(
+        color = Color.White,
+        shadowElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Brand Mark (YouTube-inspired Red Play Badge + Vesper)
+                Surface(
+                    color = YoutubeRed,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.size(width = 32.dp, height = 22.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Vesper",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.5).sp
+                    ),
+                    color = IvoryText,
+                    modifier = Modifier.weight(1f)
+                )
+
+                IconButton(
+                    onClick = onSearchClick,
+                    modifier = Modifier.size(40.dp).testTag("top_search_button")
+                ) {
+                    Icon(Icons.Outlined.Search, contentDescription = "Search videos or users", tint = IvoryText)
+                }
+                IconButton(
+                    onClick = onRefreshClick,
+                    modifier = Modifier.size(40.dp).testTag("top_refresh_button")
+                ) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = "Refresh feed", tint = IvoryText)
+                }
+                IconButton(
+                    onClick = onSettingsClick,
+                    modifier = Modifier.size(40.dp).testTag("top_settings_button")
+                ) {
+                    Icon(Icons.Outlined.Settings, contentDescription = "Settings and Monetization", tint = IvoryText)
+                }
+                IconButton(
+                    onClick = onBagClick,
+                    modifier = Modifier.size(40.dp).testTag("top_bag_button")
+                ) {
+                    BadgedBox(
+                        badge = {
+                            if (cartCount > 0) {
+                                Badge(containerColor = YoutubeRed, contentColor = Color.White) {
+                                    Text(cartCount.toString())
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Outlined.ShoppingBag, contentDescription = "Atelier bag", tint = IvoryText)
+                    }
+                }
+            }
+            HorizontalDivider(color = GlassBorder, thickness = 0.6.dp)
+        }
+    }
+}
+
+@Composable
+private fun UploadProgressBanner(
+    status: UploadStatus,
+    onDismiss: () -> Unit
+) {
+    when (status) {
+        is UploadStatus.Idle -> Unit
+        is UploadStatus.CompressingMedia -> {
+            Surface(
+                color = ObsidianElevated,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Text(
+                        text = status.detail.ifBlank { "Optimizing video..." },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = IvoryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { status.progress.coerceIn(0f, 1f) },
+                        color = YoutubeRed,
+                        trackColor = Color.White,
+                        modifier = Modifier.fillMaxWidth().height(4.dp)
+                    )
+                }
+            }
+        }
+        is UploadStatus.UploadingMedia -> {
+            Surface(
+                color = ObsidianElevated,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Text(
+                        text = status.detail.ifBlank { "Uploading to Telegram Cloud..." },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = IvoryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { status.progress.coerceIn(0f, 1f) },
+                        color = EmeraldSuccess,
+                        trackColor = Color.White,
+                        modifier = Modifier.fillMaxWidth().height(4.dp)
+                    )
+                }
+            }
+        }
+        is UploadStatus.PublishingToCloud -> {
+            Surface(
+                color = ObsidianElevated,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Text(
+                        text = "Publishing to Feed...",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = IvoryText
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        color = YoutubeRed,
+                        trackColor = Color.White,
+                        modifier = Modifier.fillMaxWidth().height(4.dp)
+                    )
+                }
+            }
+        }
+        is UploadStatus.Success -> {
+            Surface(
+                color = EmeraldSuccess.copy(alpha = 0.12f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = status.message,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = EmeraldSuccess,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismiss) {
+                        Text("OK", color = EmeraldSuccess)
+                    }
+                }
+            }
+        }
+        is UploadStatus.Error -> {
+            Surface(
+                color = RubyError.copy(alpha = 0.12f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = status.message,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RubyError,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismiss) {
+                        Text("Dismiss", color = RubyError)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchMiniPlayerBar(
+    post: PostItem,
+    onExpand: () -> Unit,
+    onClose: () -> Unit
+) {
+    val thumbModel = rememberResolvedMediaModel(post.resolvedThumbRef, defaultExt = "jpg")
+    Surface(
+        color = ObsidianSurface,
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onExpand)
+            .testTag("watch_mini_player_bar")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = GlassBorder, thickness = 0.6.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(40.dp)
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (thumbModel != null) {
+                        AsyncImage(
+                            model = thumbModel,
+                            contentDescription = post.resolvedTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = post.resolvedTitle.ifBlank { "Now Watching" },
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = IvoryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "@${post.username}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedSilver,
+                        maxLines = 1
+                    )
+                }
+                IconButton(onClick = onExpand) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = "Resume video", tint = YoutubeRed)
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close mini player", tint = MutedSilver)
+                }
+            }
         }
     }
 }
@@ -587,22 +1074,15 @@ private fun LiveVoiceMiniBar(
     speakingLevel: Float,
     onOpenLounge: () -> Unit,
     onToggleMute: () -> Unit,
-    onLeave: () -> Unit
+    onLeave: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        color = ObsidianSurface.copy(alpha = 0.94f),
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(
-            1.dp,
-            Brush.linearGradient(
-                listOf(
-                    EmeraldSuccess.copy(alpha = 0.65f),
-                    ChampagneGold.copy(alpha = 0.55f)
-                )
-            )
-        ),
-        shadowElevation = 10.dp,
-        modifier = Modifier
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.55f)),
+        shadowElevation = 4.dp,
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onOpenLounge)
             .testTag("live_voice_mini_bar")
@@ -610,7 +1090,7 @@ private fun LiveVoiceMiniBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AnimatedVoiceOrb(
@@ -618,60 +1098,43 @@ private fun LiveVoiceMiniBar(
                 fallbackName = roomName,
                 speakingLevel = speakingLevel,
                 isMuted = isMuted,
-                size = 34.dp
+                size = 32.dp
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = roomName,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                     color = IvoryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "HD Voice • ${participantCount.coerceAtLeast(1)} in room",
+                    text = "HD Voice • ${participantCount.coerceAtLeast(1)} active",
                     style = MaterialTheme.typography.labelSmall,
                     color = EmeraldSuccess
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(ObsidianElevated)
-                    .border(
-                        1.dp,
-                        if (isMuted) RubyError.copy(alpha = 0.6f) else ChampagneGold.copy(alpha = 0.55f),
-                        CircleShape
-                    )
-                    .clickable(onClick = onToggleMute)
-                    .testTag("mini_bar_mute_button"),
-                contentAlignment = Alignment.Center
+            IconButton(
+                onClick = onToggleMute,
+                modifier = Modifier.size(36.dp).testTag("mini_bar_mute_button")
             ) {
                 Icon(
                     imageVector = if (isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
                     contentDescription = if (isMuted) "Unmute microphone" else "Mute microphone",
-                    tint = if (isMuted) RubyError else ChampagneGold,
-                    modifier = Modifier.size(20.dp)
+                    tint = if (isMuted) RubyError else YoutubeRed,
+                    modifier = Modifier.size(18.dp)
                 )
             }
-            Spacer(Modifier.width(6.dp))
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(RubyError.copy(alpha = 0.18f))
-                    .border(1.dp, RubyError.copy(alpha = 0.5f), CircleShape)
-                    .clickable(onClick = onLeave)
-                    .testTag("mini_bar_leave_button"),
-                contentAlignment = Alignment.Center
+            IconButton(
+                onClick = onLeave,
+                modifier = Modifier.size(36.dp).testTag("mini_bar_leave_button")
             ) {
                 Icon(
                     imageVector = Icons.Filled.CallEnd,
                     contentDescription = "Leave voice call",
                     tint = RubyError,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -679,12 +1142,11 @@ private fun LiveVoiceMiniBar(
 }
 
 @Composable
-private fun FloatingGlassBottomBar(
+private fun VesperCompactBottomBar(
     currentRoute: String,
     isVoiceActive: Boolean,
     onNavigate: (String) -> Unit,
-    onUploadClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onUploadClick: () -> Unit
 ) {
     val plusInteraction = remember { MutableInteractionSource() }
     val plusPressed by plusInteraction.collectIsPressedAsState()
@@ -693,108 +1155,90 @@ private fun FloatingGlassBottomBar(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "plus_orb_scale"
     )
-    val infinite = rememberInfiniteTransition(label = "plus_glow")
-    val glowAlpha by infinite.animateFloat(
-        initialValue = 0.30f,
-        targetValue = 0.65f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1700, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "plus_glow_alpha"
-    )
 
     Surface(
-        color = GlassSurface,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(
-            1.dp,
-            Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.28f),
-                    ChampagneGold.copy(alpha = 0.38f),
-                    RoseSilk.copy(alpha = 0.22f),
-                    Color.White.copy(alpha = 0.14f)
-                )
-            )
-        ),
-        shadowElevation = 8.dp,
-        modifier = modifier
+        color = Color.White,
+        shadowElevation = 6.dp,
+        modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .navigationBarsPadding()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            BottomBarTab(
-                label = "Feed",
-                selectedIcon = Icons.Filled.Home,
-                unselectedIcon = Icons.Outlined.Home,
-                selected = currentRoute == ROUTE_FEED,
-                onClick = { onNavigate(ROUTE_FEED) },
-                testTag = "nav_feed"
-            )
-            BottomBarTab(
-                label = "Reels",
-                selectedIcon = Icons.Filled.Movie,
-                unselectedIcon = Icons.Outlined.Movie,
-                selected = currentRoute == ROUTE_REELS,
-                onClick = { onNavigate(ROUTE_REELS) },
-                testTag = "nav_reels"
-            )
-            BottomBarTab(
-                label = "Lounge",
-                selectedIcon = Icons.Filled.Forum,
-                unselectedIcon = Icons.Outlined.Forum,
-                selected = currentRoute == ROUTE_LOUNGE,
-                badgeActive = isVoiceActive,
-                onClick = { onNavigate(ROUTE_LOUNGE) },
-                testTag = "nav_lounge"
-            )
-
-            // Center '+' Upload Studio Glowing Orb
-            Box(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = GlassBorder, thickness = 0.6.dp)
+            Row(
                 modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .size(40.dp)
-                    .scale(plusScale)
-                    .clip(CircleShape)
-                    .background(LuxuryGradientBrush)
-                    .clickable(
-                        interactionSource = plusInteraction,
-                        indication = null,
-                        onClick = onUploadClick
-                    )
-                    .testTag("nav_upload_plus_button"),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "Open upload studio",
-                    tint = ObsidianVoid,
-                    modifier = Modifier.size(22.dp)
+                BottomBarTab(
+                    label = "Home",
+                    selectedIcon = Icons.Filled.Home,
+                    unselectedIcon = Icons.Outlined.Home,
+                    selected = currentRoute == ROUTE_FEED,
+                    onClick = { onNavigate(ROUTE_FEED) },
+                    testTag = "nav_feed"
+                )
+                BottomBarTab(
+                    label = "Shorts",
+                    selectedIcon = Icons.Filled.Movie,
+                    unselectedIcon = Icons.Outlined.Movie,
+                    selected = currentRoute == ROUTE_REELS,
+                    onClick = { onNavigate(ROUTE_REELS) },
+                    testTag = "nav_reels"
+                )
+                BottomBarTab(
+                    label = "Lounge",
+                    selectedIcon = Icons.Filled.Forum,
+                    unselectedIcon = Icons.Outlined.Forum,
+                    selected = currentRoute == ROUTE_LOUNGE,
+                    badgeActive = isVoiceActive,
+                    onClick = { onNavigate(ROUTE_LOUNGE) },
+                    testTag = "nav_lounge"
+                )
+
+                // Center '+' Upload Studio Button
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .size(38.dp)
+                        .scale(plusScale)
+                        .clip(CircleShape)
+                        .background(YoutubeRed)
+                        .clickable(
+                            interactionSource = plusInteraction,
+                            indication = null,
+                            onClick = onUploadClick
+                        )
+                        .testTag("nav_upload_plus_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "Open upload studio",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                BottomBarTab(
+                    label = "Shop",
+                    selectedIcon = Icons.Filled.Storefront,
+                    unselectedIcon = Icons.Outlined.Storefront,
+                    selected = currentRoute == ROUTE_SHOP,
+                    onClick = { onNavigate(ROUTE_SHOP) },
+                    testTag = "nav_shop"
+                )
+                BottomBarTab(
+                    label = "Channel",
+                    selectedIcon = Icons.Filled.Person,
+                    unselectedIcon = Icons.Outlined.Person,
+                    selected = currentRoute == ROUTE_PROFILE,
+                    onClick = { onNavigate(ROUTE_PROFILE) },
+                    testTag = "nav_profile"
                 )
             }
-
-            BottomBarTab(
-                label = "Atelier",
-                selectedIcon = Icons.Filled.Storefront,
-                unselectedIcon = Icons.Outlined.Storefront,
-                selected = currentRoute == ROUTE_SHOP,
-                onClick = { onNavigate(ROUTE_SHOP) },
-                testTag = "nav_shop"
-            )
-            BottomBarTab(
-                label = "Profile",
-                selectedIcon = Icons.Filled.Person,
-                unselectedIcon = Icons.Outlined.Person,
-                selected = currentRoute == ROUTE_PROFILE,
-                onClick = { onNavigate(ROUTE_PROFILE) },
-                testTag = "nav_profile"
-            )
         }
     }
 }
@@ -822,21 +1266,9 @@ private fun RowScope.BottomBarTab(
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
             .weight(1f)
-            .height(44.dp)
+            .height(48.dp)
             .scale(scale)
-            .clip(RoundedCornerShape(12.dp))
-            .background(
-                if (selected) {
-                    Brush.verticalGradient(
-                        listOf(
-                            ChampagneGold.copy(alpha = 0.16f),
-                            RoseSilk.copy(alpha = 0.08f)
-                        )
-                    )
-                } else {
-                    Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-                }
-            )
+            .clip(RoundedCornerShape(10.dp))
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -848,8 +1280,8 @@ private fun RowScope.BottomBarTab(
             Icon(
                 imageVector = if (selected) selectedIcon else unselectedIcon,
                 contentDescription = label,
-                tint = if (selected) ChampagneGold else MutedSilver,
-                modifier = Modifier.size(19.dp)
+                tint = if (selected) YoutubeRed else MutedSilver,
+                modifier = Modifier.size(20.dp)
             )
             if (badgeActive) {
                 Box(
@@ -867,7 +1299,7 @@ private fun RowScope.BottomBarTab(
                 fontSize = 10.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
-            color = if (selected) ChampagneGold else MutedSilver,
+            color = if (selected) YoutubeRed else MutedSilver,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip
@@ -888,9 +1320,9 @@ private fun VesperNavigationRail(
             Spacer(Modifier.height(14.dp))
             Box(
                 modifier = Modifier
-                    .size(50.dp)
+                    .size(46.dp)
                     .clip(CircleShape)
-                    .background(LuxuryGradientBrush)
+                    .background(YoutubeRed)
                     .clickable(onClick = onUploadClick)
                     .testTag("rail_upload_plus_button"),
                 contentAlignment = Alignment.Center
@@ -898,17 +1330,17 @@ private fun VesperNavigationRail(
                 Icon(
                     imageVector = Icons.Filled.Add,
                     contentDescription = "Open upload studio",
-                    tint = ObsidianVoid
+                    tint = Color.White
                 )
             }
         }
     ) {
         val items = listOf(
-            Triple(ROUTE_FEED, "Feed", Icons.Outlined.Home),
-            Triple(ROUTE_REELS, "Reels", Icons.Outlined.Movie),
+            Triple(ROUTE_FEED, "Home", Icons.Outlined.Home),
+            Triple(ROUTE_REELS, "Shorts", Icons.Outlined.Movie),
             Triple(ROUTE_LOUNGE, "Lounge", Icons.Outlined.Forum),
-            Triple(ROUTE_SHOP, "Atelier", Icons.Outlined.Storefront),
-            Triple(ROUTE_PROFILE, "Profile", Icons.Outlined.Person)
+            Triple(ROUTE_SHOP, "Shop", Icons.Outlined.Storefront),
+            Triple(ROUTE_PROFILE, "Channel", Icons.Outlined.Person)
         )
         items.forEach { (route, label, icon) ->
             NavigationRailItem(
@@ -917,8 +1349,8 @@ private fun VesperNavigationRail(
                 icon = { Icon(icon, contentDescription = label) },
                 label = { Text(label) },
                 colors = NavigationRailItemDefaults.colors(
-                    selectedIconColor = ChampagneGold,
-                    selectedTextColor = ChampagneGold,
+                    selectedIconColor = YoutubeRed,
+                    selectedTextColor = YoutubeRed,
                     indicatorColor = ObsidianElevated,
                     unselectedIconColor = MutedSilver,
                     unselectedTextColor = MutedSilver

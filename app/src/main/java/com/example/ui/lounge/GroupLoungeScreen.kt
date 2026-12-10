@@ -2,8 +2,10 @@ package com.example.ui.lounge
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -43,13 +45,19 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.GifBox
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +66,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -71,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -80,11 +90,13 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import coil.compose.AsyncImage
 import com.example.data.GroupMessage
 import com.example.data.GroupRoom
 import com.example.data.TelegramMediaCache
 import com.example.data.UiState
 import com.example.data.VoiceParticipant
+import com.example.data.rememberResolvedMediaModel
 import com.example.ui.components.AnimatedVoiceOrb
 import com.example.ui.components.FrostedGlassCard
 import com.example.ui.components.LuxuryEmptyStateCard
@@ -92,6 +104,7 @@ import com.example.ui.components.PremiumGlassIconButton
 import com.example.ui.components.ShimmeringLuxuryButton
 import com.example.ui.components.VesperAvatar
 import com.example.ui.components.VesperTextField
+import com.example.ui.components.VesperVideoPlayer
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.GlassBorder
@@ -105,12 +118,15 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.RoseSilk
 import com.example.ui.theme.RubyError
+import com.example.ui.theme.YoutubeRed
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroupLoungeScreen(
     currentUserId: String,
     groupsState: UiState<List<GroupRoom>>,
+    isRefreshingGroups: Boolean = false,
     selectedGroup: GroupRoom?,
     messagesState: UiState<List<GroupMessage>>,
     activeVoiceGroupId: String?,
@@ -118,11 +134,15 @@ fun GroupLoungeScreen(
     isVoiceMuted: Boolean,
     isSpeakerOn: Boolean,
     localSpeakingLevel: Float,
+    voiceError: String? = null,
     isRecordingVoiceNote: Boolean,
+    onRefreshGroups: () -> Unit = {},
+    onClearVoiceError: () -> Unit = {},
     onOpenGroup: (GroupRoom) -> Unit,
     onCloseGroup: () -> Unit,
     onCreateGroup: (name: String, topic: String, onResult: (Result<String>) -> Unit) -> Unit,
-    onSendGroupText: (groupId: String, text: String, onResult: (Result<Unit>) -> Unit) -> Unit,
+    onSendGroupText: (groupId: String, text: String, mediaUri: Uri?, mediaTypeHint: String, onResult: (Result<Unit>) -> Unit) -> Unit,
+    onDeleteGroupMessage: (groupId: String, messageId: String) -> Unit = { _, _ -> },
     onStartVoiceNote: () -> Boolean,
     onStopAndSendVoiceNote: (groupId: String) -> Unit,
     onCancelVoiceNote: () -> Unit,
@@ -145,9 +165,14 @@ fun GroupLoungeScreen(
             isVoiceMuted = isVoiceMuted,
             isSpeakerOn = isSpeakerOn,
             localSpeakingLevel = localSpeakingLevel,
+            voiceError = voiceError,
             isRecordingVoiceNote = isRecordingVoiceNote,
             onBack = onCloseGroup,
-            onSendText = { text, onResult -> onSendGroupText(selectedGroup.id, text, onResult) },
+            onClearVoiceError = onClearVoiceError,
+            onSendText = { text, mediaUri, mediaTypeHint, onResult ->
+                onSendGroupText(selectedGroup.id, text, mediaUri, mediaTypeHint, onResult)
+            },
+            onDeleteMessage = { msgId -> onDeleteGroupMessage(selectedGroup.id, msgId) },
             onStartVoiceNote = onStartVoiceNote,
             onStopAndSendVoiceNote = { onStopAndSendVoiceNote(selectedGroup.id) },
             onCancelVoiceNote = onCancelVoiceNote,
@@ -166,72 +191,85 @@ fun GroupLoungeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "VOICE LOUNGE",
-                        style = MaterialTheme.typography.headlineLarge,
+                        text = "Voice Lounge",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = IvoryText
                     )
                     Text(
-                        text = "Private Groups & Crystal-Clear Live Audio",
+                        text = "Private Groups, Chat Media & Live Voice",
                         style = MaterialTheme.typography.labelSmall,
-                        color = ChampagneGold
+                        color = MutedSilver
                     )
                 }
+                PremiumGlassIconButton(
+                    onClick = onRefreshGroups,
+                    icon = Icons.Outlined.Refresh,
+                    contentDescription = "Refresh groups",
+                    tint = MutedSilver,
+                    size = 38.dp,
+                    testTag = "lounge_refresh_button"
+                )
+                Spacer(Modifier.width(8.dp))
                 PremiumGlassIconButton(
                     onClick = { showCreateGroupDialog = true },
                     icon = Icons.Filled.Add,
                     contentDescription = "Create new group",
                     isActive = true,
+                    size = 40.dp,
                     testTag = "create_group_button"
                 )
             }
 
-            when (groupsState) {
-                is UiState.Loading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = ChampagneGold)
+            PullToRefreshBox(
+                isRefreshing = isRefreshingGroups,
+                onRefresh = onRefreshGroups,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                when (groupsState) {
+                    is UiState.Loading -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = YoutubeRed)
+                        }
                     }
-                }
-                is UiState.Error -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = groupsState.message,
-                            color = RubyError,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(24.dp)
-                        )
-                    }
-                }
-                is UiState.Success -> {
-                    val groups = groupsState.data
-                    if (groups.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(bottom = 84.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            LuxuryEmptyStateCard(
-                                title = "No Voice Groups Yet",
-                                subtitle = "Create a private lounge to talk live with crystal-clear voice audio or share HD voice notes.",
-                                icon = Icons.Outlined.Groups,
-                                ctaText = "Create First Group",
-                                onCtaClick = { showCreateGroupDialog = true },
-                                modifier = Modifier.widthIn(max = 520.dp),
-                                testTag = "lounge_empty_create_cta"
+                    is UiState.Error -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = groupsState.message,
+                                color = RubyError,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(24.dp)
                             )
                         }
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 112.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
+                    }
+                    is UiState.Success -> {
+                        val groups = groupsState.data
+                        if (groups.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                LuxuryEmptyStateCard(
+                                    title = "No Voice Groups Yet",
+                                    subtitle = "Create a private lounge to talk live, send voice notes, or share photos, GIFs, and videos.",
+                                    icon = Icons.Outlined.Groups,
+                                    ctaText = "Create First Group",
+                                    onCtaClick = { showCreateGroupDialog = true },
+                                    modifier = Modifier.widthIn(max = 520.dp),
+                                    testTag = "lounge_empty_create_cta"
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
                             item(key = "create_group_banner") {
                                 ShimmeringLuxuryButton(
                                     text = "Create New Voice Group",
@@ -252,10 +290,11 @@ fun GroupLoungeScreen(
                                         .widthIn(max = 600.dp)
                                         .clickable { onOpenGroup(room) }
                                         .testTag("group_card_${room.id}"),
+                                    shape = RoundedCornerShape(16.dp),
                                     borderBrush = if (isLiveHere) LuxuryGradientBrush else Brush.linearGradient(
-                                        listOf(Color.White.copy(alpha = 0.24f), ChampagneGold.copy(alpha = 0.16f))
+                                        listOf(GlassBorder, GlassBorder)
                                     ),
-                                    contentPadding = PaddingValues(16.dp)
+                                    contentPadding = PaddingValues(14.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -263,23 +302,23 @@ fun GroupLoungeScreen(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(52.dp)
+                                                .size(46.dp)
                                                 .clip(CircleShape)
                                                 .background(
-                                                    if (isLiveHere) LuxuryGradientBrush
-                                                    else Brush.linearGradient(listOf(ObsidianElevated, ObsidianSurface))
+                                                    if (isLiveHere) YoutubeRed.copy(alpha = 0.14f)
+                                                    else ObsidianElevated
                                                 )
-                                                .border(1.dp, ChampagneGold.copy(alpha = 0.5f), CircleShape),
+                                                .border(1.dp, if (isLiveHere) YoutubeRed else GlassBorder, CircleShape),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = if (isLiveHere) Icons.Filled.GraphicEq else Icons.Outlined.Forum,
                                                 contentDescription = null,
-                                                tint = if (isLiveHere) ObsidianVoid else ChampagneGold,
-                                                modifier = Modifier.size(24.dp)
+                                                tint = YoutubeRed,
+                                                modifier = Modifier.size(22.dp)
                                             )
                                         }
-                                        Spacer(Modifier.width(14.dp))
+                                        Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -287,14 +326,14 @@ fun GroupLoungeScreen(
                                             ) {
                                                 Text(
                                                     text = room.name,
-                                                    style = MaterialTheme.typography.titleLarge,
+                                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                                     color = IvoryText,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 if (isLiveHere) {
                                                     Surface(
-                                                        color = EmeraldSuccess.copy(alpha = 0.18f),
+                                                        color = EmeraldSuccess.copy(alpha = 0.16f),
                                                         shape = RoundedCornerShape(8.dp)
                                                     ) {
                                                         Text(
@@ -309,15 +348,15 @@ fun GroupLoungeScreen(
                                             Text(
                                                 text = room.topic,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = ChampagneGold,
+                                                color = MutedSilver,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             if (room.lastMessagePreview.isNotBlank()) {
-                                                Spacer(Modifier.height(4.dp))
+                                                Spacer(Modifier.height(2.dp))
                                                 Text(
                                                     text = room.lastMessagePreview,
-                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    style = MaterialTheme.typography.bodySmall,
                                                     color = MutedSilver,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -332,6 +371,7 @@ fun GroupLoungeScreen(
                 }
             }
         }
+    }
     }
 
     if (showCreateGroupDialog) {
@@ -357,9 +397,12 @@ private fun GroupRoomDetailView(
     isVoiceMuted: Boolean,
     isSpeakerOn: Boolean,
     localSpeakingLevel: Float,
+    voiceError: String?,
     isRecordingVoiceNote: Boolean,
     onBack: () -> Unit,
-    onSendText: (String, (Result<Unit>) -> Unit) -> Unit,
+    onClearVoiceError: () -> Unit,
+    onSendText: (String, Uri?, String, (Result<Unit>) -> Unit) -> Unit,
+    onDeleteMessage: (String) -> Unit,
     onStartVoiceNote: () -> Boolean,
     onStopAndSendVoiceNote: () -> Unit,
     onCancelVoiceNote: () -> Unit,
@@ -371,10 +414,37 @@ private fun GroupRoomDetailView(
 ) {
     val context = LocalContext.current
     var messageDraft by remember { mutableStateOf("") }
+    var attachedUri by remember { mutableStateOf<Uri?>(null) }
+    var attachedType by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
     var micPermissionError by remember { mutableStateOf<String?>(null) }
-    var pendingMicAction by remember { mutableStateOf<String?>(null) } // "join_voice" or "voice_note"
+    var pendingMicAction by remember { mutableStateOf<String?>(null) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            attachedUri = uri
+            attachedType = "image"
+        }
+    }
+    val gifPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            attachedUri = uri
+            attachedType = "gif"
+        }
+    }
+    val videoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            attachedUri = uri
+            attachedType = "video"
+        }
+    }
 
     LaunchedEffect(isRecordingVoiceNote) {
         if (isRecordingVoiceNote) {
@@ -430,27 +500,26 @@ private fun GroupRoomDetailView(
             .fillMaxSize()
             .background(ObsidianVoid)
             .imePadding()
-            .padding(bottom = 88.dp)
     ) {
         // Top Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             PremiumGlassIconButton(
                 onClick = onBack,
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "Back to groups",
-                size = 44.dp,
+                size = 40.dp,
                 testTag = "group_back_button"
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = group.name,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = IvoryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -458,24 +527,25 @@ private fun GroupRoomDetailView(
                 Text(
                     text = group.topic,
                     style = MaterialTheme.typography.labelSmall,
-                    color = ChampagneGold,
+                    color = MutedSilver,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        // Live Crystal-Clear Voice Stage Card
+        // Compact Live Voice Stage Card
         FrostedGlassCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 12.dp),
+            shape = RoundedCornerShape(16.dp),
             borderBrush = if (isVoiceJoinedHere) LuxuryGradientBrush else Brush.linearGradient(
-                listOf(ChampagneGold.copy(alpha = 0.35f), IridescentViolet.copy(alpha = 0.25f))
+                listOf(GlassBorder, GlassBorder)
             ),
-            contentPadding = PaddingValues(14.dp)
+            contentPadding = PaddingValues(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -485,7 +555,7 @@ private fun GroupRoomDetailView(
                         Icon(
                             imageVector = Icons.Filled.PhoneInTalk,
                             contentDescription = null,
-                            tint = if (isVoiceJoinedHere) EmeraldSuccess else ChampagneGold,
+                            tint = if (isVoiceJoinedHere) EmeraldSuccess else YoutubeRed,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(8.dp))
@@ -495,40 +565,28 @@ private fun GroupRoomDetailView(
                             } else {
                                 "HD Group Voice Stage"
                             },
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = if (isVoiceJoinedHere) EmeraldSuccess else IvoryText
                         )
                     }
 
                     if (!isVoiceJoinedHere) {
                         Surface(
-                            color = Color.Transparent,
-                            shape = RoundedCornerShape(14.dp),
+                            color = YoutubeRed,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(LuxuryGradientBrush)
-                                .clickable {
-                                    ensureMicPermissionThen("join_voice", onJoinVoice)
-                                }
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { ensureMicPermissionThen("join_voice", onJoinVoice) }
                                 .testTag("join_voice_room_button")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Mic,
-                                    contentDescription = null,
-                                    tint = ObsidianVoid,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Join Voice",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = ObsidianVoid,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Icon(Icons.Filled.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Join Voice", style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -537,7 +595,7 @@ private fun GroupRoomDetailView(
                 if (isVoiceJoinedHere) {
                     if (voiceParticipants.isNotEmpty()) {
                         LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             items(voiceParticipants, key = { it.uid }) { participant ->
@@ -552,12 +610,12 @@ private fun GroupRoomDetailView(
                                         fallbackName = participant.username.ifBlank { participant.fullName },
                                         speakingLevel = level,
                                         isMuted = participant.isMuted,
-                                        size = 48.dp
+                                        size = 42.dp
                                     )
                                     Text(
                                         text = if (participant.uid == currentUserId) "You" else "@${participant.username}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (participant.isMuted) MutedSilver else ChampagneGold,
+                                        color = if (participant.isMuted) MutedSilver else YoutubeRed,
                                         maxLines = 1
                                     )
                                 }
@@ -567,7 +625,7 @@ private fun GroupRoomDetailView(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PremiumGlassIconButton(
@@ -575,7 +633,8 @@ private fun GroupRoomDetailView(
                             icon = if (isVoiceMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
                             contentDescription = if (isVoiceMuted) "Unmute mic" else "Mute mic",
                             isActive = !isVoiceMuted,
-                            tint = if (isVoiceMuted) RubyError else ChampagneGold,
+                            tint = if (isVoiceMuted) RubyError else YoutubeRed,
+                            size = 38.dp,
                             testTag = "voice_mute_toggle"
                         )
                         PremiumGlassIconButton(
@@ -583,36 +642,28 @@ private fun GroupRoomDetailView(
                             icon = Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = "Toggle speakerphone",
                             isActive = isSpeakerOn,
-                            tint = if (isSpeakerOn) ChampagneGold else MutedSilver,
+                            tint = if (isSpeakerOn) YoutubeRed else MutedSilver,
+                            size = 38.dp,
                             testTag = "voice_speaker_toggle"
                         )
                         Spacer(Modifier.weight(1f))
                         Surface(
-                            color = RubyError.copy(alpha = 0.18f),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, RubyError.copy(alpha = 0.65f)),
+                            color = RubyError.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, RubyError.copy(alpha = 0.55f)),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable(onClick = onLeaveVoice)
                                 .testTag("leave_voice_button")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CallEnd,
-                                    contentDescription = "Leave voice",
-                                    tint = RubyError,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Leave",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = RubyError,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Icon(Icons.Filled.CallEnd, contentDescription = "Leave voice", tint = RubyError, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Leave", style = MaterialTheme.typography.labelMedium, color = RubyError, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -620,13 +671,27 @@ private fun GroupRoomDetailView(
             }
         }
 
-        AnimatedVisibility(visible = micPermissionError != null) {
-            Text(
-                text = micPermissionError.orEmpty(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = RubyError,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            )
+        val activeVoiceError = micPermissionError ?: voiceError
+        AnimatedVisibility(visible = !activeVoiceError.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = activeVoiceError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RubyError,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = {
+                    micPermissionError = null
+                    onClearVoiceError()
+                }) {
+                    Text("Dismiss", color = RubyError)
+                }
+            }
         }
 
         // Messages Stream
@@ -638,7 +703,7 @@ private fun GroupRoomDetailView(
             if (messages.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "No messages yet — say hello or send a crystal-clear voice note!",
+                        text = "No messages yet — send text, photos, GIFs, short videos, or voice notes!",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedSilver,
                         modifier = Modifier.padding(24.dp)
@@ -647,13 +712,19 @@ private fun GroupRoomDetailView(
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(messages, key = { it.id.ifBlank { "${it.senderId}_${it.text.hashCode()}" } }) { msg ->
                         val isMine = msg.senderId == currentUserId
-                        GroupMessageBubble(message = msg, isMine = isMine)
+                        val canDelete = (isMine || group.creatorId == currentUserId) && msg.id.isNotBlank()
+                        GroupMessageBubble(
+                            message = msg,
+                            isMine = isMine,
+                            canDelete = canDelete,
+                            onDelete = { onDeleteMessage(msg.id) }
+                        )
                     }
                 }
             }
@@ -662,43 +733,37 @@ private fun GroupRoomDetailView(
         // Recording banner
         AnimatedVisibility(visible = isRecordingVoiceNote) {
             Surface(
-                color = RoseSilk.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, RoseSilk.copy(alpha = 0.6f)),
-                shape = RoundedCornerShape(14.dp),
+                color = YoutubeRed.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, YoutubeRed.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.GraphicEq,
-                            contentDescription = null,
-                            tint = RoseSilk
-                        )
+                        Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = YoutubeRed)
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "Recording HD Voice... ${recordingSeconds}s",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
                             color = IvoryText
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         TextButton(onClick = onCancelVoiceNote) {
                             Text("Discard", color = MutedSilver)
                         }
                         Button(
                             onClick = onStopAndSendVoiceNote,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ChampagneGold,
-                                contentColor = ObsidianVoid
-                            )
+                            colors = ButtonDefaults.buttonColors(containerColor = YoutubeRed, contentColor = Color.White),
+                            modifier = Modifier.height(34.dp)
                         ) {
-                            Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Send", fontWeight = FontWeight.Bold)
                         }
@@ -707,22 +772,54 @@ private fun GroupRoomDetailView(
             }
         }
 
-        // Bottom Text & Voice Note Bar
+        // Attachment Preview Chip
+        if (attachedUri != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                AsyncImage(
+                    model = attachedUri,
+                    contentDescription = "Chat media attachment",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+                Text(
+                    text = "Ready to send $attachedType",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MutedSilver,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = {
+                    attachedUri = null
+                    attachedType = ""
+                }) {
+                    Text("Remove", color = RubyError)
+                }
+            }
+        }
+
+        // Bottom Text, Media (Photo/GIF/Video) & Voice Note Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             OutlinedTextField(
                 value = messageDraft,
                 onValueChange = { messageDraft = it },
-                placeholder = { Text("Message ${group.name}...", color = MutedSilver) },
+                placeholder = { Text("Message...", color = MutedSilver) },
                 singleLine = true,
                 shape = RoundedCornerShape(22.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = ChampagneGold,
+                    focusedBorderColor = YoutubeRed,
                     unfocusedBorderColor = GlassBorder,
                     focusedTextColor = IvoryText,
                     unfocusedTextColor = IvoryText,
@@ -734,53 +831,77 @@ private fun GroupRoomDetailView(
                     .testTag("group_message_input")
             )
 
+            IconButton(
+                onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                modifier = Modifier.size(34.dp).testTag("lounge_attach_photo_button")
+            ) {
+                Icon(Icons.Outlined.Image, contentDescription = "Send photo", tint = MutedSilver, modifier = Modifier.size(20.dp))
+            }
+            IconButton(
+                onClick = { gifPicker.launch(arrayOf("image/gif")) },
+                modifier = Modifier.size(34.dp).testTag("lounge_attach_gif_button")
+            ) {
+                Icon(Icons.Outlined.GifBox, contentDescription = "Send GIF", tint = MutedSilver, modifier = Modifier.size(20.dp))
+            }
+            IconButton(
+                onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                modifier = Modifier.size(34.dp).testTag("lounge_attach_video_button")
+            ) {
+                Icon(Icons.Outlined.Videocam, contentDescription = "Send short video", tint = MutedSilver, modifier = Modifier.size(20.dp))
+            }
+
             PremiumGlassIconButton(
                 onClick = {
                     if (isRecordingVoiceNote) {
                         onStopAndSendVoiceNote()
                     } else {
-                        ensureMicPermissionThen("voice_note") {
-                            onStartVoiceNote()
-                        }
+                        ensureMicPermissionThen("voice_note") { onStartVoiceNote() }
                     }
                 },
                 icon = if (isRecordingVoiceNote) Icons.Filled.Stop else Icons.Filled.Mic,
                 contentDescription = "Record voice message",
                 isActive = isRecordingVoiceNote,
-                tint = if (isRecordingVoiceNote) RoseSilk else ChampagneGold,
+                tint = YoutubeRed,
+                size = 38.dp,
                 testTag = "group_voice_note_button"
             )
 
             IconButton(
-                enabled = !isSending && messageDraft.isNotBlank(),
+                enabled = !isSending && (messageDraft.isNotBlank() || attachedUri != null),
                 onClick = {
                     val txt = messageDraft.trim()
-                    if (txt.isNotEmpty()) {
+                    val media = attachedUri
+                    val type = attachedType
+                    if (txt.isNotEmpty() || media != null) {
                         isSending = true
-                        onSendText(txt) { res ->
+                        onSendText(txt, media, type) { res ->
                             isSending = false
-                            if (res.isSuccess) messageDraft = ""
+                            if (res.isSuccess) {
+                                messageDraft = ""
+                                attachedUri = null
+                                attachedType = ""
+                            }
                         }
                     }
                 },
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
-                    .background(LuxuryGradientBrush)
-                    .border(1.dp, ChampagneGold, CircleShape)
+                    .background(YoutubeRed)
                     .testTag("group_send_message_button")
             ) {
                 if (isSending) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = ObsidianVoid
+                        color = Color.White
                     )
                 } else {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = "Send message",
-                        tint = ObsidianVoid
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -791,7 +912,9 @@ private fun GroupRoomDetailView(
 @Composable
 private fun GroupMessageBubble(
     message: GroupMessage,
-    isMine: Boolean
+    isMine: Boolean,
+    canDelete: Boolean,
+    onDelete: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -802,32 +925,78 @@ private fun GroupMessageBubble(
             VesperAvatar(
                 avatarUrl = message.senderAvatarUrl,
                 fallbackName = message.senderUsername.ifBlank { message.senderName },
-                size = 32.dp
+                size = 30.dp
             )
             Spacer(Modifier.width(8.dp))
         }
 
         Surface(
-            color = if (isMine) ChampagneGold.copy(alpha = 0.16f) else ObsidianElevated,
+            color = if (isMine) YoutubeRed.copy(alpha = 0.12f) else ObsidianElevated,
             shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (isMine) 18.dp else 4.dp,
-                bottomEnd = if (isMine) 4.dp else 18.dp
+                topStart = 16.dp,
+                topEnd = 16.dp,
+                bottomStart = if (isMine) 16.dp else 4.dp,
+                bottomEnd = if (isMine) 4.dp else 16.dp
             ),
             border = BorderStroke(
                 1.dp,
-                if (isMine) ChampagneGold.copy(alpha = 0.45f) else GlassBorder
+                if (isMine) YoutubeRed.copy(alpha = 0.35f) else GlassBorder
             ),
-            modifier = Modifier.widthIn(max = 280.dp)
+            modifier = Modifier.widthIn(max = 270.dp)
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text(
-                    text = if (isMine) "You" else "@${message.senderUsername}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ChampagneGold
-                )
-                Spacer(Modifier.height(4.dp))
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isMine) "You" else "@${message.senderUsername}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = YoutubeRed
+                    )
+                    if (canDelete) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Delete message",
+                            tint = RubyError.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable(onClick = onDelete)
+                                .testTag("delete_group_msg_${message.id}")
+                        )
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                if (message.mediaUrl.isNotBlank()) {
+                    val ext = if (message.mediaType == "gif") "gif" else "jpg"
+                    val model = rememberResolvedMediaModel(message.mediaUrl, defaultExt = ext)
+                    if (message.mediaType == "video") {
+                        VesperVideoPlayer(
+                            videoUrl = message.mediaUrl,
+                            isActive = false,
+                            isMuted = true,
+                            showControls = true,
+                            cropToFill = true,
+                            modifier = Modifier
+                                .width(200.dp)
+                                .height(126.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                    } else {
+                        AsyncImage(
+                            model = model,
+                            contentDescription = "Chat media",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .width(190.dp)
+                                .height(130.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ObsidianSurface)
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
                 if (message.audioUrl.isNotBlank()) {
                     VoiceNoteInlinePlayer(
                         audioUrl = message.audioUrl,
@@ -898,10 +1067,10 @@ private fun VoiceNoteInlinePlayer(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(ObsidianVoid.copy(alpha = 0.5f))
+            .clip(RoundedCornerShape(10.dp))
+            .background(ObsidianVoid)
             .clickable(enabled = player != null) {
                 val p = player ?: return@clickable
                 if (isPlaying) {
@@ -912,19 +1081,19 @@ private fun VoiceNoteInlinePlayer(
                     isPlaying = true
                 }
             }
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
         Icon(
             imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
             contentDescription = if (isPlaying) "Pause voice note" else "Play voice note",
-            tint = ChampagneGold,
-            modifier = Modifier.size(22.dp)
+            tint = YoutubeRed,
+            modifier = Modifier.size(20.dp)
         )
         Icon(
             imageVector = Icons.Filled.GraphicEq,
             contentDescription = null,
-            tint = RoseSilk,
-            modifier = Modifier.size(20.dp)
+            tint = YoutubeRed,
+            modifier = Modifier.size(18.dp)
         )
         Text(
             text = "${durationSec}s Voice",
@@ -948,9 +1117,9 @@ private fun CreateGroupDialog(
         onDismissRequest = { if (!isCreating) onDismiss() },
         containerColor = ObsidianSurface,
         titleContentColor = IvoryText,
-        title = { Text("Create Voice Group", style = MaterialTheme.typography.headlineLarge) },
+        title = { Text("Create Voice Group", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 VesperTextField(
                     value = name,
                     onValueChange = {
@@ -958,14 +1127,14 @@ private fun CreateGroupDialog(
                         errorText = null
                     },
                     label = "Group Name",
-                    placeholder = "Midnight Atelier Lounge",
+                    placeholder = "Creator Lounge",
                     modifier = Modifier.testTag("create_group_name_input")
                 )
                 VesperTextField(
                     value = topic,
                     onValueChange = { topic = it },
                     label = "Topic / Vibe",
-                    placeholder = "Live Voice & Drop Talk",
+                    placeholder = "Live Voice & Media Chat",
                     modifier = Modifier.testTag("create_group_topic_input")
                 )
                 if (errorText != null) {
@@ -994,14 +1163,14 @@ private fun CreateGroupDialog(
                         }
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = ChampagneGold, contentColor = ObsidianVoid),
+                colors = ButtonDefaults.buttonColors(containerColor = YoutubeRed, contentColor = Color.White),
                 modifier = Modifier.testTag("confirm_create_group_button")
             ) {
                 if (isCreating) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = ObsidianVoid
+                        color = Color.White
                     )
                 } else {
                     Text("Create", fontWeight = FontWeight.Bold)

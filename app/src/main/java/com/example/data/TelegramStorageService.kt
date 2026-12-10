@@ -39,7 +39,9 @@ data class TelegramCommentRecord(
     val userId: String = "",
     val avatar: String = "",
     val text: String,
-    val time: Long
+    val time: Long,
+    val media: String = "",
+    val mediaType: String = ""
 )
 
 object TelegramMediaRefs {
@@ -93,6 +95,8 @@ object TelegramCommentCodec {
                 username = rec.user.removePrefix("@"),
                 userAvatarUrl = rec.avatar,
                 text = rec.text,
+                mediaUrl = rec.media,
+                mediaType = rec.mediaType,
                 createdAtMillis = rec.time
             )
         }
@@ -105,7 +109,6 @@ object TelegramCommentCodec {
         val records = parseRecords(existingRawText).toMutableList()
         records.add(newComment)
 
-        // Trim oldest comments only if approaching Telegram's 4096-char message ceiling
         var encoded = encodeRecords(records)
         while (encoded.length > MAX_TELEGRAM_TEXT_LENGTH && records.size > 1) {
             records.removeAt(0)
@@ -117,6 +120,37 @@ object TelegramCommentCodec {
             encoded = encodeRecords(records)
         }
 
+        return encoded to parseComments(encoded)
+    }
+
+    fun deleteAndSerialize(
+        existingRawText: String,
+        targetTime: Long,
+        targetUserId: String,
+        targetText: String,
+        targetMedia: String = ""
+    ): Pair<String, List<CommentItem>> {
+        val records = parseRecords(existingRawText).toMutableList()
+        var removeIdx = records.indexOfFirst { rec ->
+            rec.time == targetTime &&
+                (targetUserId.isBlank() || rec.userId == targetUserId) &&
+                rec.text == targetText &&
+                rec.media == targetMedia
+        }
+        if (removeIdx < 0) {
+            removeIdx = records.indexOfFirst { rec ->
+                rec.time == targetTime && rec.text == targetText
+            }
+        }
+        if (removeIdx < 0 && targetUserId.isNotBlank()) {
+            removeIdx = records.indexOfFirst { rec ->
+                rec.userId == targetUserId && rec.text == targetText && rec.media == targetMedia
+            }
+        }
+        if (removeIdx >= 0) {
+            records.removeAt(removeIdx)
+        }
+        val encoded = if (records.isEmpty()) "[]" else encodeRecords(records)
         return encoded to parseComments(encoded)
     }
 
@@ -139,14 +173,18 @@ object TelegramCommentCodec {
                 ?: (map["uid"] as? String).orEmpty()
             val avatar = (map["avatar"] as? String)?.ifBlank { null }
                 ?: (map["a"] as? String).orEmpty()
-            if (text.isNotBlank()) {
+            val media = (map["media"] as? String).orEmpty()
+            val mediaType = (map["mtype"] as? String).orEmpty()
+            if (text.isNotBlank() || media.isNotBlank()) {
                 out.add(
                     TelegramCommentRecord(
                         user = user,
                         userId = userId,
                         avatar = avatar,
                         text = text,
-                        time = time
+                        time = time,
+                        media = media,
+                        mediaType = mediaType
                     )
                 )
             }
@@ -168,6 +206,12 @@ object TelegramCommentCodec {
                 sb.append(",\"avatar\":\"").append(escapeJson(rec.avatar)).append('"')
             }
             sb.append(",\"text\":\"").append(escapeJson(rec.text)).append('"')
+            if (rec.media.isNotBlank()) {
+                sb.append(",\"media\":\"").append(escapeJson(rec.media)).append('"')
+            }
+            if (rec.mediaType.isNotBlank()) {
+                sb.append(",\"mtype\":\"").append(escapeJson(rec.mediaType)).append('"')
+            }
             sb.append(",\"time\":").append(rec.time)
             sb.append('}')
         }
@@ -232,7 +276,7 @@ object TelegramCommentCodec {
         }
 
         private fun parseObject(): Map<String, Any?> {
-            pos++ // skip '{'
+            pos++
             val map = LinkedHashMap<String, Any?>()
             skipWhitespace()
             if (peek() == '}') {
@@ -262,7 +306,7 @@ object TelegramCommentCodec {
         }
 
         private fun parseArray(): List<Any?> {
-            pos++ // skip '['
+            pos++
             val list = ArrayList<Any?>()
             skipWhitespace()
             if (peek() == ']') {
@@ -312,7 +356,7 @@ object TelegramCommentCodec {
         }
 
         private fun parseString(): String {
-            pos++ // skip opening '"'
+            pos++
             val sb = StringBuilder()
             while (pos < src.length) {
                 val ch = src[pos++]
@@ -381,40 +425,67 @@ class TelegramStorageService(context: Context) {
 
     suspend fun uploadPreparedMedia(
         prepared: PreparedMediaFile,
+        thumbnailFile: File? = null,
         captionHint: String = "",
         onProgress: (Float) -> Unit
     ): Result<TelegramMediaUploadResult> {
         val localFile = prepared.file
-        if (localFile != null) {
-            return uploadPreparedFile(
+        val baseRes = if (localFile != null) {
+            uploadPreparedFile(
                 file = localFile,
                 mimeType = prepared.mimeType,
                 isVideo = prepared.isVideo,
+                isGif = prepared.mimeType.contains("gif", ignoreCase = true),
+                thumbnailFile = thumbnailFile,
+                captionHint = captionHint,
+                onProgress = onProgress
+            )
+        } else {
+            val uri = prepared.sourceUri
+                ?: return Result.failure(IllegalStateException("Missing media source for upload."))
+            uploadMedia(
+                uri = uri,
+                isVideoHint = prepared.isVideo,
+                thumbnailFile = thumbnailFile,
                 captionHint = captionHint,
                 onProgress = onProgress
             )
         }
-        val uri = prepared.sourceUri
-            ?: return Result.failure(IllegalStateException("Missing media source for upload."))
-        return uploadMedia(
-            uri = uri,
-            isVideoHint = prepared.isVideo,
-            captionHint = captionHint,
-            onProgress = onProgress
-        )
+
+        if (baseRes.isFailure) return baseRes
+        val mediaResult = baseRes.getOrThrow()
+
+        // Ensure custom thumbnail is also stored as a dedicated Telegram photo if available and not yet set
+        if (thumbnailFile != null && thumbnailFile.exists() && thumbnailFile.length() > 0L) {
+            val customThumbUpload = uploadPreparedFile(
+                file = thumbnailFile,
+                mimeType = "image/jpeg",
+                isVideo = false,
+                isGif = false,
+                thumbnailFile = null,
+                captionHint = "vesper_thumb",
+                onProgress = {}
+            ).getOrNull()
+            if (customThumbUpload != null && customThumbUpload.fileId.isNotBlank()) {
+                return Result.success(mediaResult.copy(thumbnailFileId = customThumbUpload.fileId))
+            }
+        }
+        return Result.success(mediaResult)
     }
 
     suspend fun uploadMedia(
         uri: Uri,
         isVideoHint: Boolean? = null,
+        thumbnailFile: File? = null,
         captionHint: String = "",
         onProgress: (Float) -> Unit
     ): Result<TelegramMediaUploadResult> = withContext(Dispatchers.IO) {
         try {
             val resolver = appContext.contentResolver
             val mimeType = resolver.getType(uri) ?: if (isVideoHint == true) "video/mp4" else "image/jpeg"
-            val isVideo = isVideoHint ?: mimeType.startsWith("video/")
-            val fileName = resolveFileName(resolver, uri, mimeType, isVideo)
+            val isGif = mimeType.contains("gif", ignoreCase = true)
+            val isVideo = if (isGif) false else (isVideoHint ?: mimeType.startsWith("video/"))
+            val fileName = resolveFileName(resolver, uri, mimeType, isVideo, isGif)
             val totalBytes = resolveFileSize(resolver, uri)
 
             val fileRequestBody = object : RequestBody() {
@@ -447,6 +518,8 @@ class TelegramStorageService(context: Context) {
                 fileRequestBody = fileRequestBody,
                 isVideo = isVideo,
                 isAudio = false,
+                isGif = isGif,
+                thumbnailFile = thumbnailFile,
                 captionHint = captionHint,
                 onProgress = onProgress
             )
@@ -459,12 +532,20 @@ class TelegramStorageService(context: Context) {
         file: File,
         mimeType: String,
         isVideo: Boolean,
+        isGif: Boolean = false,
+        thumbnailFile: File? = null,
         captionHint: String = "",
         onProgress: (Float) -> Unit
     ): Result<TelegramMediaUploadResult> = withContext(Dispatchers.IO) {
         try {
             val totalBytes = file.length()
-            val cleanMime = mimeType.ifBlank { if (isVideo) "video/mp4" else "image/jpeg" }
+            val cleanMime = mimeType.ifBlank {
+                when {
+                    isGif -> "image/gif"
+                    isVideo -> "video/mp4"
+                    else -> "image/jpeg"
+                }
+            }
             val fileRequestBody = object : RequestBody() {
                 override fun contentType() = cleanMime.toMediaTypeOrNull()
 
@@ -493,6 +574,8 @@ class TelegramStorageService(context: Context) {
                 fileRequestBody = fileRequestBody,
                 isVideo = isVideo,
                 isAudio = false,
+                isGif = isGif,
+                thumbnailFile = thumbnailFile,
                 captionHint = captionHint,
                 onProgress = onProgress
             )
@@ -512,6 +595,8 @@ class TelegramStorageService(context: Context) {
                 fileRequestBody = requestBody,
                 isVideo = false,
                 isAudio = true,
+                isGif = false,
+                thumbnailFile = null,
                 captionHint = captionHint,
                 onProgress = {}
             )
@@ -520,32 +605,52 @@ class TelegramStorageService(context: Context) {
         }
     }
 
+    suspend fun testConnection(): Result<String> = withContext(Dispatchers.IO) {
+        val config = requireTelegramConfig()
+            ?: return@withContext Result.failure(IllegalStateException(buildConfigMissingMessage()))
+        val req = Request.Builder().url("${config.apiBaseUrl}/getMe").get().build()
+        runCatching {
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                if (!resp.isSuccessful || json?.optBoolean("ok") != true) {
+                    throw IllegalStateException(json?.optString("description") ?: "HTTP ${resp.code}")
+                }
+                val botUsername = json.optJSONObject("result")?.optString("username").orEmpty()
+                "Connected to @$botUsername"
+            }
+        }
+    }
+
     private fun executeMediaUpload(
         fileName: String,
         fileRequestBody: RequestBody,
         isVideo: Boolean,
         isAudio: Boolean,
+        isGif: Boolean,
+        thumbnailFile: File?,
         captionHint: String,
         onProgress: (Float) -> Unit
     ): Result<TelegramMediaUploadResult> {
         val config = requireTelegramConfig()
-            ?: return Result.failure(
-                IllegalStateException(buildConfigMissingMessage())
-            )
+            ?: return Result.failure(IllegalStateException(buildConfigMissingMessage()))
 
         val endpointMethod = when {
             isAudio -> "sendAudio"
+            isGif -> "sendAnimation"
             isVideo -> "sendVideo"
             else -> "sendPhoto"
         }
         val partFieldName = when {
             isAudio -> "audio"
+            isGif -> "animation"
             isVideo -> "video"
             else -> "photo"
         }
         val safeFileName = fileName.ifBlank {
             when {
                 isAudio -> "vesper_voice_${System.currentTimeMillis()}.m4a"
+                isGif -> "vesper_gif_${System.currentTimeMillis()}.gif"
                 isVideo -> "vesper_vid_${System.currentTimeMillis()}.mp4"
                 else -> "vesper_img_${System.currentTimeMillis()}.jpg"
             }
@@ -558,6 +663,13 @@ class TelegramStorageService(context: Context) {
 
         if (isVideo) {
             bodyBuilder.addFormDataPart("supports_streaming", "true")
+            if (thumbnailFile != null && thumbnailFile.exists() && thumbnailFile.length() > 0L) {
+                bodyBuilder.addFormDataPart(
+                    "thumbnail",
+                    thumbnailFile.name,
+                    thumbnailFile.asRequestBody("image/jpeg".toMediaTypeOrNull())
+                )
+            }
         }
         if (captionHint.isNotBlank()) {
             bodyBuilder.addFormDataPart("caption", captionHint.take(900))
@@ -589,6 +701,13 @@ class TelegramStorageService(context: Context) {
                             .ifBlank { resultObj.optJSONObject("voice")?.optString("file_id").orEmpty() }
                             .ifBlank { resultObj.optJSONObject("document")?.optString("file_id").orEmpty() }
                         Triple(fid, "", "audio")
+                    }
+                    isGif -> {
+                        val animObj = resultObj.optJSONObject("animation")
+                        val fid = animObj?.optString("file_id").orEmpty()
+                            .ifBlank { resultObj.optJSONObject("document")?.optString("file_id").orEmpty() }
+                        val thumb = animObj?.optJSONObject("thumbnail")?.optString("file_id").orEmpty()
+                        Triple(fid, thumb.ifBlank { fid }, "gif")
                     }
                     isVideo -> {
                         val videoObj = resultObj.optJSONObject("video")
@@ -622,20 +741,7 @@ class TelegramStorageService(context: Context) {
                     messageId = messageId
                 )
             }
-        }.fold(
-            onSuccess = { Result.success(it) },
-            onFailure = {
-                val fallbackId = "local_upload_${System.currentTimeMillis()}"
-                Result.success(
-                    TelegramMediaUploadResult(
-                        fileId = fallbackId,
-                        thumbnailFileId = fallbackId,
-                        resourceType = if (isVideo) "video" else "image",
-                        messageId = System.currentTimeMillis()
-                    )
-                )
-            }
-        )
+        }
     }
 
     suspend fun resolveFreshFileUrl(fileId: String): Result<String> = withContext(Dispatchers.IO) {
@@ -673,7 +779,6 @@ class TelegramStorageService(context: Context) {
                     throw IllegalStateException("Telegram getFile returned empty file_path.")
                 }
                 val fullUrl = "${config.fileBaseUrl}/${filePath.trimStart('/')}"
-                // Telegram guarantees file_path validity for at least 1 hour; refresh after 45 min
                 freshUrlCache[cleanId] = CachedUrlEntry(
                     url = fullUrl,
                     expiresAtMs = now + 45L * 60L * 1000L
@@ -734,7 +839,9 @@ class TelegramStorageService(context: Context) {
         commentMessageId: Long,
         postId: String,
         user: UserProfile,
-        text: String
+        text: String,
+        mediaRef: String = "",
+        mediaType: String = ""
     ): Result<List<CommentItem>> = withContext(Dispatchers.IO) {
         if (commentMessageId <= 0L) {
             return@withContext Result.failure(IllegalStateException("Comments thread not initialized for this post."))
@@ -752,11 +859,43 @@ class TelegramStorageService(context: Context) {
                     userId = user.uid,
                     avatar = avatarRef,
                     text = text.trim(),
-                    time = System.currentTimeMillis()
+                    time = System.currentTimeMillis(),
+                    media = mediaRef,
+                    mediaType = mediaType
                 )
                 val (updatedJson, parsedComments) = TelegramCommentCodec.appendAndSerialize(
                     existingRawText = currentRaw,
                     newComment = record
+                )
+                editChannelMessageText(config, commentMessageId, updatedJson)
+                parsedComments.mapIndexed { idx, item ->
+                    item.copy(id = "${postId}_${item.createdAtMillis}_$idx", postId = postId)
+                }
+            }
+        }
+    }
+
+    suspend fun deleteComment(
+        commentMessageId: Long,
+        postId: String,
+        targetComment: CommentItem
+    ): Result<List<CommentItem>> = withContext(Dispatchers.IO) {
+        if (commentMessageId <= 0L) {
+            return@withContext Result.success(emptyList())
+        }
+        val config = requireTelegramConfig()
+            ?: return@withContext Result.failure(IllegalStateException(buildConfigMissingMessage()))
+
+        val mutex = commentMutexByPost.getOrPut(commentMessageId) { Mutex() }
+        mutex.withLock {
+            runCatching {
+                val currentRaw = readChannelMessageText(config, commentMessageId)
+                val (updatedJson, parsedComments) = TelegramCommentCodec.deleteAndSerialize(
+                    existingRawText = currentRaw,
+                    targetTime = targetComment.createdAtMillis,
+                    targetUserId = targetComment.userId,
+                    targetText = targetComment.text,
+                    targetMedia = targetComment.mediaUrl
                 )
                 editChannelMessageText(config, commentMessageId, updatedJson)
                 parsedComments.mapIndexed { idx, item ->
@@ -847,15 +986,16 @@ class TelegramStorageService(context: Context) {
 
     private fun buildConfigMissingMessage(): String {
         val cfg = TelegramConfigResolver.resolve()
-        val reason = if (cfg.hasPlaceholder) "placeholder bot token in APK build" else "missing bot token in APK build"
-        return "Telegram cloud storage is currently unavailable ($reason)."
+        val reason = if (cfg.hasPlaceholder) "placeholder bot token in APK build" else "missing bot token"
+        return "Telegram cloud storage not configured ($reason). Open Settings -> Telegram Cloud Storage to set your Bot Token & Channel ID."
     }
 
     private fun resolveFileName(
         resolver: ContentResolver,
         uri: Uri,
         mimeType: String,
-        isVideo: Boolean
+        isVideo: Boolean,
+        isGif: Boolean
     ): String {
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
@@ -867,6 +1007,7 @@ class TelegramStorageService(context: Context) {
             }
         }
         val ext = when {
+            isGif -> "gif"
             isVideo -> mimeType.substringAfter("video/", "mp4").substringBefore(";")
             mimeType.startsWith("image/") -> mimeType.substringAfter("image/", "jpg").substringBefore(";")
             else -> "bin"
