@@ -5,7 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,22 +24,32 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GifBox
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -51,7 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.CommentItem
 import com.example.data.UiState
+import com.example.data.formatYouTubeCount
 import com.example.data.rememberResolvedMediaModel
 import com.example.ui.components.VesperAvatar
 import com.example.ui.components.VesperVideoPlayer
@@ -67,8 +78,10 @@ import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.RubyError
 import com.example.ui.theme.YoutubeRed
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,6 +89,7 @@ fun CommentsBottomSheet(
     commentsState: UiState<List<CommentItem>>,
     currentUserId: String = "",
     postAuthorId: String = "",
+    totalCommentsCountHint: Long = 0L,
     onDeleteComment: (CommentItem) -> Unit = {},
     onDismiss: () -> Unit,
     onSendComment: (text: String, mediaUri: Uri?, mediaTypeHint: String, onResult: (Result<Unit>) -> Unit) -> Unit
@@ -86,6 +100,10 @@ fun CommentsBottomSheet(
     var attachedType by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
+    var selectedSort by remember { mutableStateOf("Top") }
+    var showGuidelinesDialog by remember { mutableStateOf(false) }
+    var likedCommentKeys by remember { mutableStateOf(setOf<String>()) }
+    var dislikedCommentKeys by remember { mutableStateOf(setOf<String>()) }
 
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -120,22 +138,98 @@ fun CommentsBottomSheet(
         sheetState = sheetState,
         containerColor = ObsidianSurface,
         contentColor = IvoryText,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
-                .heightIn(min = 340.dp, max = 580.dp)
+                .heightIn(min = 380.dp, max = 620.dp)
         ) {
-            Text(
-                text = "Comments",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = IvoryText,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-            )
-            HorizontalDivider(color = GlassBorder)
+            val loadedCommentsCount = (commentsState as? UiState.Success)?.data?.size?.toLong() ?: 0L
+            val displayCount = maxOf(totalCommentsCountHint, loadedCommentsCount)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "Comments",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = IvoryText
+                    )
+                    if (displayCount > 0L) {
+                        Text(
+                            text = formatYouTubeCount(displayCount),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MutedSilver
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { showGuidelinesDialog = true },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(Icons.Outlined.Info, contentDescription = "Comment guidelines", tint = IvoryText, modifier = Modifier.size(20.dp))
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("close_comments_sheet")
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close comments", tint = IvoryText, modifier = Modifier.size(20.dp))
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("Top", "Timed", "Newest").forEach { tab ->
+                    val active = selectedSort == tab
+                    Surface(
+                        color = if (active) IvoryText else ObsidianElevated,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { selectedSort = tab }
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                text = tab,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (active) ObsidianVoid else IvoryText
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                color = ObsidianElevated,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Remember to keep comments respectful and constructive.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedSilver,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -160,8 +254,19 @@ fun CommentsBottomSheet(
                         )
                     }
                     is UiState.Success -> {
-                        val list = commentsState.data
-                        if (list.isEmpty()) {
+                        val sortedList = remember(commentsState.data, selectedSort) {
+                            when (selectedSort) {
+                                "Timed" -> commentsState.data.sortedBy { it.createdAtMillis }
+                                "Newest" -> commentsState.data.sortedByDescending { it.createdAtMillis }
+                                else -> commentsState.data.sortedWith(
+                                    compareByDescending<CommentItem> { it.mediaUrl.isNotBlank() }
+                                        .thenByDescending { it.text.length }
+                                        .thenByDescending { it.createdAtMillis }
+                                )
+                            }
+                        }
+
+                        if (sortedList.isEmpty()) {
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.Center)
@@ -171,8 +276,8 @@ fun CommentsBottomSheet(
                                 Icon(
                                     imageVector = Icons.Outlined.ChatBubbleOutline,
                                     contentDescription = null,
-                                    tint = YoutubeRed.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(36.dp)
+                                    tint = MutedSilver,
+                                    modifier = Modifier.size(34.dp)
                                 )
                                 Spacer(Modifier.height(10.dp))
                                 Text(
@@ -184,12 +289,21 @@ fun CommentsBottomSheet(
                         } else {
                             LazyColumn(
                                 contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                items(list, key = { it.id.ifBlank { "${it.userId}_${it.text.hashCode()}_${it.createdAtMillis}" } }) { item ->
+                                items(
+                                    sortedList,
+                                    key = { it.id.ifBlank { "${it.userId}_${it.text.hashCode()}_${it.createdAtMillis}" } }
+                                ) { item ->
                                     val canDelete = item.userId == currentUserId ||
                                         (postAuthorId.isNotBlank() && postAuthorId == currentUserId) ||
                                         item.userId.isBlank()
+                                    var menuExpanded by remember { mutableStateOf(false) }
+
+                                    val commentKey = item.id.ifBlank { "${item.userId}_${item.text.hashCode()}_${item.createdAtMillis}" }
+                                    val isCommentLiked = likedCommentKeys.contains(commentKey)
+                                    val isCommentDisliked = dislikedCommentKeys.contains(commentKey)
+
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.Top
@@ -197,19 +311,17 @@ fun CommentsBottomSheet(
                                         VesperAvatar(
                                             avatarUrl = item.userAvatarUrl,
                                             fallbackName = item.username,
-                                            size = 34.dp
+                                            size = 32.dp
                                         )
-                                        Spacer(Modifier.width(10.dp))
+                                        Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "@${item.username}",
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    color = MutedSilver,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
+                                                text = "@${item.username}  •  ${formatCommentAge(item.createdAtMillis)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MutedSilver
                                             )
                                             if (item.text.isNotBlank()) {
-                                                Spacer(Modifier.height(2.dp))
+                                                Spacer(Modifier.height(3.dp))
                                                 Text(
                                                     text = item.text,
                                                     style = MaterialTheme.typography.bodyMedium,
@@ -217,7 +329,7 @@ fun CommentsBottomSheet(
                                                 )
                                             }
                                             if (item.mediaUrl.isNotBlank()) {
-                                                Spacer(Modifier.height(6.dp))
+                                                Spacer(Modifier.height(8.dp))
                                                 val ext = if (item.mediaType == "gif") "gif" else "jpg"
                                                 val mediaModel = rememberResolvedMediaModel(item.mediaUrl, defaultExt = ext)
                                                 if (item.mediaType == "video") {
@@ -245,20 +357,99 @@ fun CommentsBottomSheet(
                                                     )
                                                 }
                                             }
+                                            Spacer(Modifier.height(6.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(18.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    modifier = Modifier
+                                                        .clickable {
+                                                            if (isCommentLiked) {
+                                                                likedCommentKeys = likedCommentKeys - commentKey
+                                                            } else {
+                                                                likedCommentKeys = likedCommentKeys + commentKey
+                                                                dislikedCommentKeys = dislikedCommentKeys - commentKey
+                                                            }
+                                                        }
+                                                        .padding(vertical = 2.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isCommentLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                                                        contentDescription = "Like comment",
+                                                        tint = if (isCommentLiked) IvoryText else MutedSilver,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    if (isCommentLiked) {
+                                                        Text(
+                                                            text = "1",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = IvoryText
+                                                        )
+                                                    }
+                                                }
+                                                Icon(
+                                                    imageVector = if (isCommentDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
+                                                    contentDescription = "Dislike comment",
+                                                    tint = if (isCommentDisliked) IvoryText else MutedSilver,
+                                                    modifier = Modifier
+                                                        .size(16.dp)
+                                                        .clickable {
+                                                            if (isCommentDisliked) {
+                                                                dislikedCommentKeys = dislikedCommentKeys - commentKey
+                                                            } else {
+                                                                dislikedCommentKeys = dislikedCommentKeys + commentKey
+                                                                likedCommentKeys = likedCommentKeys - commentKey
+                                                            }
+                                                        }
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                                    contentDescription = "Reply to @${item.username}",
+                                                    tint = MutedSilver,
+                                                    modifier = Modifier
+                                                        .size(16.dp)
+                                                        .clickable {
+                                                            val mention = "@${item.username.removePrefix("@")} "
+                                                            if (!commentDraft.startsWith(mention)) {
+                                                                commentDraft = "$mention$commentDraft"
+                                                            }
+                                                        }
+                                                )
+                                            }
                                         }
                                         if (canDelete) {
-                                            IconButton(
-                                                onClick = { onDeleteComment(item) },
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .testTag("delete_comment_${item.id}")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.DeleteOutline,
-                                                    contentDescription = "Delete comment",
-                                                    tint = RubyError,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                            Box {
+                                                IconButton(
+                                                    onClick = { menuExpanded = true },
+                                                    modifier = Modifier
+                                                        .size(32.dp)
+                                                        .testTag("comment_menu_${item.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.MoreVert,
+                                                        contentDescription = "Comment options",
+                                                        tint = MutedSilver,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                DropdownMenu(
+                                                    expanded = menuExpanded,
+                                                    onDismissRequest = { menuExpanded = false },
+                                                    containerColor = ObsidianSurface
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Delete comment", color = RubyError) },
+                                                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
+                                                        onClick = {
+                                                            menuExpanded = false
+                                                            onDeleteComment(item)
+                                                        },
+                                                        modifier = Modifier.testTag("delete_comment_${item.id}")
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -272,7 +463,7 @@ fun CommentsBottomSheet(
             if (sendError != null) {
                 Text(
                     text = sendError.orEmpty(),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = RubyError,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
@@ -291,7 +482,7 @@ fun CommentsBottomSheet(
                         contentDescription = "Selected comment attachment",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(44.dp)
                             .clip(RoundedCornerShape(8.dp))
                     )
                     Text(
@@ -315,49 +506,61 @@ fun CommentsBottomSheet(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedTextField(
-                    value = commentDraft,
-                    onValueChange = {
-                        commentDraft = it
-                        sendError = null
-                    },
-                    placeholder = { Text("Add a comment...", color = MutedSilver) },
-                    singleLine = true,
+                Surface(
+                    color = ObsidianElevated,
                     shape = RoundedCornerShape(22.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = YoutubeRed,
-                        unfocusedBorderColor = GlassBorder,
-                        focusedTextColor = IvoryText,
-                        unfocusedTextColor = IvoryText,
-                        focusedContainerColor = ObsidianElevated,
-                        unfocusedContainerColor = ObsidianElevated
-                    ),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("comment_input_field")
-                )
-                IconButton(
-                    onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.size(36.dp).testTag("comment_attach_photo_button")
+                        .height(40.dp)
                 ) {
-                    Icon(Icons.Outlined.Image, contentDescription = "Attach photo", tint = MutedSilver)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (commentDraft.isEmpty()) {
+                                Text("Comment...", style = MaterialTheme.typography.bodyMedium, color = MutedSilver)
+                            }
+                            BasicTextField(
+                                value = commentDraft,
+                                onValueChange = {
+                                    commentDraft = it
+                                    sendError = null
+                                },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = IvoryText),
+                                cursorBrush = SolidColor(IvoryText),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("comment_input_field")
+                            )
+                        }
+                        IconButton(
+                            onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            modifier = Modifier.size(28.dp).testTag("comment_attach_photo_button")
+                        ) {
+                            Icon(Icons.Outlined.Image, contentDescription = "Attach photo", tint = MutedSilver, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { gifPicker.launch(arrayOf("image/gif")) },
+                            modifier = Modifier.size(28.dp).testTag("comment_attach_gif_button")
+                        ) {
+                            Icon(Icons.Outlined.GifBox, contentDescription = "Attach GIF", tint = MutedSilver, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                            modifier = Modifier.size(28.dp).testTag("comment_attach_video_button")
+                        ) {
+                            Icon(Icons.Outlined.Videocam, contentDescription = "Attach short video", tint = MutedSilver, modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
+
+                val canSend = !isSending && (commentDraft.isNotBlank() || attachedUri != null)
                 IconButton(
-                    onClick = { gifPicker.launch(arrayOf("image/gif")) },
-                    modifier = Modifier.size(36.dp).testTag("comment_attach_gif_button")
-                ) {
-                    Icon(Icons.Outlined.GifBox, contentDescription = "Attach GIF", tint = MutedSilver)
-                }
-                IconButton(
-                    onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                    modifier = Modifier.size(36.dp).testTag("comment_attach_video_button")
-                ) {
-                    Icon(Icons.Outlined.Videocam, contentDescription = "Attach short video", tint = MutedSilver)
-                }
-                IconButton(
-                    enabled = !isSending && (commentDraft.isNotBlank() || attachedUri != null),
+                    enabled = canSend,
                     onClick = {
                         val trimmed = commentDraft.trim()
                         val media = attachedUri
@@ -378,28 +581,60 @@ fun CommentsBottomSheet(
                         }
                     },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(YoutubeRed)
-                        .border(1.dp, YoutubeRed, CircleShape)
+                        .background(if (canSend) IvoryText else ObsidianElevated)
                         .testTag("send_comment_button")
                 ) {
                     if (isSending) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = Color.White
+                            color = ObsidianVoid
                         )
                     } else {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
                             contentDescription = "Send comment",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            tint = if (canSend) ObsidianVoid else MutedSilver,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
             }
         }
+    }
+
+    if (showGuidelinesDialog) {
+        AlertDialog(
+            onDismissRequest = { showGuidelinesDialog = false },
+            containerColor = ObsidianSurface,
+            title = { Text("Community Guidelines", fontWeight = FontWeight.Bold, color = IvoryText) },
+            text = {
+                Text(
+                    "Be respectful in comments. Creators and authors can remove inappropriate or off-topic comments at any time.",
+                    color = MutedSilver
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showGuidelinesDialog = false }) {
+                    Text("Got it", color = IvoryText)
+                }
+            }
+        )
+    }
+}
+
+private fun formatCommentAge(createdMillis: Long): String {
+    if (createdMillis <= 0L) return "Just now"
+    val diff = (System.currentTimeMillis() - createdMillis).coerceAtLeast(0L)
+    val mins = TimeUnit.MILLISECONDS.toMinutes(diff)
+    val hours = TimeUnit.MILLISECONDS.toHours(diff)
+    val days = TimeUnit.MILLISECONDS.toDays(diff)
+    return when {
+        mins < 1 -> "Just now"
+        mins < 60 -> "${mins}m ago"
+        hours < 24 -> "${hours}h ago"
+        else -> "${days}d ago"
     }
 }

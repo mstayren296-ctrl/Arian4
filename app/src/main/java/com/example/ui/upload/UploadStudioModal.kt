@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,7 +30,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,15 +39,13 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.HistoryToggleOff
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.SmartDisplay
-import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,7 +61,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -77,7 +72,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -96,14 +90,11 @@ import com.example.ui.UploadTargetType
 import com.example.ui.components.ShimmeringLuxuryButton
 import com.example.ui.components.VesperTextField
 import com.example.ui.components.VesperVideoPlayer
-import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.RoseSilk
 import com.example.ui.theme.RubyError
 import com.example.ui.theme.YoutubeRed
 import kotlinx.coroutines.launch
@@ -135,10 +126,7 @@ fun UploadStudioModal(
         customThumbUri: Uri?,
         selectedFrameThumbFile: File?,
         durationSec: Int,
-        aspectRatio: Float,
-        productTitle: String,
-        productPrice: Double?,
-        productCategory: String
+        aspectRatio: Float
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -170,16 +158,17 @@ fun UploadStudioModal(
     var category by remember { mutableStateOf("General") }
     var visibility by remember { mutableStateOf("Public") }
 
-    var productTitle by remember { mutableStateOf("") }
-    var productPriceText by remember { mutableStateOf("") }
-    var productCategory by remember { mutableStateOf("Atelier") }
-
     var localError by remember { mutableStateOf<String?>(null) }
+    var submittedFrameFile by remember { mutableStateOf<File?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
             isPreviewActive = false
-            extractedFrameFiles.forEach { runCatching { it.delete() } }
+            extractedFrameFiles.forEach { file ->
+                if (file != submittedFrameFile) {
+                    runCatching { file.delete() }
+                }
+            }
         }
     }
 
@@ -205,13 +194,12 @@ fun UploadStudioModal(
                     trimRangeSec = 0f..totalSec
                     extractedFrameFiles.forEach { runCatching { it.delete() } }
                     extractedFrameFiles = info.frameFiles
-                    if (targetType == UploadTargetType.LONG_VIDEO || targetType == UploadTargetType.SHORT_VIDEO) {
-                        targetType = if (info.isPortraitShort) UploadTargetType.SHORT_VIDEO else UploadTargetType.LONG_VIDEO
-                    }
+                    targetType = if (info.isPortraitShort) UploadTargetType.SHORT_VIDEO else UploadTargetType.LONG_VIDEO
                 }
             } else {
                 videoDurationMs = 0L
                 extractedFrameFiles = emptyList()
+                targetType = UploadTargetType.PHOTO_POST
             }
         }
     }
@@ -305,7 +293,7 @@ fun UploadStudioModal(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Creator Upload Studio",
+                        text = "Upload Studio",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = IvoryText
                     )
@@ -315,13 +303,13 @@ fun UploadStudioModal(
                         isPreviewActive = false
                         onDismiss()
                     },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(Icons.Filled.Close, contentDescription = "Close studio", tint = MutedSilver)
                 }
             }
 
-            // Type Selector Chips (Long 16:9 / Short 9:16 / Story / Product)
+            // Clean 3-option Selector Chips (Video 16:9 / Short 9:16 / Post)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -351,22 +339,16 @@ fun UploadStudioModal(
                         .testTag("studio_type_short_video")
                 )
                 StudioTypeChip(
-                    label = "Story",
-                    icon = Icons.Outlined.HistoryToggleOff,
-                    selected = targetType == UploadTargetType.STORY_24H,
-                    onClick = { targetType = UploadTargetType.STORY_24H },
+                    label = "Post",
+                    icon = Icons.Outlined.Image,
+                    selected = targetType == UploadTargetType.PHOTO_POST,
+                    onClick = {
+                        targetType = UploadTargetType.PHOTO_POST
+                        detectedAspectRatio = 4f / 3f
+                    },
                     modifier = Modifier
                         .weight(0.85f)
-                        .testTag("studio_type_story")
-                )
-                StudioTypeChip(
-                    label = "Shop",
-                    icon = Icons.Outlined.Storefront,
-                    selected = targetType == UploadTargetType.SHOP_PRODUCT,
-                    onClick = { targetType = UploadTargetType.SHOP_PRODUCT },
-                    modifier = Modifier
-                        .weight(0.85f)
-                        .testTag("studio_type_product")
+                        .testTag("studio_type_post")
                 )
             }
 
@@ -374,15 +356,21 @@ fun UploadStudioModal(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(200.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .height(190.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(ObsidianElevated)
-                    .border(1.dp, if (selectedUri != null) YoutubeRed.copy(alpha = 0.65f) else GlassBorder, RoundedCornerShape(16.dp))
+                    .border(1.dp, if (selectedUri != null) YoutubeRed.copy(alpha = 0.65f) else GlassBorder, RoundedCornerShape(14.dp))
                     .clickable {
                         if (selectedUri == null) {
-                            videoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                            )
+                            if (targetType == UploadTargetType.PHOTO_POST) {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            } else {
+                                videoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            }
                         }
                     }
                     .testTag("studio_pick_media_box"),
@@ -437,7 +425,7 @@ fun UploadStudioModal(
                             imageVector = Icons.Outlined.PermMedia,
                             contentDescription = null,
                             tint = YoutubeRed,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -446,7 +434,7 @@ fun UploadStudioModal(
                             color = IvoryText
                         )
                         Text(
-                            text = "Auto-detects 16:9 Long Video or 9:16 Short • Stored on Telegram Cloud",
+                            text = "Auto-detects 16:9 Video, 9:16 Short, or Photo Post",
                             style = MaterialTheme.typography.labelSmall,
                             color = MutedSilver
                         )
@@ -454,7 +442,7 @@ fun UploadStudioModal(
                 }
             }
 
-            // Compact 36dp Media Picker Action Row
+            // Compact 34dp Media Picker Action Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -467,9 +455,9 @@ fun UploadStudioModal(
                     border = BorderStroke(1.dp, YoutubeRed.copy(alpha = 0.65f)),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = ObsidianElevated, contentColor = YoutubeRed),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                    modifier = Modifier.weight(1f).height(36.dp).testTag("studio_pick_video_button")
+                    modifier = Modifier.weight(1f).height(34.dp).testTag("studio_pick_video_button")
                 ) {
-                    Icon(Icons.Outlined.Videocam, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Outlined.Videocam, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(3.dp))
                     Text("Video", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
@@ -493,9 +481,9 @@ fun UploadStudioModal(
                     border = BorderStroke(1.dp, GlassBorder),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = ObsidianElevated, contentColor = IvoryText),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                    modifier = Modifier.weight(1f).height(36.dp).testTag("studio_record_camera_button")
+                    modifier = Modifier.weight(1f).height(34.dp).testTag("studio_record_camera_button")
                 ) {
-                    Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(3.dp))
                     Text("Cam", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
@@ -508,9 +496,9 @@ fun UploadStudioModal(
                     border = BorderStroke(1.dp, GlassBorder),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = ObsidianElevated, contentColor = IvoryText),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                    modifier = Modifier.weight(1f).height(36.dp).testTag("studio_pick_photo_button")
+                    modifier = Modifier.weight(1f).height(34.dp).testTag("studio_pick_photo_button")
                 ) {
-                    Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(3.dp))
                     Text("Photo", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
@@ -521,15 +509,15 @@ fun UploadStudioModal(
                     border = BorderStroke(1.dp, GlassBorder),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = ObsidianElevated, contentColor = MutedSilver),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                    modifier = Modifier.weight(1f).height(36.dp).testTag("studio_browse_files_button")
+                    modifier = Modifier.weight(1f).height(34.dp).testTag("studio_browse_files_button")
                 ) {
-                    Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(3.dp))
                     Text("Files", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             }
 
-            // Video Trimmer + Mobile Music + Custom Thumbnail Tools (shown when a video is selected)
+            // Video Trimmer + Music + Thumbnail Tools
             AnimatedVisibility(visible = selectedUri != null && selectedIsVideo) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val totalSec = (videoDurationMs / 1000f).coerceAtLeast(1f)
@@ -575,7 +563,6 @@ fun UploadStudioModal(
                         }
                     }
 
-                    // Add Mobile Music Row
                     Surface(
                         color = ObsidianElevated,
                         shape = RoundedCornerShape(12.dp),
@@ -619,7 +606,7 @@ fun UploadStudioModal(
                                         pickedMusicUri = null
                                         pickedMusicName = ""
                                     },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(30.dp)
                                 ) {
                                     Icon(Icons.Filled.Close, contentDescription = "Remove music", tint = RubyError, modifier = Modifier.size(16.dp))
                                 }
@@ -628,7 +615,7 @@ fun UploadStudioModal(
                                     onClick = { musicPickerLauncher.launch(arrayOf("audio/*")) },
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(32.dp).testTag("studio_pick_music_button")
+                                    modifier = Modifier.height(30.dp).testTag("studio_pick_music_button")
                                 ) {
                                     Text("Pick Audio", style = MaterialTheme.typography.labelSmall, color = YoutubeRed)
                                 }
@@ -636,7 +623,6 @@ fun UploadStudioModal(
                         }
                     }
 
-                    // Custom Thumbnail Picker & Auto-Extracted Frames
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "Thumbnail (Custom or Video Frame)",
@@ -712,109 +698,80 @@ fun UploadStudioModal(
                 }
             }
 
-            if (targetType == UploadTargetType.SHOP_PRODUCT) {
-                VesperTextField(
-                    value = productTitle,
-                    onValueChange = { productTitle = it },
-                    label = "Product Title",
-                    placeholder = "Obsidian Cashmere Trench",
-                    modifier = Modifier.testTag("studio_product_title_input")
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    VesperTextField(
-                        value = productPriceText,
-                        onValueChange = { productPriceText = it },
-                        label = "Price (USD)",
-                        placeholder = "480.00",
-                        modifier = Modifier.weight(1f).testTag("studio_product_price_input")
-                    )
-                    VesperTextField(
-                        value = productCategory,
-                        onValueChange = { productCategory = it },
-                        label = "Category",
-                        placeholder = "Atelier",
-                        modifier = Modifier.weight(1f).testTag("studio_product_category_input")
-                    )
-                }
-            } else if (targetType == UploadTargetType.LONG_VIDEO || targetType == UploadTargetType.SHORT_VIDEO) {
-                VesperTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = "Video Title",
-                    placeholder = "Give your video a catchy title...",
-                    modifier = Modifier.testTag("studio_title_input")
-                )
-            }
+            VesperTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = if (targetType == UploadTargetType.PHOTO_POST) "Post Title" else "Video Title",
+                placeholder = "Give your upload a catchy title...",
+                modifier = Modifier.testTag("studio_title_input")
+            )
 
             VesperTextField(
                 value = caption,
                 onValueChange = { caption = it },
-                label = if (targetType == UploadTargetType.SHOP_PRODUCT) "Product Description" else "Description / Caption",
-                placeholder = "Tell viewers about your video...",
+                label = "Description",
+                placeholder = "Tell viewers about your upload...",
                 singleLine = false,
                 maxLines = 3,
                 modifier = Modifier.testTag("studio_caption_input")
             )
 
-            if (targetType == UploadTargetType.LONG_VIDEO || targetType == UploadTargetType.SHORT_VIDEO) {
-                // Category Chips + Visibility Toggle
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    STUDIO_CATEGORIES.forEach { cat ->
-                        val active = category == cat
-                        Surface(
-                            color = if (active) YoutubeRed else ObsidianElevated,
-                            shape = RoundedCornerShape(14.dp),
-                            border = if (!active) BorderStroke(1.dp, GlassBorder) else null,
-                            modifier = Modifier
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { category = cat }
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                                Text(
-                                    text = cat,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (active) Color.White else MutedSilver
-                                )
-                            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                STUDIO_CATEGORIES.forEach { cat ->
+                    val active = category == cat
+                    Surface(
+                        color = if (active) YoutubeRed else ObsidianElevated,
+                        shape = RoundedCornerShape(14.dp),
+                        border = if (!active) BorderStroke(1.dp, GlassBorder) else null,
+                        modifier = Modifier
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { category = cat }
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Text(
+                                text = cat,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (active) Color.White else MutedSilver
+                            )
                         }
                     }
                 }
+            }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf("Public" to Icons.Outlined.Public, "Private" to Icons.Outlined.Lock).forEach { (vis, icon) ->
-                        val active = visibility == vis
-                        Surface(
-                            color = if (active) YoutubeRed.copy(alpha = 0.12f) else ObsidianElevated,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (active) YoutubeRed else GlassBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { visibility = vis }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("Public" to Icons.Outlined.Public, "Private" to Icons.Outlined.Lock).forEach { (vis, icon) ->
+                    val active = visibility == vis
+                    Surface(
+                        color = if (active) YoutubeRed.copy(alpha = 0.12f) else ObsidianElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (active) YoutubeRed else GlassBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { visibility = vis }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxSize()
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                Icon(icon, contentDescription = null, tint = if (active) YoutubeRed else MutedSilver, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = vis,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (active) YoutubeRed else MutedSilver
-                                )
-                            }
+                            Icon(icon, contentDescription = null, tint = if (active) YoutubeRed else MutedSilver, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = vis,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (active) YoutubeRed else MutedSilver
+                            )
                         }
                     }
                 }
@@ -838,10 +795,9 @@ fun UploadStudioModal(
 
             ShimmeringLuxuryButton(
                 text = when (targetType) {
-                    UploadTargetType.LONG_VIDEO -> "Publish Long Video (16:9)"
-                    UploadTargetType.SHORT_VIDEO -> "Publish Short (9:16)"
-                    UploadTargetType.STORY_24H -> "Publish 24h Story"
-                    UploadTargetType.SHOP_PRODUCT -> "List in Atelier"
+                    UploadTargetType.LONG_VIDEO -> "Publish Video"
+                    UploadTargetType.SHORT_VIDEO -> "Publish Short"
+                    UploadTargetType.PHOTO_POST -> "Publish Post"
                 },
                 isLoading = false,
                 onClick = {
@@ -851,14 +807,6 @@ fun UploadStudioModal(
                         localError = "Please select or record a video or photo first."
                         return@ShimmeringLuxuryButton
                     }
-                    val parsedPrice = if (targetType == UploadTargetType.SHOP_PRODUCT) {
-                        val p = productPriceText.toDoubleOrNull()
-                        if (productTitle.isBlank() || p == null || p <= 0.0) {
-                            localError = "Enter a valid product title and positive price."
-                            return@ShimmeringLuxuryButton
-                        }
-                        p
-                    } else null
 
                     val trimStartMs = if (selectedIsVideo && videoDurationMs > 2000L) {
                         (trimRangeSec.start * 1000f).toLong()
@@ -872,6 +820,7 @@ fun UploadStudioModal(
                         (videoDurationMs / 1000L).toInt().coerceAtLeast(0)
                     }
                     val frameThumb = extractedFrameFiles.getOrNull(selectedFrameIdx)
+                    submittedFrameFile = frameThumb
 
                     isPreviewActive = false
                     onPublish(
@@ -889,10 +838,11 @@ fun UploadStudioModal(
                         customThumbUri,
                         frameThumb,
                         trimmedSec,
-                        if (targetType == UploadTargetType.SHORT_VIDEO) 9f / 16f else detectedAspectRatio,
-                        productTitle,
-                        parsedPrice,
-                        productCategory
+                        when (targetType) {
+                            UploadTargetType.SHORT_VIDEO -> 9f / 16f
+                            UploadTargetType.PHOTO_POST -> 4f / 3f
+                            UploadTargetType.LONG_VIDEO -> detectedAspectRatio
+                        }
                     )
                     onDismiss()
                 },
@@ -974,7 +924,7 @@ private fun StudioTypeChip(
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, if (selected) YoutubeRed else GlassBorder),
         modifier = modifier
-            .height(34.dp)
+            .height(32.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
     ) {

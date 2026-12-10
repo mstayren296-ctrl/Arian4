@@ -1,9 +1,13 @@
 package com.example
 
+import com.example.data.PostItem
 import com.example.data.ResolvedTelegramConfig
 import com.example.data.TelegramCommentCodec
 import com.example.data.TelegramCommentRecord
 import com.example.data.TelegramMediaRefs
+import com.example.data.UserProfile
+import com.example.data.VIEW_QUALIFIED_THRESHOLD_MS
+import com.example.data.formatYouTubeCount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -168,4 +172,135 @@ class ExampleUnitTest {
         assertEquals("[]", emptyJson)
         assertTrue(noneLeft.isEmpty())
     }
+
+    @Test
+    fun youtubeFormattingAndViewThreshold_matchSpec() {
+        assertEquals(30_000L, VIEW_QUALIFIED_THRESHOLD_MS)
+        assertEquals("0", formatYouTubeCount(-5L))
+        assertEquals("0", formatYouTubeCount(0L))
+        assertEquals("999", formatYouTubeCount(999L))
+        assertEquals("1K", formatYouTubeCount(1_000L))
+        assertEquals("1.5K", formatYouTubeCount(1_500L))
+        assertEquals("12K", formatYouTubeCount(12_400L))
+        assertEquals("1.2M", formatYouTubeCount(1_200_000L))
+        assertEquals("1B", formatYouTubeCount(1_000_000_000L))
+    }
+
+    @Test
+    fun postItemAndProfile_classifyContentAndVisibilityCorrectly() {
+        val photoPost = PostItem(
+            id = "p_img",
+            userId = "u1",
+            mediaType = "image",
+            isReel = false,
+            aspectRatio = 4f / 3f,
+            visibility = "Public"
+        )
+        assertTrue(photoPost.isPhotoPost)
+        assertFalse(photoPost.isShortVideo)
+        assertFalse(photoPost.isLongVideo)
+        assertTrue(photoPost.isVisibleTo("u2"))
+
+        val shortPost = PostItem(
+            id = "p_short",
+            userId = "u1",
+            mediaType = "video",
+            isReel = true,
+            aspectRatio = 9f / 16f,
+            visibility = "Private"
+        )
+        assertFalse(shortPost.isPhotoPost)
+        assertTrue(shortPost.isShortVideo)
+        assertFalse(shortPost.isLongVideo)
+        assertTrue(shortPost.isVisibleTo("u1"))
+        assertFalse(shortPost.isVisibleTo("u2"))
+
+        val longVideo = PostItem(
+            id = "p_long",
+            userId = "u1",
+            mediaType = "video",
+            isReel = false,
+            aspectRatio = 16f / 9f
+        )
+        assertFalse(longVideo.isPhotoPost)
+        assertFalse(longVideo.isShortVideo)
+        assertTrue(longVideo.isLongVideo)
+
+        val profileWithBanner = UserProfile(bannerFileId = "tg://banner_1", bannerUrl = "https://fallback")
+        assertEquals("tg://banner_1", profileWithBanner.resolvedBannerRef)
+        val profileFallbackBanner = UserProfile(bannerFileId = "", bannerUrl = "https://fallback")
+        assertEquals("https://fallback", profileFallbackBanner.resolvedBannerRef)
+    }
+
+    @Test
+    fun firestoreMappers_safelyParsesHeterogeneousMaps() {
+        val rawPostMap = mapOf(
+            "authorId" to "creator_xyz",
+            "caption" to "Amazing video #vlog",
+            "title" to "My Great Journey",
+            "telegramMediaFileId" to "tg://vid_12345",
+            "telegramThumbFileId" to "tg://thumb_12345",
+            "mediaType" to "video",
+            "isReel" to true,
+            "likesCount" to 42,
+            "commentsCount" to 15L,
+            "viewsCount" to 999.0,
+            "durationSec" to 180,
+            "likedBy" to listOf("u1", "u2"),
+            "visibility" to "Public"
+        )
+
+        val post = com.example.data.FirestoreMappers.mapToPostItem("doc_p1", rawPostMap)
+        assertEquals("doc_p1", post.id)
+        assertEquals("creator_xyz", post.resolvedAuthorId)
+        assertEquals("My Great Journey", post.title)
+        assertEquals("tg://vid_12345", post.resolvedMediaRef)
+        assertEquals("tg://thumb_12345", post.resolvedThumbRef)
+        assertEquals(42L, post.likesCount)
+        assertEquals(15L, post.commentsCount)
+        assertEquals(999L, post.viewsCount)
+        assertEquals(180, post.durationSec)
+        assertTrue(post.isShortVideo)
+        assertTrue(post.likedBy.contains("u1"))
+        assertTrue(post.likedBy.contains("u2"))
+        assertTrue(post.isVisibleTo("any_user"))
+
+        val rawUserMap = mapOf(
+            "fullName" to "Arif Vai",
+            "username" to "arifvai01",
+            "bio" to "Food lover & creator",
+            "followersCount" to 32300,
+            "followingCount" to 15L,
+            "followers" to listOf("u1", "u2", "u3"),
+            "bannerFileId" to "tg://banner_arif"
+        )
+        val user = com.example.data.FirestoreMappers.mapToUserProfile("user_arif", rawUserMap)
+        assertEquals("user_arif", user.resolvedUid)
+        assertEquals("Arif Vai", user.fullName)
+        assertEquals("arifvai01", user.username)
+        assertEquals(32300L, user.resolvedFollowersCount)
+        assertEquals(15L, user.resolvedFollowingCount)
+        assertEquals(3, user.followers.size)
+        assertEquals("tg://banner_arif", user.resolvedBannerRef)
+    }
+
+    @Test
+    fun shortsSortingAndRelativeAge_workAccurately() {
+        val p1 = PostItem(id = "1", viewsCount = 100L)
+        val p2 = PostItem(id = "2", viewsCount = 5000L)
+        val p3 = PostItem(id = "3", viewsCount = 20L)
+
+        val list = listOf(p1, p2, p3)
+        val popular = list.sortedByDescending { it.viewsCount }
+        assertEquals("2", popular[0].id)
+        assertEquals("1", popular[1].id)
+        assertEquals("3", popular[2].id)
+
+        val justNow = com.example.ui.components.formatRelativeAge(System.currentTimeMillis() - 10_000L)
+        assertEquals("Just now", justNow)
+
+        val minsAgo = com.example.ui.components.formatRelativeAge(System.currentTimeMillis() - 300_000L)
+        assertEquals("5m ago", minsAgo)
+    }
 }
+

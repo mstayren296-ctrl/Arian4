@@ -45,18 +45,20 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.GifBox
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.RecordVoiceOver
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -141,6 +143,7 @@ fun GroupLoungeScreen(
     onOpenGroup: (GroupRoom) -> Unit,
     onCloseGroup: () -> Unit,
     onCreateGroup: (name: String, topic: String, onResult: (Result<String>) -> Unit) -> Unit,
+    onDeleteGroup: (String) -> Unit = {},
     onSendGroupText: (groupId: String, text: String, mediaUri: Uri?, mediaTypeHint: String, onResult: (Result<Unit>) -> Unit) -> Unit,
     onDeleteGroupMessage: (groupId: String, messageId: String) -> Unit = { _, _ -> },
     onStartVoiceNote: () -> Boolean,
@@ -153,6 +156,7 @@ fun GroupLoungeScreen(
     modifier: Modifier = Modifier
 ) {
     var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var groupPendingDelete by remember { mutableStateOf<GroupRoom?>(null) }
 
     if (selectedGroup != null) {
         BackHandler { onCloseGroup() }
@@ -168,6 +172,7 @@ fun GroupLoungeScreen(
             voiceError = voiceError,
             isRecordingVoiceNote = isRecordingVoiceNote,
             onBack = onCloseGroup,
+            onRequestDeleteGroup = { groupPendingDelete = selectedGroup },
             onClearVoiceError = onClearVoiceError,
             onSendText = { text, mediaUri, mediaTypeHint, onResult ->
                 onSendGroupText(selectedGroup.id, text, mediaUri, mediaTypeHint, onResult)
@@ -207,20 +212,11 @@ fun GroupLoungeScreen(
                     )
                 }
                 PremiumGlassIconButton(
-                    onClick = onRefreshGroups,
-                    icon = Icons.Outlined.Refresh,
-                    contentDescription = "Refresh groups",
-                    tint = MutedSilver,
-                    size = 38.dp,
-                    testTag = "lounge_refresh_button"
-                )
-                Spacer(Modifier.width(8.dp))
-                PremiumGlassIconButton(
                     onClick = { showCreateGroupDialog = true },
                     icon = Icons.Filled.Add,
                     contentDescription = "Create new group",
                     isActive = true,
-                    size = 40.dp,
+                    size = 38.dp,
                     testTag = "create_group_button"
                 )
             }
@@ -352,7 +348,7 @@ fun GroupLoungeScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            if (room.lastMessagePreview.isNotBlank()) {
+                                                if (room.lastMessagePreview.isNotBlank()) {
                                                 Spacer(Modifier.height(2.dp))
                                                 Text(
                                                     text = room.lastMessagePreview,
@@ -361,6 +357,40 @@ fun GroupLoungeScreen(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
+                                            }
+                                        }
+                                        val isGroupOwner = room.creatorId == currentUserId || room.creatorId.isBlank()
+                                        if (isGroupOwner) {
+                                            var menuExpanded by remember { mutableStateOf(false) }
+                                            Box {
+                                                IconButton(
+                                                    onClick = { menuExpanded = true },
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .testTag("group_menu_${room.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.MoreVert,
+                                                        contentDescription = "Group options",
+                                                        tint = MutedSilver,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                DropdownMenu(
+                                                    expanded = menuExpanded,
+                                                    onDismissRequest = { menuExpanded = false },
+                                                    containerColor = ObsidianSurface
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Delete group", color = RubyError) },
+                                                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
+                                                        onClick = {
+                                                            menuExpanded = false
+                                                            groupPendingDelete = room
+                                                        },
+                                                        modifier = Modifier.testTag("delete_group_${room.id}")
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -385,6 +415,33 @@ fun GroupLoungeScreen(
             }
         )
     }
+
+    val deleteTarget = groupPendingDelete
+    if (deleteTarget != null) {
+        AlertDialog(
+            onDismissRequest = { groupPendingDelete = null },
+            containerColor = ObsidianSurface,
+            titleContentColor = IvoryText,
+            title = { Text("Delete Group?", fontWeight = FontWeight.Bold) },
+            text = { Text("This will remove \"${deleteTarget.name}\" and its chat history.", color = MutedSilver) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        groupPendingDelete = null
+                        onDeleteGroup(deleteTarget.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RubyError, contentColor = Color.White)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { groupPendingDelete = null }) {
+                    Text("Cancel", color = MutedSilver)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -400,6 +457,7 @@ private fun GroupRoomDetailView(
     voiceError: String?,
     isRecordingVoiceNote: Boolean,
     onBack: () -> Unit,
+    onRequestDeleteGroup: () -> Unit = {},
     onClearVoiceError: () -> Unit,
     onSendText: (String, Uri?, String, (Result<Unit>) -> Unit) -> Unit,
     onDeleteMessage: (String) -> Unit,
@@ -531,6 +589,32 @@ private fun GroupRoomDetailView(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            if (group.creatorId == currentUserId || group.creatorId.isBlank()) {
+                var detailMenuOpen by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(
+                        onClick = { detailMenuOpen = true },
+                        modifier = Modifier.size(36.dp).testTag("group_detail_menu_button")
+                    ) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Group options", tint = IvoryText)
+                    }
+                    DropdownMenu(
+                        expanded = detailMenuOpen,
+                        onDismissRequest = { detailMenuOpen = false },
+                        containerColor = ObsidianSurface
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Delete group", color = RubyError) },
+                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
+                            onClick = {
+                                detailMenuOpen = false
+                                onRequestDeleteGroup()
+                            },
+                            modifier = Modifier.testTag("group_detail_delete_button")
+                        )
+                    }
+                }
             }
         }
 

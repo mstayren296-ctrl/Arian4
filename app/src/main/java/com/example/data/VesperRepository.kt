@@ -6,13 +6,18 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
-import java.util.Date
 
 class VesperRepository(
     private val db: FirebaseFirestore = FirebaseBootstrap.db,
@@ -22,31 +27,109 @@ class VesperRepository(
         auth.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: error("Authentication required before accessing Vesper cloud data.")
 
+    private fun safeToUser(doc: DocumentSnapshot): UserProfile? {
+        if (!doc.exists()) return null
+        return runCatching {
+            FirestoreMappers.mapToUserProfile(
+                doc.id,
+                FirestoreMappers.snapshotToMapWithEstimatedTimestamps(doc)
+            )
+        }.onFailure { err ->
+            handleFirestoreError(err, OperationType.GET, "users/${doc.id}")
+        }.getOrNull()
+    }
+
+    private fun safeToPost(doc: DocumentSnapshot): PostItem? {
+        if (!doc.exists()) return null
+        return runCatching {
+            FirestoreMappers.mapToPostItem(
+                doc.id,
+                FirestoreMappers.snapshotToMapWithEstimatedTimestamps(doc)
+            )
+        }.onFailure { err ->
+            handleFirestoreError(err, OperationType.GET, "posts/${doc.id}")
+        }.getOrNull()
+    }
+
+    private fun safeToUsers(snapshot: QuerySnapshot): List<UserProfile> =
+        snapshot.documents.mapNotNull { safeToUser(it) }
+
+    private fun safeToPosts(snapshot: QuerySnapshot): List<PostItem> =
+        snapshot.documents.mapNotNull { safeToPost(it) }
+
+    private fun safeToGroups(snapshot: QuerySnapshot): List<GroupRoom> =
+        snapshot.documents.mapNotNull { doc ->
+            runCatching {
+                FirestoreMappers.mapToGroupRoom(
+                    doc.id,
+                    FirestoreMappers.snapshotToMapWithEstimatedTimestamps(doc)
+                )
+            }.onFailure { err ->
+                handleFirestoreError(err, OperationType.GET, "groups/${doc.id}")
+            }.getOrNull()
+        }
+
+    private fun safeToGroupMessages(snapshot: QuerySnapshot): List<GroupMessage> =
+        snapshot.documents.mapNotNull { doc ->
+            runCatching {
+                FirestoreMappers.mapToGroupMessage(
+                    doc.id,
+                    FirestoreMappers.snapshotToMapWithEstimatedTimestamps(doc)
+                )
+            }.onFailure { err ->
+                handleFirestoreError(err, OperationType.GET, "groups/messages/${doc.id}")
+            }.getOrNull()
+        }
+
+    private suspend fun Query.getServerFirst(): QuerySnapshot =
+        try {
+            get(Source.SERVER).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            get(Source.DEFAULT).await()
+        }
+
     fun observeUserProfile(uid: String): Flow<UserProfile?> =
         db.collection("users").document(uid)
             .snapshots()
-            .map { snapshot ->
-                snapshot.toObject(
-                    UserProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
+            .map { snapshot -> safeToUser(snapshot) }
 
-    fun observeAllCreators(limit: Int = 80): Flow<List<UserProfile>> =
+    fun observeAllCreators(limit: Int = 120): Flow<List<UserProfile>> =
         db.collection("users")
             .limit(limit.toLong())
             .snapshots()
             .map { snapshot ->
-                snapshot.toObjects(
-                    UserProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedByDescending { it.resolvedFollowersCount }
+                safeToUsers(snapshot)
+                    .filter { it.resolvedUid.isNotBlank() }
+                    .sortedByDescending { it.resolvedFollowersCount }
             }
+
+    suspend fun fetchAllCreatorsOnce(limit: Int = 120): Result<List<UserProfile>> = try {
+        val snapshot = db.collection("users")
+            .limit(limit.toLong())
+            .getServerFirst()
+        val list = safeToUsers(snapshot)
+            .filter { it.resolvedUid.isNotBlank() }
+            .sortedByDescending { it.resolvedFollowersCount }
+        Result.success(list)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "users")
+        Result.failure(e)
+    }
 
     suspend fun getUserProfileOnce(uid: String): UserProfile? =
         try {
-            db.collection("users").document(uid).get().await()
-                .toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val snap = try {
+                db.collection("users").document(uid).get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                db.collection("users").document(uid).get(Source.DEFAULT).await()
+            }
+            safeToUser(snap)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -73,23 +156,37 @@ class VesperRepository(
         val resolvedPicId = profilePicFileId.ifBlank {
             TelegramMediaRefs.extractFileId(avatarUrl).orEmpty()
         }
-        val payload = hashMapOf<String, Any>(
-            "uid" to uid,
-            "fullName" to fullName.trim().ifBlank { "Vesper Member" },
-            "username" to cleanUsername,
-            "email" to email.trim(),
-            "profile_pic_file_id" to resolvedPicId,
-            "avatarUrl" to avatarUrl.trim(),
-            "bio" to "",
-            "followersCount" to 0L,
-            "followingCount" to 0L,
-            "watchTimeMinutes" to 0L,
-            "totalViews" to 0L,
-            "createdAt" to FieldValue.serverTimestamp()
-        )
-        db.collection("users").document(uid)
-            .set(payload, SetOptions.merge())
-            .await()
+        val docRef = db.collection("users").document(uid)
+        val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+        val payload = if (existingSnap != null && existingSnap.exists()) {
+            hashMapOf<String, Any>(
+                "uid" to uid,
+                "fullName" to fullName.trim().ifBlank { existingSnap.getString("fullName") ?: "Vesper Member" },
+                "username" to cleanUsername,
+                "email" to email.trim().ifBlank { existingSnap.getString("email").orEmpty() }
+            ).apply {
+                if (resolvedPicId.isNotBlank()) put("profile_pic_file_id", resolvedPicId)
+                if (avatarUrl.isNotBlank()) put("avatarUrl", avatarUrl.trim())
+            }
+        } else {
+            hashMapOf<String, Any>(
+                "uid" to uid,
+                "fullName" to fullName.trim().ifBlank { "Vesper Member" },
+                "username" to cleanUsername,
+                "email" to email.trim(),
+                "profile_pic_file_id" to resolvedPicId,
+                "avatarUrl" to avatarUrl.trim(),
+                "banner_file_id" to "",
+                "bannerUrl" to "",
+                "bio" to "",
+                "followersCount" to 0L,
+                "followingCount" to 0L,
+                "watchTimeMinutes" to 0L,
+                "totalViews" to 0L,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        }
+        docRef.set(payload, SetOptions.merge()).await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -120,6 +217,8 @@ class VesperRepository(
                     "email" to fallbackEmail,
                     "profile_pic_file_id" to TelegramMediaRefs.extractFileId(fallbackAvatarUrl).orEmpty(),
                     "avatarUrl" to fallbackAvatarUrl,
+                    "banner_file_id" to "",
+                    "bannerUrl" to "",
                     "bio" to "",
                     "followersCount" to 0L,
                     "followingCount" to 0L,
@@ -141,12 +240,13 @@ class VesperRepository(
         fullName: String,
         username: String,
         bio: String,
-        profilePicFileId: String?
+        profilePicFileId: String?,
+        bannerFileId: String? = null
     ): Result<Unit> = try {
         val currentUid = requireUid()
         check(currentUid == uid) { "Cannot edit another user's profile." }
         val cleanName = fullName.trim()
-        require(cleanName.isNotBlank()) { "Full name cannot be empty." }
+        require(cleanName.isNotBlank()) { "Channel name cannot be empty." }
 
         val cleanUsername = username.trim()
             .removePrefix("@")
@@ -168,6 +268,10 @@ class VesperRepository(
             updates["profile_pic_file_id"] = profilePicFileId
             updates["avatarUrl"] = TelegramMediaRefs.toStorageRef(profilePicFileId)
         }
+        if (!bannerFileId.isNullOrBlank()) {
+            updates["banner_file_id"] = bannerFileId
+            updates["bannerUrl"] = TelegramMediaRefs.toStorageRef(bannerFileId)
+        }
         db.collection("users").document(uid).set(updates, SetOptions.merge()).await()
         Result.success(Unit)
     } catch (e: CancellationException) {
@@ -180,13 +284,7 @@ class VesperRepository(
     fun observeFollowing(uid: String): Flow<List<String>> =
         db.collection("users").document(uid)
             .snapshots()
-            .map { snapshot ->
-                val profile = snapshot.toObject(
-                    UserProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-                profile?.following.orEmpty()
-            }
+            .map { snapshot -> safeToUser(snapshot)?.following.orEmpty() }
 
     suspend fun toggleFollowUser(currentUid: String, targetUserId: String): Result<Boolean> = try {
         if (currentUid.isBlank() || targetUserId.isBlank() || currentUid == targetUserId) {
@@ -241,83 +339,71 @@ class VesperRepository(
         Result.failure(e)
     }
 
-    fun observeActiveStories(): Flow<List<StoryItem>> =
-        db.collection("stories")
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(30)
-            .snapshots()
-            .map { snapshot ->
-                val nowMillis = System.currentTimeMillis()
-                snapshot.toObjects(
-                    StoryItem::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).filter { story ->
-                    val exp = story.expiresAt?.toDate()?.time
-                    exp == null || exp > nowMillis
-                }
-            }
-
-    suspend fun publishStory(
-        user: UserProfile,
-        telegramMediaFileId: String,
-        mediaType: String,
-        caption: String
-    ): Result<Unit> = try {
-        val uid = requireUid()
-        val nowMillis = System.currentTimeMillis()
-        val expiresAt = Timestamp(Date(nowMillis + 24L * 60L * 60L * 1000L))
-        val storageRef = TelegramMediaRefs.toStorageRef(telegramMediaFileId)
-        val payload = hashMapOf<String, Any>(
-            "userId" to uid,
-            "username" to user.username.ifBlank { "member" },
-            "userFullName" to user.fullName.ifBlank { "Vesper Member" },
-            "userAvatarUrl" to user.resolvedAvatarRef,
-            "telegram_media_file_id" to telegramMediaFileId,
-            "mediaUrl" to storageRef,
-            "mediaType" to mediaType,
-            "caption" to caption.trim(),
-            "expiresAt" to expiresAt,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "viewerIds" to emptyList<String>()
-        )
-        db.collection("stories").add(payload).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.CREATE, "stories")
-        Result.failure(e)
-    }
-
-    suspend fun markStoryViewed(storyId: String): Result<Unit> = try {
-        val uid = requireUid()
-        db.collection("stories").document(storyId)
-            .update("viewerIds", FieldValue.arrayUnion(uid))
-            .await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.UPDATE, "stories/$storyId")
-        Result.failure(e)
+    private sealed interface QueryStreamOutcome<out T> {
+        data class Data<T>(val items: T) : QueryStreamOutcome<T>
+        data class Failed(val error: Throwable) : QueryStreamOutcome<Nothing>
     }
 
     /**
      * Real-time stream of feed posts across all users so new uploads appear automatically
-     * on other accounts without requiring re-login.
+     * on other accounts, including documents ordered by createdAt, legacy timestamp, or unindexed docs.
      */
-    fun observeFeedPosts(limit: Int = 40): Flow<List<PostItem>> =
-        db.collection("posts")
+    fun observeFeedPosts(limit: Int = 120): Flow<List<PostItem>> {
+        val createdAtFlow = db.collection("posts")
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(limit.toLong())
             .snapshots()
-            .map { snapshot ->
-                val uid = auth.currentUser?.uid.orEmpty()
-                snapshot.toObjects(
-                    PostItem::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).filter { it.isVisibleTo(uid) }
+            .map<QuerySnapshot, QueryStreamOutcome<List<PostItem>>> { snapshot ->
+                QueryStreamOutcome.Data(safeToPosts(snapshot))
             }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                handleFirestoreError(err, OperationType.LIST, "posts/createdAt")
+                emit(QueryStreamOutcome.Failed(err))
+            }
+
+        val timestampFlow = db.collection("posts")
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .limit(limit.toLong())
+            .snapshots()
+            .map<QuerySnapshot, QueryStreamOutcome<List<PostItem>>> { snapshot ->
+                QueryStreamOutcome.Data(safeToPosts(snapshot))
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                handleFirestoreError(err, OperationType.LIST, "posts/timestamp")
+                emit(QueryStreamOutcome.Failed(err))
+            }
+
+        val fallbackUnorderedFlow = db.collection("posts")
+            .limit(limit.toLong())
+            .snapshots()
+            .map<QuerySnapshot, QueryStreamOutcome<List<PostItem>>> { snapshot ->
+                QueryStreamOutcome.Data(safeToPosts(snapshot))
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                handleFirestoreError(err, OperationType.LIST, "posts/unordered")
+                emit(QueryStreamOutcome.Failed(err))
+            }
+
+        return combine(createdAtFlow, timestampFlow, fallbackUnorderedFlow) { byCreatedAt, byTimestamp, byFallback ->
+            val outcomes = listOf(byCreatedAt, byTimestamp, byFallback)
+            val successfulLists = outcomes.filterIsInstance<QueryStreamOutcome.Data<List<PostItem>>>()
+            if (successfulLists.isEmpty()) {
+                val firstErr = outcomes.filterIsInstance<QueryStreamOutcome.Failed>().firstOrNull()?.error
+                    ?: IllegalStateException("Unable to load feed from cloud.")
+                throw firstErr
+            }
+            val uid = auth.currentUser?.uid.orEmpty()
+            successfulLists
+                .flatMap { it.items }
+                .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
+                .distinctBy { it.resolvedPostId }
+                .filter { it.isVisibleTo(uid) }
+                .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
+        }
+    }
 
     suspend fun fetchPostsPage(
         pageSize: Int = FEED_PAGE_SIZE,
@@ -330,17 +416,66 @@ class VesperRepository(
         if (startAfterDoc != null) {
             query = query.startAfter(startAfterDoc)
         }
-        val snapshot = query.get().await()
-        val posts = snapshot.toObjects(
-            PostItem::class.java,
-            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-        ).filter { it.isVisibleTo(uid) }
-        val lastDoc = snapshot.documents.lastOrNull()
+        val (primaryResult, legacyResult, unorderedResult) = coroutineScope {
+            val primaryDeferred = async {
+                runCatching {
+                    if (startAfterDoc == null) query.getServerFirst() else query.get().await()
+                }
+            }
+            val legacyDeferred = if (startAfterDoc == null) {
+                async {
+                    runCatching {
+                        db.collection("posts")
+                            .orderBy("timestamp", Query.Direction.DESCENDING)
+                            .limit(pageSize.toLong())
+                            .getServerFirst()
+                    }
+                }
+            } else null
+            val unorderedDeferred = if (startAfterDoc == null) {
+                async {
+                    runCatching {
+                        db.collection("posts")
+                            .limit(120L)
+                            .getServerFirst()
+                    }
+                }
+            } else null
+            Triple(
+                primaryDeferred.await(),
+                legacyDeferred?.await(),
+                unorderedDeferred?.await()
+            )
+        }
+        val allFailed = primaryResult.isFailure &&
+            (legacyResult == null || legacyResult.isFailure) &&
+            (unorderedResult == null || unorderedResult.isFailure)
+        if (allFailed) {
+            val rootErr = primaryResult.exceptionOrNull()
+                ?: legacyResult?.exceptionOrNull()
+                ?: unorderedResult?.exceptionOrNull()
+                ?: IllegalStateException("Unable to fetch posts.")
+            if (rootErr is CancellationException) throw rootErr
+            handleFirestoreError(rootErr, OperationType.LIST, "posts")
+            return Result.failure(rootErr)
+        }
+
+        val primarySnap = primaryResult.getOrNull()
+        val primaryPosts = primarySnap?.let { safeToPosts(it) }.orEmpty()
+        val legacyPosts = legacyResult?.getOrNull()?.let { safeToPosts(it) }.orEmpty()
+        val unorderedPosts = unorderedResult?.getOrNull()?.let { safeToPosts(it) }.orEmpty()
+
+        val mergedPosts = (primaryPosts + legacyPosts + unorderedPosts)
+            .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
+            .distinctBy { it.resolvedPostId }
+            .filter { it.isVisibleTo(uid) }
+            .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
+        val lastDoc = primarySnap?.documents?.lastOrNull()
         Result.success(
             PagedPostsResult(
-                posts = posts,
+                posts = mergedPosts,
                 lastVisibleSnapshot = lastDoc,
-                hasMore = snapshot.documents.size >= pageSize
+                hasMore = (primarySnap?.documents?.size ?: 0) >= pageSize
             )
         )
     } catch (e: CancellationException) {
@@ -350,19 +485,67 @@ class VesperRepository(
         Result.failure(e)
     }
 
-    fun observeUserPosts(userId: String): Flow<List<PostItem>> =
-        db.collection("posts")
+    fun observeUserPosts(userId: String): Flow<List<PostItem>> {
+        val byUserIdFlow = db.collection("posts")
             .whereEqualTo("userId", userId)
             .snapshots()
-            .map { snapshot ->
-                val uid = auth.currentUser?.uid.orEmpty()
-                snapshot.toObjects(
-                    PostItem::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-                    .filter { it.isVisibleTo(uid) }
-                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+            .map { snapshot -> safeToPosts(snapshot) }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                handleFirestoreError(err, OperationType.LIST, "posts/userId=$userId")
+                emit(emptyList())
             }
+
+        val byAuthorIdFlow = db.collection("posts")
+            .whereEqualTo("author_id", userId)
+            .snapshots()
+            .map { snapshot -> safeToPosts(snapshot) }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                handleFirestoreError(err, OperationType.LIST, "posts/author_id=$userId")
+                emit(emptyList())
+            }
+
+        return combine(byUserIdFlow, byAuthorIdFlow) { byUser, byAuthor ->
+            val uid = auth.currentUser?.uid.orEmpty()
+            (byUser + byAuthor)
+                .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
+                .distinctBy { it.resolvedPostId }
+                .filter { it.isVisibleTo(uid) }
+                .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
+        }
+    }
+
+    suspend fun fetchUserPostsOnce(userId: String): Result<List<PostItem>> = try {
+        if (userId.isBlank()) return Result.success(emptyList())
+        val uid = auth.currentUser?.uid.orEmpty()
+        val (byUserRes, byAuthorRes) = coroutineScope {
+            val d1 = async {
+                runCatching {
+                    db.collection("posts").whereEqualTo("userId", userId).getServerFirst()
+                }
+            }
+            val d2 = async {
+                runCatching {
+                    db.collection("posts").whereEqualTo("author_id", userId).getServerFirst()
+                }
+            }
+            d1.await() to d2.await()
+        }
+        val byUser = byUserRes.getOrNull()?.let { safeToPosts(it) }.orEmpty()
+        val byAuthor = byAuthorRes.getOrNull()?.let { safeToPosts(it) }.orEmpty()
+        val merged = (byUser + byAuthor)
+            .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
+            .distinctBy { it.resolvedPostId }
+            .filter { it.isVisibleTo(uid) }
+            .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
+        Result.success(merged)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "posts/user/$userId")
+        Result.failure(e)
+    }
 
     suspend fun publishPost(
         user: UserProfile,
@@ -383,6 +566,7 @@ class VesperRepository(
         val storageRef = TelegramMediaRefs.toStorageRef(telegramMediaFileId)
         val cleanTitle = title.trim()
         val cleanCaption = caption.trim()
+        val nowTs = Timestamp.now()
         val payload = hashMapOf<String, Any>(
             "post_id" to docRef.id,
             "userId" to uid,
@@ -434,7 +618,9 @@ class VesperRepository(
             category = category.ifBlank { "General" },
             visibility = visibility.ifBlank { "Public" },
             durationSec = durationSec,
-            aspectRatio = aspectRatio
+            aspectRatio = aspectRatio,
+            createdAt = nowTs,
+            timestamp = nowTs
         )
         Result.success(createdPost)
     } catch (e: CancellationException) {
@@ -507,8 +693,14 @@ class VesperRepository(
     }
 
     suspend fun getPostOnce(postId: String): PostItem? = try {
-        db.collection("posts").document(postId).get().await()
-            .toObject(PostItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        val snap = try {
+            db.collection("posts").document(postId).get(Source.SERVER).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            db.collection("posts").document(postId).get(Source.DEFAULT).await()
+        }
+        safeToPost(snap)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -582,115 +774,11 @@ class VesperRepository(
         Result.failure(e)
     }
 
-    fun observeProducts(): Flow<List<ProductItem>> =
-        db.collection("products")
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    ProductItem::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
-
-    suspend fun publishProduct(
-        user: UserProfile,
-        title: String,
-        description: String,
-        price: Double,
-        category: String,
-        telegramMediaFileId: String,
-        telegramThumbFileId: String,
-        mediaType: String
-    ): Result<Unit> = try {
-        val uid = requireUid()
-        require(title.isNotBlank()) { "Product title is required." }
-        require(price > 0.0) { "Price must be greater than zero." }
-        val storageRef = TelegramMediaRefs.toStorageRef(telegramMediaFileId)
-        val payload = hashMapOf<String, Any>(
-            "sellerId" to uid,
-            "sellerUsername" to user.username.ifBlank { "atelier" },
-            "title" to title.trim(),
-            "description" to description.trim(),
-            "price" to price,
-            "category" to category.trim().ifBlank { "Atelier" },
-            "telegram_media_file_id" to telegramMediaFileId,
-            "telegram_thumb_file_id" to telegramThumbFileId,
-            "mediaUrl" to storageRef,
-            "mediaType" to mediaType,
-            "createdAt" to FieldValue.serverTimestamp()
-        )
-        db.collection("products").add(payload).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.CREATE, "products")
-        Result.failure(e)
-    }
-
-    fun observeUserOrders(userId: String): Flow<List<OrderRecord>> =
-        db.collection("orders")
-            .whereEqualTo("buyerId", userId)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    OrderRecord::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-            }
-
-    suspend fun placeOrder(
-        user: UserProfile,
-        shippingAddress: String,
-        cartItems: List<CartEntry>
-    ): Result<String> = try {
-        val uid = requireUid()
-        require(cartItems.isNotEmpty()) { "Your shopping bag is empty." }
-        require(shippingAddress.isNotBlank()) { "Shipping address is required." }
-
-        val total = cartItems.sumOf { it.product.price * it.quantity }
-        val summaryList = cartItems.map { "${it.quantity}× ${it.product.title} ($${"%.2f".format(it.product.price)})" }
-        val itemsPayload = cartItems.map { entry ->
-            hashMapOf<String, Any>(
-                "productId" to entry.product.id,
-                "title" to entry.product.title,
-                "price" to entry.product.price,
-                "quantity" to entry.quantity,
-                "mediaUrl" to entry.product.resolvedMediaRef
-            )
-        }
-        val orderRef = db.collection("orders").document()
-        val payload = hashMapOf<String, Any>(
-            "buyerId" to uid,
-            "buyerName" to user.fullName.ifBlank { user.username },
-            "buyerEmail" to user.email,
-            "shippingAddress" to shippingAddress.trim(),
-            "totalAmount" to total,
-            "status" to "Confirmed",
-            "itemsSummary" to summaryList,
-            "items" to itemsPayload,
-            "createdAt" to FieldValue.serverTimestamp()
-        )
-        orderRef.set(payload).await()
-        Result.success(orderRef.id)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.CREATE, "orders")
-        Result.failure(e)
-    }
-
     fun observeGroups(): Flow<List<GroupRoom>> =
         db.collection("groups")
             .orderBy("updatedAt", Query.Direction.DESCENDING)
             .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    GroupRoom::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
+            .map { snapshot -> safeToGroups(snapshot) }
 
     fun newGroupId(): String = db.collection("groups").document().id
 
@@ -699,12 +787,7 @@ class VesperRepository(
             .orderBy("updatedAt", Query.Direction.DESCENDING)
             .get()
             .await()
-        Result.success(
-            snapshot.toObjects(
-                GroupRoom::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            )
-        )
+        Result.success(safeToGroups(snapshot))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -728,7 +811,7 @@ class VesperRepository(
         }
         val payload = hashMapOf<String, Any>(
             "name" to cleanName,
-            "topic" to topic.trim().ifBlank { "Live Voice & Salon Chat" },
+            "topic" to topic.trim().ifBlank { "Community Lounge & Voice" },
             "creatorId" to uid,
             "creatorUsername" to user.username.ifBlank { "member" },
             "memberCount" to 1L,
@@ -750,12 +833,7 @@ class VesperRepository(
             .collection("messages")
             .orderBy("createdAt", Query.Direction.ASCENDING)
             .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    GroupMessage::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
+            .map { snapshot -> safeToGroupMessages(snapshot) }
 
     suspend fun sendGroupMessage(
         groupId: String,
@@ -845,7 +923,32 @@ class VesperRepository(
         Result.failure(e)
     }
 
+    suspend fun deleteGroup(groupId: String): Result<Unit> = try {
+        val uid = requireUid()
+        val groupRef = db.collection("groups").document(groupId)
+        val snap = groupRef.get().await()
+        if (snap.exists()) {
+            val creatorId = snap.getString("creatorId").orEmpty()
+            check(creatorId == uid || creatorId.isBlank()) { "You can only delete groups you created." }
+            runCatching {
+                val msgSnaps = groupRef.collection("messages").limit(200).get().await()
+                if (!msgSnaps.isEmpty) {
+                    val batch = db.batch()
+                    msgSnaps.documents.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+            }
+            groupRef.delete().await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "groups/$groupId")
+        Result.failure(e)
+    }
+
     companion object {
-        const val FEED_PAGE_SIZE = 15
+        const val FEED_PAGE_SIZE = 40
     }
 }

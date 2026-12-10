@@ -144,7 +144,7 @@ class TelegramMediaCache private constructor(context: Context) {
             )
 
         if (fileId.startsWith("local_upload_")) {
-            return Result.failure(IllegalStateException("This post was uploaded before Telegram storage was configured."))
+            return Result.failure(IllegalStateException("This video is unavailable because cloud storage was not configured when uploaded."))
         }
 
         val cacheKey = "tg_${sha256Hex(fileId)}"
@@ -196,7 +196,7 @@ class TelegramMediaCache private constructor(context: Context) {
         return when (resolved) {
             is File -> Result.success(Uri.fromFile(resolved).toString())
             is String -> Result.success(resolved)
-            else -> Result.failure(IllegalStateException("Unable to load voice note from Telegram."))
+            else -> Result.failure(IllegalStateException("Unable to load voice note from cloud storage."))
         }
     }
 

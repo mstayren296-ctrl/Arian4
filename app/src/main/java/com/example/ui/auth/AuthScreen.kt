@@ -40,9 +40,10 @@ import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,6 +54,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,9 +85,7 @@ import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.data.FirebaseBootstrap
 import com.example.data.VesperRepository
-import com.example.ui.components.CloudSettingsDialog
 import com.example.ui.components.FrostedGlassCard
-import com.example.ui.components.PremiumGlassIconButton
 import com.example.ui.components.ShimmeringLuxuryButton
 import com.example.ui.components.VesperTextField
 import com.example.ui.theme.ChampagneGold
@@ -95,6 +95,7 @@ import com.example.ui.theme.IvoryText
 import com.example.ui.theme.LuxuryGradientBrush
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.RoseSilk
 import com.example.ui.theme.RubyError
@@ -112,7 +113,7 @@ private const val TAG = "VesperAuth"
 fun AuthScreen(
     authScope: CoroutineScope,
     googleWebClientId: String,
-    onSaveSettings: (webClientId: String) -> Unit
+    onSaveGoogleClientId: (webClientId: String) -> Unit
 ) {
     val context = LocalContext.current
     val repository = remember { VesperRepository() }
@@ -126,7 +127,7 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showSettingsDialog by remember { mutableStateOf(false) }
+    var showGoogleConfigDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -139,7 +140,7 @@ fun AuthScreen(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(0.68f)
+                .alpha(0.32f)
         )
 
         Box(
@@ -148,9 +149,9 @@ fun AuthScreen(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            ObsidianVoid.copy(alpha = 0.45f),
-                            ObsidianVoid.copy(alpha = 0.72f),
-                            ObsidianVoid.copy(alpha = 0.94f)
+                            ObsidianVoid.copy(alpha = 0.55f),
+                            ObsidianVoid.copy(alpha = 0.80f),
+                            ObsidianVoid.copy(alpha = 0.96f)
                         )
                     )
                 )
@@ -162,28 +163,15 @@ fun AuthScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 18.dp),
+                .padding(horizontal = 22.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                PremiumGlassIconButton(
-                    icon = Icons.Outlined.Settings,
-                    contentDescription = "Cloud settings",
-                    onClick = { showSettingsDialog = true },
-                    tint = ChampagneGold,
-                    testTag = "auth_settings_button"
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
 
             // Monogram + Brand Header
             Box(
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(58.dp)
                     .clip(CircleShape)
                     .background(ObsidianElevated.copy(alpha = 0.85f))
                     .border(1.5.dp, LuxuryGradientBrush, CircleShape),
@@ -195,7 +183,7 @@ fun AuthScreen(
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
             Text(
                 text = stringResource(R.string.app_name).uppercase(),
@@ -214,7 +202,7 @@ fun AuthScreen(
                 modifier = Modifier.widthIn(max = 360.dp)
             )
 
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(24.dp))
 
             FrostedGlassCard(
                 modifier = Modifier.widthIn(max = 480.dp),
@@ -225,19 +213,19 @@ fun AuthScreen(
                         IridescentViolet.copy(alpha = 0.3f)
                     )
                 ),
-                contentPadding = PaddingValues(22.dp)
+                contentPadding = PaddingValues(20.dp)
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Segmented Toggle: Sign In / Create Account
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(ObsidianVoid.copy(alpha = 0.65f))
-                            .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
+                            .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
                             .padding(4.dp)
                     ) {
                         AuthModeTab(
@@ -271,13 +259,13 @@ fun AuthScreen(
                         },
                         label = "auth_fields"
                     ) { signUp ->
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (signUp) {
                                 VesperTextField(
                                     value = fullName,
                                     onValueChange = { fullName = it },
                                     label = stringResource(R.string.auth_full_name_label),
-                                    placeholder = "Elena Vance",
+                                    placeholder = "Your channel name",
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Outlined.Badge,
@@ -291,7 +279,7 @@ fun AuthScreen(
                                     value = username,
                                     onValueChange = { username = it },
                                     label = stringResource(R.string.auth_username_label),
-                                    placeholder = "elenavance",
+                                    placeholder = "creatorhandle",
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Outlined.AlternateEmail,
@@ -309,7 +297,7 @@ fun AuthScreen(
                         value = email,
                         onValueChange = { email = it },
                         label = stringResource(R.string.auth_email_label),
-                        placeholder = "you@atelier.com",
+                        placeholder = "you@example.com",
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Outlined.Email,
@@ -346,7 +334,7 @@ fun AuthScreen(
                                 )
                             }
                         },
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = ChampagneGold,
                             unfocusedBorderColor = GlassBorder,
@@ -366,7 +354,7 @@ fun AuthScreen(
                     AnimatedVisibility(visible = errorMessage != null) {
                         Surface(
                             color = RubyError.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, RubyError.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -374,7 +362,7 @@ fun AuthScreen(
                                 text = errorMessage.orEmpty(),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = RubyError,
-                                modifier = Modifier.padding(12.dp)
+                                modifier = Modifier.padding(10.dp)
                             )
                         }
                     }
@@ -390,7 +378,7 @@ fun AuthScreen(
                                 return@ShimmeringLuxuryButton
                             }
                             if (isSignUpMode && (fullName.isBlank() || username.isBlank())) {
-                                errorMessage = "Full Name and Username are required to create your profile."
+                                errorMessage = "Full Name and Username are required to create your channel."
                                 return@ShimmeringLuxuryButton
                             }
                             isLoading = true
@@ -455,8 +443,7 @@ fun AuthScreen(
                         onClick = {
                             errorMessage = null
                             if (googleWebClientId.isBlank()) {
-                                errorMessage = "Set your Firebase Web Client ID in the top-right Settings icon to enable Google Sign-In."
-                                showSettingsDialog = true
+                                showGoogleConfigDialog = true
                                 return@OutlinedButton
                             }
                             isLoading = true
@@ -471,7 +458,7 @@ fun AuthScreen(
                             }
                         },
                         enabled = !isLoading,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, GlassBorder),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = ObsidianElevated.copy(alpha = 0.65f),
@@ -479,12 +466,12 @@ fun AuthScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
+                            .height(44.dp)
                             .testTag("google_sign_in_button")
                     ) {
                         Text(
                             text = "G",
-                            style = MaterialTheme.typography.titleLarge.copy(
+                            style = MaterialTheme.typography.titleMedium.copy(
                                 color = ChampagneGold,
                                 fontWeight = FontWeight.Bold
                             )
@@ -499,20 +486,69 @@ fun AuthScreen(
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(24.dp))
         }
 
-        if (showSettingsDialog) {
-            CloudSettingsDialog(
-                currentWebClientId = googleWebClientId,
-                onDismiss = { showSettingsDialog = false },
+        if (showGoogleConfigDialog) {
+            GoogleWebClientIdDialog(
+                initialValue = googleWebClientId,
+                onDismiss = { showGoogleConfigDialog = false },
                 onSave = { clientId ->
-                    onSaveSettings(clientId)
-                    showSettingsDialog = false
+                    onSaveGoogleClientId(clientId)
+                    showGoogleConfigDialog = false
                 }
             )
         }
     }
+}
+
+@Composable
+private fun GoogleWebClientIdDialog(
+    initialValue: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var draft by remember(initialValue) { mutableStateOf(initialValue) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianSurface,
+        titleContentColor = IvoryText,
+        title = {
+            Text(
+                text = "Google Sign-In Setup",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Enter your Firebase Web Client ID to continue with Google Sign-In, or use email login above.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedSilver
+                )
+                VesperTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    label = "Web Client ID",
+                    placeholder = "xxxx.apps.googleusercontent.com"
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(draft.trim()) },
+                colors = ButtonDefaults.buttonColors(containerColor = ChampagneGold, contentColor = Color.White),
+                modifier = Modifier.height(34.dp)
+            ) {
+                Text("Save", fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = MutedSilver)
+            }
+        }
+    )
 }
 
 @Composable
@@ -524,14 +560,14 @@ private fun AuthModeTab(
 ) {
     Box(
         modifier = modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(38.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(
                 if (selected) {
                     Brush.linearGradient(
                         listOf(
-                            ChampagneGold.copy(alpha = 0.22f),
-                            RoseSilk.copy(alpha = 0.16f)
+                            ChampagneGold.copy(alpha = 0.20f),
+                            RoseSilk.copy(alpha = 0.14f)
                         )
                     )
                 } else {
@@ -541,7 +577,7 @@ private fun AuthModeTab(
             .border(
                 width = if (selected) 1.dp else 0.dp,
                 color = if (selected) ChampagneGold.copy(alpha = 0.6f) else Color.Transparent,
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(10.dp)
             )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center

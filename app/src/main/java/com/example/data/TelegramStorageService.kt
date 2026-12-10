@@ -687,12 +687,12 @@ class TelegramStorageService(context: Context) {
                 val json = runCatching { JSONObject(rawBody) }.getOrNull()
                 if (!response.isSuccessful || json?.optBoolean("ok") != true) {
                     val desc = json?.optString("description")?.takeIf { it.isNotBlank() }
-                        ?: "Telegram upload failed (HTTP ${response.code})."
+                        ?: "Cloud media upload failed (HTTP ${response.code})."
                     throw IllegalStateException(desc)
                 }
 
                 val resultObj = json.optJSONObject("result")
-                    ?: throw IllegalStateException("Telegram response missing result.")
+                    ?: throw IllegalStateException("Cloud media server returned an incomplete response.")
                 val messageId = resultObj.optLong("message_id", 0L)
 
                 val (fileId, thumbFileId, resourceType) = when {
@@ -730,7 +730,7 @@ class TelegramStorageService(context: Context) {
                 }
 
                 if (fileId.isBlank()) {
-                    throw IllegalStateException("Telegram upload succeeded without a file_id.")
+                    throw IllegalStateException("Cloud upload succeeded without a media ID.")
                 }
 
                 onProgress(1f)
@@ -747,7 +747,7 @@ class TelegramStorageService(context: Context) {
     suspend fun resolveFreshFileUrl(fileId: String): Result<String> = withContext(Dispatchers.IO) {
         val cleanId = fileId.trim()
         if (cleanId.isBlank()) {
-            return@withContext Result.failure(IllegalArgumentException("Blank Telegram file_id."))
+            return@withContext Result.failure(IllegalArgumentException("Missing media ID."))
         }
         val now = System.currentTimeMillis()
         freshUrlCache[cleanId]?.let { cached ->
@@ -771,12 +771,12 @@ class TelegramStorageService(context: Context) {
                 val json = runCatching { JSONObject(rawBody) }.getOrNull()
                 if (!response.isSuccessful || json?.optBoolean("ok") != true) {
                     val desc = json?.optString("description")?.takeIf { it.isNotBlank() }
-                        ?: "Telegram getFile failed (HTTP ${response.code})."
+                        ?: "Unable to fetch media stream (HTTP ${response.code})."
                     throw IllegalStateException(desc)
                 }
                 val filePath = json.optJSONObject("result")?.optString("file_path").orEmpty()
                 if (filePath.isBlank()) {
-                    throw IllegalStateException("Telegram getFile returned empty file_path.")
+                    throw IllegalStateException("Cloud media server returned an empty file path.")
                 }
                 val fullUrl = "${config.fileBaseUrl}/${filePath.trimStart('/')}"
                 freshUrlCache[cleanId] = CachedUrlEntry(
@@ -809,12 +809,12 @@ class TelegramStorageService(context: Context) {
                 val json = runCatching { JSONObject(rawBody) }.getOrNull()
                 if (!response.isSuccessful || json?.optBoolean("ok") != true) {
                     val desc = json?.optString("description")?.takeIf { it.isNotBlank() }
-                        ?: "Unable to initialize Telegram comments thread (HTTP ${response.code})."
+                        ?: "Unable to initialize comments thread (HTTP ${response.code})."
                     throw IllegalStateException(desc)
                 }
                 val msgId = json.optJSONObject("result")?.optLong("message_id", 0L) ?: 0L
                 if (msgId <= 0L) {
-                    throw IllegalStateException("Telegram sendMessage missing message_id.")
+                    throw IllegalStateException("Unable to create comments thread.")
                 }
                 msgId
             }
@@ -925,11 +925,11 @@ class TelegramStorageService(context: Context) {
                 val json = runCatching { JSONObject(rawBody) }.getOrNull()
                 if (!response.isSuccessful || json?.optBoolean("ok") != true) {
                     val desc = json?.optString("description")?.takeIf { it.isNotBlank() }
-                        ?: "Unable to read Telegram comments message (HTTP ${response.code})."
+                        ?: "Unable to load comments (HTTP ${response.code})."
                     throw IllegalStateException(desc)
                 }
                 val resultObj = json.optJSONObject("result")
-                    ?: throw IllegalStateException("Telegram forwardMessage missing result.")
+                    ?: throw IllegalStateException("Unable to read comments response.")
                 tempMessageId = resultObj.optLong("message_id", 0L)
                 return resultObj.optString("text", "[]").ifBlank { "[]" }
             }
@@ -971,7 +971,7 @@ class TelegramStorageService(context: Context) {
             val json = runCatching { JSONObject(rawBody) }.getOrNull()
             if (!response.isSuccessful || json?.optBoolean("ok") != true) {
                 val desc = json?.optString("description")?.takeIf { it.isNotBlank() }
-                    ?: "Failed to save comment in Telegram (HTTP ${response.code})."
+                    ?: "Failed to save comment (HTTP ${response.code})."
                 if (!desc.contains("message is not modified", ignoreCase = true)) {
                     throw IllegalStateException(desc)
                 }
@@ -985,9 +985,7 @@ class TelegramStorageService(context: Context) {
     }
 
     private fun buildConfigMissingMessage(): String {
-        val cfg = TelegramConfigResolver.resolve()
-        val reason = if (cfg.hasPlaceholder) "placeholder bot token in APK build" else "missing bot token"
-        return "Telegram cloud storage not configured ($reason). Open Settings -> Telegram Cloud Storage to set your Bot Token & Channel ID."
+        return "Cloud media upload service is currently unavailable. Please try again shortly."
     }
 
     private fun resolveFileName(

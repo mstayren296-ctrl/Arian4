@@ -116,7 +116,7 @@ fun evaluateVesperPermissions(context: Context): List<VesperPermissionSpec> {
         VesperPermissionSpec(
             id = "camera",
             title = "2. Camera Studio",
-            subtitle = "Record Reels, 24h Stories & product videos directly",
+            subtitle = "Record Shorts, full videos & channel posts directly",
             icon = Icons.Outlined.CameraAlt,
             manifestPermission = Manifest.permission.CAMERA,
             isGranted = has(Manifest.permission.CAMERA)
@@ -124,7 +124,7 @@ fun evaluateVesperPermissions(context: Context): List<VesperPermissionSpec> {
         VesperPermissionSpec(
             id = "notifications",
             title = "3. Live Notifications",
-            subtitle = "Real-time voice room invites, comments & order alerts",
+            subtitle = "Real-time group lounge invites, comments & new uploads",
             icon = Icons.Outlined.NotificationsActive,
             manifestPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Manifest.permission.POST_NOTIFICATIONS
@@ -143,8 +143,8 @@ fun evaluateVesperPermissions(context: Context): List<VesperPermissionSpec> {
         ),
         VesperPermissionSpec(
             id = "location",
-            title = "5. Atelier City Location",
-            subtitle = "Approximate city tag for Atelier & shipping zones",
+            title = "5. Regional Discovery",
+            subtitle = "Approximate region tag for creator discovery",
             icon = Icons.Outlined.LocationOn,
             manifestPermission = Manifest.permission.ACCESS_COARSE_LOCATION,
             isGranted = has(Manifest.permission.ACCESS_COARSE_LOCATION)

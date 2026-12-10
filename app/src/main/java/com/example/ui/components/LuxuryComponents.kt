@@ -11,7 +11,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,15 +28,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,13 +43,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,7 +79,6 @@ import com.example.ui.theme.LuxuryGradientBrush
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.RoseSilk
 import com.example.ui.theme.StoryRingBrush
 import kotlinx.coroutines.delay
@@ -96,15 +87,14 @@ import kotlinx.coroutines.launch
 @Composable
 fun FrostedGlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: Shape = RoundedCornerShape(20.dp),
     borderBrush: Brush = Brush.linearGradient(
         listOf(
-            Color.White.copy(alpha = 0.28f),
-            ChampagneGold.copy(alpha = 0.20f),
-            IridescentViolet.copy(alpha = 0.14f)
+            GlassBorder,
+            GlassBorder
         )
     ),
-    contentPadding: PaddingValues = PaddingValues(20.dp),
+    contentPadding: PaddingValues = PaddingValues(18.dp),
     content: @Composable BoxScope.() -> Unit
 ) {
     Surface(
@@ -116,16 +106,7 @@ fun FrostedGlassCard(
         tonalElevation = 0.dp
     ) {
         Box(
-            modifier = Modifier
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.08f),
-                            Color.Transparent
-                        )
-                    )
-                )
-                .padding(contentPadding),
+            modifier = Modifier.padding(contentPadding),
             content = content
         )
     }
@@ -144,7 +125,7 @@ fun ShimmeringLuxuryButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.95f else 1f,
+        targetValue = if (isPressed && enabled) 0.96f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -163,8 +144,8 @@ fun ShimmeringLuxuryButton(
         label = "shimmer_x"
     )
     val glowPulse by infiniteTransition.animateFloat(
-        initialValue = 0.22f,
-        targetValue = 0.48f,
+        initialValue = 0.16f,
+        targetValue = 0.34f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -178,11 +159,11 @@ fun ShimmeringLuxuryButton(
         onClick = onClick,
         enabled = enabled && !isLoading,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
             disabledContainerColor = ObsidianElevated.copy(alpha = 0.65f),
-            contentColor = ObsidianVoid,
+            contentColor = Color.White,
             disabledContentColor = MutedSilver
         ),
         contentPadding = PaddingValues(0.dp),
@@ -198,26 +179,25 @@ fun ShimmeringLuxuryButton(
                                 IridescentViolet.copy(alpha = glowPulse * 0.65f)
                             )
                         ),
-                        topLeft = Offset(-4.dp.toPx(), -3.dp.toPx()),
+                        topLeft = Offset(-3.dp.toPx(), -2.dp.toPx()),
                         size = androidx.compose.ui.geometry.Size(
-                            width = size.width + 8.dp.toPx(),
-                            height = size.height + 6.dp.toPx()
+                            width = size.width + 6.dp.toPx(),
+                            height = size.height + 4.dp.toPx()
                         ),
-                        cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx())
+                        cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
                     )
                 }
             }
-            .height(42.dp)
+            .height(38.dp)
             .border(
                 width = 1.dp,
                 brush = Brush.linearGradient(
                     listOf(
-                        Color.White.copy(alpha = if (enabled) 0.75f else 0.15f),
-                        ChampagneGoldBright.copy(alpha = if (enabled) 0.9f else 0.25f),
-                        RoseSilk.copy(alpha = if (enabled) 0.7f else 0.15f)
+                        Color.White.copy(alpha = if (enabled) 0.45f else 0.12f),
+                        ChampagneGoldBright.copy(alpha = if (enabled) 0.75f else 0.20f)
                     )
                 ),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(10.dp)
             )
     ) {
         Box(
@@ -229,8 +209,7 @@ fun ShimmeringLuxuryButton(
                             colors = listOf(
                                 AmberGlow,
                                 ChampagneGoldBright,
-                                ChampagneGold,
-                                RoseSilk.copy(alpha = 0.92f)
+                                ChampagneGold
                             ),
                             start = Offset(shimmerOffset - 260f, 0f),
                             end = Offset(shimmerOffset + 260f, 160f)
@@ -238,44 +217,35 @@ fun ShimmeringLuxuryButton(
                     } else {
                         Brush.linearGradient(listOf(ObsidianElevated, ObsidianSurface))
                     },
-                    shape = RoundedCornerShape(12.dp)
-                )
-                .background(
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = if (enabled) 0.22f else 0.03f),
-                            Color.Transparent
-                        )
-                    ),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(10.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
             if (isLoading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    strokeWidth = 2.4.dp,
-                    color = ObsidianVoid
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White
                 )
             } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(horizontal = 20.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 ) {
                     if (icon != null) {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = if (enabled) ObsidianVoid else MutedSilver,
-                            modifier = Modifier.size(19.dp)
+                            tint = if (enabled) Color.White else MutedSilver,
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
                     }
                     Text(
                         text = text,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                        color = if (enabled) ObsidianVoid else MutedSilver,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (enabled) Color.White else MutedSilver,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -293,7 +263,7 @@ fun PremiumGlassIconButton(
     modifier: Modifier = Modifier,
     isActive: Boolean = false,
     tint: Color = ChampagneGold,
-    size: Dp = 48.dp,
+    size: Dp = 44.dp,
     testTag: String? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -311,21 +281,11 @@ fun PremiumGlassIconButton(
         modifier = baseMod
             .size(size)
             .scale(scale)
-            .drawBehind {
-                if (isActive) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            listOf(tint.copy(alpha = 0.35f), Color.Transparent)
-                        ),
-                        radius = this.size.maxDimension * 0.72f
-                    )
-                }
-            }
             .clip(CircleShape)
             .background(
                 if (isActive) {
                     Brush.linearGradient(
-                        listOf(tint.copy(alpha = 0.24f), RoseSilk.copy(alpha = 0.16f))
+                        listOf(tint.copy(alpha = 0.22f), RoseSilk.copy(alpha = 0.14f))
                     )
                 } else {
                     Brush.linearGradient(listOf(ObsidianElevated, ObsidianSurface))
@@ -341,7 +301,7 @@ fun PremiumGlassIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -441,7 +401,7 @@ fun VesperAvatar(
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
-                        listOf(ObsidianElevated, Color(0xFF231D30))
+                        listOf(ObsidianElevated, ObsidianSurface)
                     )
                 )
                 .border(1.dp, GlassBorder, CircleShape),
@@ -542,12 +502,11 @@ fun LuxuryEmptyStateCard(
             .padding(horizontal = 24.dp, vertical = 20.dp),
         borderBrush = Brush.linearGradient(
             listOf(
-                ChampagneGold.copy(alpha = 0.45f),
-                RoseSilk.copy(alpha = 0.35f),
-                IridescentViolet.copy(alpha = 0.35f)
+                GlassBorder,
+                ChampagneGold.copy(alpha = 0.28f)
             )
         ),
-        contentPadding = PaddingValues(28.dp)
+        contentPadding = PaddingValues(24.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -555,15 +514,7 @@ fun LuxuryEmptyStateCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(74.dp)
-                    .drawBehind {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                listOf(ChampagneGold.copy(alpha = 0.28f), Color.Transparent)
-                            ),
-                            radius = size.maxDimension * 0.72f
-                        )
-                    }
+                    .size(64.dp)
                     .clip(CircleShape)
                     .background(ObsidianElevated)
                     .border(1.5.dp, LuxuryGradientBrush, CircleShape),
@@ -573,24 +524,24 @@ fun LuxuryEmptyStateCard(
                     imageVector = icon,
                     contentDescription = null,
                     tint = ChampagneGold,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(28.dp)
                 )
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineLarge,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = IvoryText,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MutedSilver,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(18.dp))
             ShimmeringLuxuryButton(
                 text = ctaText,
                 onClick = onCtaClick,
@@ -627,7 +578,7 @@ fun VesperTextField(
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
         isError = isError,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = ChampagneGold,
             unfocusedBorderColor = GlassBorder,
@@ -640,251 +591,5 @@ fun VesperTextField(
             unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.48f)
         ),
         modifier = modifier.fillMaxWidth()
-    )
-}
-
-@Composable
-fun CloudSettingsDialog(
-    currentWebClientId: String,
-    onDismiss: () -> Unit,
-    onSave: (webClientId: String) -> Unit
-) {
-    CloudSettingsDialog(
-        currentWebClientId = currentWebClientId,
-        currentBotToken = "",
-        currentChannelId = com.example.data.ResolvedTelegramConfig.DEFAULT_CHANNEL_ID,
-        followersCount = 0L,
-        watchTimeMinutes = 0L,
-        showMonetizationSection = false,
-        onTestTelegram = null,
-        onDismiss = onDismiss,
-        onSave = { clientId, _, _ -> onSave(clientId) }
-    )
-}
-
-@Composable
-fun CloudSettingsDialog(
-    currentWebClientId: String,
-    currentBotToken: String,
-    currentChannelId: String,
-    followersCount: Long,
-    watchTimeMinutes: Long,
-    showMonetizationSection: Boolean = true,
-    onTestTelegram: (((Result<String>) -> Unit) -> Unit)? = null,
-    onDismiss: () -> Unit,
-    onSave: (webClientId: String, botToken: String, channelId: String) -> Unit
-) {
-    var webClientInput by remember(currentWebClientId) { mutableStateOf(currentWebClientId) }
-    var botTokenInput by remember(currentBotToken) { mutableStateOf(currentBotToken) }
-    var channelIdInput by remember(currentChannelId) { mutableStateOf(currentChannelId) }
-    var isTesting by remember { mutableStateOf(false) }
-    var testResultText by remember { mutableStateOf<String?>(null) }
-    var testIsError by remember { mutableStateOf(false) }
-
-    val followersGoal = com.example.data.MONETIZATION_FOLLOWERS_GOAL
-    val watchGoal = com.example.data.MONETIZATION_WATCH_TIME_GOAL_MIN
-    val isMonetized = followersCount >= followersGoal && watchTimeMinutes >= watchGoal
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = ObsidianSurface,
-        titleContentColor = IvoryText,
-        textContentColor = MutedSilver,
-        icon = {
-            Icon(
-                imageVector = Icons.Outlined.Settings,
-                contentDescription = null,
-                tint = ChampagneGold
-            )
-        },
-        title = {
-            Text(
-                text = "App Settings & Monetization",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (showMonetizationSection) {
-                    Surface(
-                        color = ObsidianElevated,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isMonetized) com.example.ui.theme.EmeraldSuccess else GlassBorder
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Creator Monetization",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = IvoryText
-                                )
-                                Surface(
-                                    color = if (isMonetized) {
-                                        com.example.ui.theme.EmeraldSuccess.copy(alpha = 0.16f)
-                                    } else {
-                                        ChampagneGold.copy(alpha = 0.14f)
-                                    },
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text(
-                                        text = if (isMonetized) "MONETIZATION ON" else "LOCKED",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isMonetized) com.example.ui.theme.EmeraldSuccess else ChampagneGold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "Requirements to turn Monetization ON:",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MutedSilver
-                            )
-                            Text(
-                                text = "• Followers: $followersCount / 3,000",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = IvoryText
-                            )
-                            androidx.compose.material3.LinearProgressIndicator(
-                                progress = { (followersCount.toFloat() / followersGoal.toFloat()).coerceIn(0f, 1f) },
-                                color = ChampagneGold,
-                                trackColor = Color.White,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                            )
-                            Text(
-                                text = "• Watch Time: $watchTimeMinutes / 20,000,000 min",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = IvoryText
-                            )
-                            androidx.compose.material3.LinearProgressIndicator(
-                                progress = { (watchTimeMinutes.toFloat() / watchGoal.toFloat()).coerceIn(0f, 1f) },
-                                color = com.example.ui.theme.EmeraldSuccess,
-                                trackColor = Color.White,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = "Telegram Cloud Storage (Bot API & Channel)",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = IvoryText
-                )
-                VesperTextField(
-                    value = botTokenInput,
-                    onValueChange = {
-                        botTokenInput = it
-                        testResultText = null
-                    },
-                    label = "Telegram Bot Token",
-                    placeholder = "123456789:ABCdef... (leave blank if in .env)",
-                    modifier = Modifier.testTag("telegram_bot_token_input")
-                )
-                VesperTextField(
-                    value = channelIdInput,
-                    onValueChange = {
-                        channelIdInput = it
-                        testResultText = null
-                    },
-                    label = "Telegram Channel ID",
-                    placeholder = "-1006085305046",
-                    modifier = Modifier.testTag("telegram_channel_id_input")
-                )
-
-                if (onTestTelegram != null) {
-                    androidx.compose.material3.OutlinedButton(
-                        enabled = !isTesting,
-                        onClick = {
-                            onSave(webClientInput, botTokenInput, channelIdInput)
-                            isTesting = true
-                            testResultText = null
-                            onTestTelegram.invoke { res ->
-                                isTesting = false
-                                res.onSuccess { msg ->
-                                    testIsError = false
-                                    testResultText = msg
-                                }.onFailure { err ->
-                                    testIsError = true
-                                    testResultText = err.localizedMessage ?: "Telegram connection failed."
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(38.dp)
-                            .testTag("test_telegram_connection_button")
-                    ) {
-                        if (isTesting) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ChampagneGold)
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        Text(
-                            text = if (isTesting) "Testing..." else "Test Telegram Connection",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = ChampagneGold
-                        )
-                    }
-                }
-
-                if (testResultText != null) {
-                    Text(
-                        text = testResultText.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (testIsError) com.example.ui.theme.RubyError else com.example.ui.theme.EmeraldSuccess
-                    )
-                }
-
-                Text(
-                    text = "Google Sign-In",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = IvoryText
-                )
-                VesperTextField(
-                    value = webClientInput,
-                    onValueChange = { webClientInput = it },
-                    label = "Google Web Client ID (Optional)",
-                    placeholder = "1099409620500-...apps.googleusercontent.com",
-                    modifier = Modifier.testTag("google_client_id_input")
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(webClientInput, botTokenInput, channelIdInput) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ChampagneGold,
-                    contentColor = Color.White
-                ),
-                modifier = Modifier.testTag("save_cloud_settings_button")
-            ) {
-                Text("Save", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = MutedSilver)
-            }
-        }
     )
 }

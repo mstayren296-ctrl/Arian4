@@ -27,6 +27,7 @@ import androidx.media3.transformer.VideoEncoderSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -136,6 +137,43 @@ class VideoCompressionEngine(context: Context) {
         }.getOrNull()
     }
 
+    fun stageThumbFileSynchronously(sourceFile: File): File? = runCatching {
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) return@runCatching null
+        val stageDir = File(appContext.cacheDir, "upload_staging").apply { mkdirs() }
+        val staged = File(stageDir, "thumb_stage_${System.currentTimeMillis()}_${sourceFile.name}")
+        sourceFile.copyTo(staged, overwrite = true)
+        staged.takeIf { it.exists() && it.length() > 0L }
+    }.getOrNull()
+
+    suspend fun extractFallbackThumbnail(uri: Uri, localFile: File?): File? = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            val loaded = runCatching {
+                if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+                    retriever.setDataSource(localFile.absolutePath)
+                } else {
+                    retriever.setDataSource(appContext, uri)
+                }
+            }.isSuccess
+            if (!loaded) return@withContext null
+
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()?.coerceAtLeast(1_000L) ?: 2_000L
+            val targetUs = (durationMs * 250L).coerceAtMost(2_000_000L)
+            val bmp = retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: return@withContext null
+
+            val outDir = File(appContext.cacheDir, "thumb_frames").apply { mkdirs() }
+            val outFile = File(outDir, "auto_thumb_${System.currentTimeMillis()}.jpg")
+            writeCompressedBitmapUnderCap(bmp, outFile, THUMBNAIL_MAX_BYTES)
+            bmp.recycle()
+            outFile.takeIf { it.exists() && it.length() > 0L }
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     private fun writeCompressedBitmapUnderCap(bitmap: Bitmap, outFile: File, maxBytes: Int) {
         val scaled = if (bitmap.width > 960 || bitmap.height > 960) {
             val scale = 960f / max(bitmap.width, bitmap.height).toFloat()
@@ -200,17 +238,12 @@ class VideoCompressionEngine(context: Context) {
         val hasCustomMusic = musicUri != null
 
         if (!hasTrim && !hasCustomMusic && knownBytes in 1L..PASS_THROUGH_MAX_BYTES) {
-            return Result.success(
-                PreparedMediaFile(
-                    file = null,
-                    sourceUri = uri,
-                    mimeType = resolvedMime,
-                    originalBytes = knownBytes,
-                    finalBytes = knownBytes,
-                    wasCompressed = false,
-                    isVideo = true
-                )
-            )
+            onCompressionProgress(0.35f, "Preparing media...")
+            val staged = copyUriToCacheFile(uri, isVideo = true, overrideMime = resolvedMime)
+            if (staged.isSuccess) {
+                onCompressionProgress(1f, "Media ready")
+                return staged
+            }
         }
 
         val effectiveDurationMs = if (hasTrim) (safeTrimEnd - safeTrimStart) else fullDurationMs
@@ -248,28 +281,30 @@ class VideoCompressionEngine(context: Context) {
             hasTrim && hasCustomMusic -> "Trimming, mixing music & optimizing..."
             hasTrim -> "Trimming & optimizing $origLabel..."
             hasCustomMusic -> "Adding mobile music & optimizing..."
-            else -> "Optimizing $origLabel for Telegram..."
+            else -> "Optimizing $origLabel..."
         }
         onCompressionProgress(0.03f, stepDesc)
 
         val compressResult = runCatching {
-            runTransformerOnMain(
-                sourceUri = uri,
-                outputFile = outputFile,
-                targetVideoBitrate = targetVideoBitrate,
-                targetOutputHeight = targetOutputHeight,
-                trimStartMs = if (hasTrim) safeTrimStart else null,
-                trimEndMs = if (hasTrim) safeTrimEnd else null,
-                musicUri = musicUri,
-                musicDurationCapMs = effectiveDurationMs,
-                replaceOriginalAudio = replaceOriginalAudio,
-                onProgress = { progress ->
-                    onCompressionProgress(
-                        progress,
-                        "$stepDesc (${(progress * 100).toInt()}%)"
-                    )
-                }
-            )
+            withTimeoutOrNull(90_000L) {
+                runTransformerOnMain(
+                    sourceUri = uri,
+                    outputFile = outputFile,
+                    targetVideoBitrate = targetVideoBitrate,
+                    targetOutputHeight = targetOutputHeight,
+                    trimStartMs = if (hasTrim) safeTrimStart else null,
+                    trimEndMs = if (hasTrim) safeTrimEnd else null,
+                    musicUri = musicUri,
+                    musicDurationCapMs = effectiveDurationMs,
+                    replaceOriginalAudio = replaceOriginalAudio,
+                    onProgress = { progress ->
+                        onCompressionProgress(
+                            progress,
+                            "$stepDesc (${(progress * 100).toInt()}%)"
+                        )
+                    }
+                )
+            } ?: Result.failure(IllegalStateException("Video optimization timed out."))
         }.getOrElse { err ->
             Log.w(TAG, "Transformer exception caught safely: ${err.message}", err)
             Result.failure(err)
@@ -281,7 +316,7 @@ class VideoCompressionEngine(context: Context) {
                 outputFile.delete()
                 return Result.failure(
                     IllegalStateException(
-                        "Video compressed to ${formatMb(finalSize)}, which still exceeds Telegram's 50 MB Bot upload limit."
+                        "Video compressed to ${formatMb(finalSize)}, which exceeds the 19.5 MB playable stream limit."
                     )
                 )
             }
@@ -300,32 +335,20 @@ class VideoCompressionEngine(context: Context) {
             val err = compressResult.exceptionOrNull()
             Log.w(TAG, "Media3 transform fallback: ${err?.message}", err)
             outputFile.delete()
-            if (knownBytes in 1L..TELEGRAM_BOT_UPLOAD_MAX_BYTES) {
-                Result.success(
-                    PreparedMediaFile(
-                        file = null,
-                        sourceUri = uri,
-                        mimeType = resolvedMime,
-                        originalBytes = knownBytes,
-                        finalBytes = knownBytes,
-                        wasCompressed = false,
-                        isVideo = true
-                    )
-                )
-            } else if (knownBytes > TELEGRAM_BOT_UPLOAD_MAX_BYTES) {
+            if (knownBytes > TELEGRAM_BOT_UPLOAD_MAX_BYTES) {
                 Result.failure(
                     IllegalStateException(
-                        "Video is ${formatMb(knownBytes)} and could not be compressed under Telegram's 50 MB limit."
+                        "Video is ${formatMb(knownBytes)} and could not be compressed under the 19.5 MB playable stream limit."
                     )
                 )
             } else {
-                copyUriToCacheFile(uri, isVideo = true).also { copiedRes ->
+                copyUriToCacheFile(uri, isVideo = true, overrideMime = resolvedMime).also { copiedRes ->
                     val copiedBytes = copiedRes.getOrNull()?.finalBytes ?: 0L
                     if (copiedBytes > TELEGRAM_BOT_UPLOAD_MAX_BYTES) {
                         copiedRes.getOrNull()?.file?.delete()
                         return Result.failure(
                             IllegalStateException(
-                                "Selected video (${formatMb(copiedBytes)}) exceeds Telegram's 50 MB upload limit."
+                                "Selected video (${formatMb(copiedBytes)}) exceeds the 19.5 MB playable stream limit."
                             )
                         )
                     }
@@ -341,17 +364,8 @@ class VideoCompressionEngine(context: Context) {
         onProgress: (Float, String) -> Unit
     ): Result<PreparedMediaFile> = withContext(Dispatchers.IO) {
         if (knownBytes in 1L..TELEGRAM_PHOTO_SAFE_BYTES) {
-            return@withContext Result.success(
-                PreparedMediaFile(
-                    file = null,
-                    sourceUri = uri,
-                    mimeType = resolvedMime,
-                    originalBytes = knownBytes,
-                    finalBytes = knownBytes,
-                    wasCompressed = false,
-                    isVideo = false
-                )
-            )
+            val staged = copyUriToCacheFile(uri, isVideo = false, overrideMime = resolvedMime)
+            if (staged.isSuccess) return@withContext staged
         }
 
         if (knownBytes > TELEGRAM_PHOTO_SAFE_BYTES || knownBytes <= 0L) {
@@ -432,7 +446,7 @@ class VideoCompressionEngine(context: Context) {
                         val fraction = (progressHolder.progress / 100f).coerceIn(0.02f, 0.99f)
                         onProgress(fraction)
                     }
-                    if (!finished && state != Transformer.PROGRESS_STATE_NOT_STARTED) {
+                    if (!finished) {
                         mainHandler.postDelayed(this, 220L)
                     }
                 }
@@ -643,11 +657,11 @@ class VideoCompressionEngine(context: Context) {
 
     companion object {
         private const val TAG = "VesperCompressor"
-        const val PASS_THROUGH_MAX_BYTES = 18_500_000L
-        private const val TARGET_COMPRESSED_BYTES = 12_200_000L
-        private const val LONG_VIDEO_TARGET_BYTES = 17_800_000L
+        const val PASS_THROUGH_MAX_BYTES = 18_000_000L
+        private const val TARGET_COMPRESSED_BYTES = 11_500_000L
+        private const val LONG_VIDEO_TARGET_BYTES = 16_500_000L
         private const val TELEGRAM_PHOTO_SAFE_BYTES = 9_000_000L
-        private const val TELEGRAM_BOT_UPLOAD_MAX_BYTES = 49L * 1024L * 1024L
+        private const val TELEGRAM_BOT_UPLOAD_MAX_BYTES = 19_500_000L
         private const val THUMBNAIL_MAX_BYTES = 95 * 1024
 
         fun formatMb(bytes: Long): String {

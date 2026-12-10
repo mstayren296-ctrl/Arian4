@@ -96,20 +96,27 @@ object TelegramConfigResolver {
         overrideChannelId = channelId.trim()
     }
 
-    fun resolve(): ResolvedTelegramConfig {
+    fun resolve(
+        buildBotToken: String = BuildConfig.TELEGRAM_BOT_TOKEN,
+        buildChannelId: String = BuildConfig.TELEGRAM_CHANNEL_ID
+    ): ResolvedTelegramConfig {
+        val buildCfg = ResolvedTelegramConfig.parse(
+            rawBotToken = buildBotToken,
+            rawChannelId = buildChannelId
+        )
+        if (buildCfg.isConfigured) {
+            return buildCfg
+        }
         if (overrideBotToken.isNotBlank()) {
             val overrideCfg = ResolvedTelegramConfig.parse(
                 rawBotToken = overrideBotToken,
-                rawChannelId = overrideChannelId.ifBlank { BuildConfig.TELEGRAM_CHANNEL_ID }
+                rawChannelId = overrideChannelId.ifBlank { buildChannelId }
             )
             if (overrideCfg.isConfigured) {
                 return overrideCfg
             }
         }
-        return ResolvedTelegramConfig.parse(
-            rawBotToken = BuildConfig.TELEGRAM_BOT_TOKEN,
-            rawChannelId = BuildConfig.TELEGRAM_CHANNEL_ID
-        )
+        return buildCfg
     }
 }
 
@@ -130,6 +137,10 @@ class VesperSettingsStore(context: Context) {
 
     val hasPromptedPermissionsFlow: Flow<Boolean> = appContext.vesperDataStore.data.map { prefs ->
         prefs[KEY_PROMPTED_PERMISSIONS] ?: false
+    }
+
+    val isDarkModeFlow: Flow<Boolean> = appContext.vesperDataStore.data.map { prefs ->
+        prefs[KEY_DARK_MODE] ?: false
     }
 
     suspend fun saveGoogleWebClientId(clientId: String) {
@@ -154,10 +165,17 @@ class VesperSettingsStore(context: Context) {
         }
     }
 
+    suspend fun setDarkMode(enabled: Boolean) {
+        appContext.vesperDataStore.edit { prefs ->
+            prefs[KEY_DARK_MODE] = enabled
+        }
+    }
+
     companion object {
         private val KEY_GOOGLE_WEB_CLIENT_ID = stringPreferencesKey("google_web_client_id")
         private val KEY_TELEGRAM_BOT_TOKEN = stringPreferencesKey("telegram_bot_token")
         private val KEY_TELEGRAM_CHANNEL_ID = stringPreferencesKey("telegram_channel_id")
         private val KEY_PROMPTED_PERMISSIONS = booleanPreferencesKey("has_prompted_permissions")
+        private val KEY_DARK_MODE = booleanPreferencesKey("dark_mode_enabled")
     }
 }

@@ -8,8 +8,30 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
-const val MONETIZATION_FOLLOWERS_GOAL = 3_000L
-const val MONETIZATION_WATCH_TIME_GOAL_MIN = 20_000_000L
+const val VIEW_QUALIFIED_THRESHOLD_MS = 30_000L
+
+fun formatYouTubeCount(count: Long): String {
+    val safe = count.coerceAtLeast(0L)
+    return when {
+        safe >= 1_000_000_000L -> {
+            val v = safe / 1_000_000_000.0
+            if (v >= 10.0 || safe % 1_000_000_000L < 100_000_000L) {
+                "${v.toLong()}B"
+            } else {
+                String.format(java.util.Locale.US, "%.1fB", v).replace(".0B", "B")
+            }
+        }
+        safe >= 1_000_000L -> {
+            val v = safe / 1_000_000.0
+            if (v >= 10.0) "${v.toLong()}M" else String.format(java.util.Locale.US, "%.1fM", v).replace(".0M", "M")
+        }
+        safe >= 1_000L -> {
+            val v = safe / 1_000.0
+            if (v >= 10.0) "${v.toLong()}K" else String.format(java.util.Locale.US, "%.1fK", v).replace(".0K", "K")
+        }
+        else -> safe.toString()
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -19,10 +41,13 @@ data class UserProfile(
     val fullName: String = "",
     val username: String = "",
     val email: String = "",
+    @field:PropertyName("profile_pic_file_id")
     @get:PropertyName("profile_pic_file_id")
-    @PropertyName("profile_pic_file_id")
     val profilePicFileId: String = "",
     val avatarUrl: String = "",
+    @field:PropertyName("banner_file_id")
+    @get:PropertyName("banner_file_id")
+    val bannerFileId: String = "",
     val bannerUrl: String = "",
     val bio: String = "",
     val followersCount: Long = 0L,
@@ -40,69 +65,46 @@ data class UserProfile(
     val resolvedAvatarRef: String
         get() = profilePicFileId.ifBlank { avatarUrl }
 
+    val resolvedBannerRef: String
+        get() = bannerFileId.ifBlank { bannerUrl }
+
     val resolvedFollowersCount: Long
         get() = maxOf(followersCount, followers.size.toLong())
 
     val resolvedFollowingCount: Long
         get() = maxOf(followingCount, following.size.toLong())
-
-    val isMonetized: Boolean
-        get() = resolvedFollowersCount >= MONETIZATION_FOLLOWERS_GOAL &&
-            watchTimeMinutes >= MONETIZATION_WATCH_TIME_GOAL_MIN
-}
-
-@Keep
-@IgnoreExtraProperties
-data class StoryItem(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val username: String = "",
-    val userFullName: String = "",
-    val userAvatarUrl: String = "",
-    @get:PropertyName("telegram_media_file_id")
-    @PropertyName("telegram_media_file_id")
-    val telegramMediaFileId: String = "",
-    val mediaUrl: String = "",
-    val mediaType: String = "image",
-    val caption: String = "",
-    val expiresAt: Timestamp? = null,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    val viewerIds: List<String> = emptyList()
-) {
-    val resolvedMediaRef: String
-        get() = telegramMediaFileId.ifBlank { mediaUrl }
 }
 
 @Keep
 @IgnoreExtraProperties
 data class PostItem(
     @DocumentId val id: String = "",
+    @field:PropertyName("post_id")
     @get:PropertyName("post_id")
-    @PropertyName("post_id")
     val postIdField: String = "",
     val userId: String = "",
+    @field:PropertyName("author_id")
     @get:PropertyName("author_id")
-    @PropertyName("author_id")
     val authorIdField: String = "",
     val username: String = "",
     val userFullName: String = "",
     val userAvatarUrl: String = "",
+    @field:PropertyName("telegram_media_file_id")
     @get:PropertyName("telegram_media_file_id")
-    @PropertyName("telegram_media_file_id")
     val telegramMediaFileId: String = "",
+    @field:PropertyName("telegram_thumb_file_id")
     @get:PropertyName("telegram_thumb_file_id")
-    @PropertyName("telegram_thumb_file_id")
     val telegramThumbFileId: String = "",
+    @field:PropertyName("telegram_comment_message_id")
     @get:PropertyName("telegram_comment_message_id")
-    @PropertyName("telegram_comment_message_id")
     val telegramCommentMessageId: Long = 0L,
     val mediaUrl: String = "",
     val mediaType: String = "video",
+    @field:PropertyName("media_type")
     @get:PropertyName("media_type")
-    @PropertyName("media_type")
     val mediaTypeField: String = "",
+    @field:PropertyName("reel")
     @get:PropertyName("reel")
-    @PropertyName("reel")
     val isReel: Boolean = false,
     val title: String = "",
     val caption: String = "",
@@ -142,8 +144,18 @@ data class PostItem(
             caption.lineSequence().firstOrNull()?.take(90).orEmpty()
         }
 
+    val isPhotoPost: Boolean
+        get() = resolvedMediaType.equals("image", ignoreCase = true) && !isReel
+
+    val isShortVideo: Boolean
+        get() = isReel || (resolvedMediaType.equals("video", ignoreCase = true) && aspectRatio < 1f)
+
+    val isLongVideo: Boolean
+        get() = resolvedMediaType.equals("video", ignoreCase = true) && !isShortVideo
+
     fun isVisibleTo(currentUid: String): Boolean {
-        return !visibility.equals("Private", ignoreCase = true) || resolvedAuthorId == currentUid
+        val cleanVis = visibility.trim()
+        return !cleanVis.equals("Private", ignoreCase = true) || resolvedAuthorId == currentUid
     }
 }
 
@@ -165,54 +177,6 @@ data class CommentItem(
     val mediaUrl: String = "",
     val mediaType: String = "",
     val createdAtMillis: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null
-)
-
-@Keep
-@IgnoreExtraProperties
-data class ProductItem(
-    @DocumentId val id: String = "",
-    val sellerId: String = "",
-    val sellerUsername: String = "",
-    val title: String = "",
-    val description: String = "",
-    val price: Double = 0.0,
-    val category: String = "Atelier",
-    @get:PropertyName("telegram_media_file_id")
-    @PropertyName("telegram_media_file_id")
-    val telegramMediaFileId: String = "",
-    @get:PropertyName("telegram_thumb_file_id")
-    @PropertyName("telegram_thumb_file_id")
-    val telegramThumbFileId: String = "",
-    val mediaUrl: String = "",
-    val mediaType: String = "image",
-    @ServerTimestamp val createdAt: Timestamp? = null
-) {
-    val resolvedMediaRef: String
-        get() = telegramMediaFileId.ifBlank { mediaUrl }
-
-    val resolvedThumbRef: String
-        get() = telegramThumbFileId.ifBlank {
-            if (mediaType == "image") resolvedMediaRef else ""
-        }
-}
-
-data class CartEntry(
-    val product: ProductItem,
-    val quantity: Int = 1
-)
-
-@Keep
-@IgnoreExtraProperties
-data class OrderRecord(
-    @DocumentId val id: String = "",
-    val buyerId: String = "",
-    val buyerName: String = "",
-    val buyerEmail: String = "",
-    val shippingAddress: String = "",
-    val totalAmount: Double = 0.0,
-    val status: String = "Confirmed",
-    val itemsSummary: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -260,4 +224,194 @@ sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
     data class Error(val message: String) : UiState<Nothing>
+}
+
+object FirestoreMappers {
+    fun mapToUserProfile(docId: String, data: Map<String, Any?>): UserProfile {
+        val uid = data.str("uid").ifBlank { docId }
+        val followersList = data.strList("followers")
+        val followingList = data.strList("following")
+        return UserProfile(
+            id = docId.ifBlank { uid },
+            uid = uid,
+            fullName = data.str("fullName", "full_name", "name"),
+            username = data.str("username", "handle"),
+            email = data.str("email"),
+            profilePicFileId = data.str("profile_pic_file_id", "profilePicFileId"),
+            avatarUrl = data.str("avatarUrl", "avatar_url"),
+            bannerFileId = data.str("banner_file_id", "bannerFileId"),
+            bannerUrl = data.str("bannerUrl", "banner_url"),
+            bio = data.str("bio"),
+            followersCount = data.long("followersCount", "followers_count"),
+            followingCount = data.long("followingCount", "following_count"),
+            followers = followersList,
+            following = followingList,
+            watchTimeMinutes = data.long("watchTimeMinutes", "watch_time_minutes"),
+            totalViews = data.long("totalViews", "total_views"),
+            totalLikesReceived = data.long("totalLikesReceived", "total_likes_received"),
+            createdAt = data.timestamp("createdAt", "timestamp")
+        )
+    }
+
+    fun mapToPostItem(docId: String, data: Map<String, Any?>): PostItem {
+        val postIdField = data.str("post_id", "postId")
+        val resolvedId = docId.ifBlank { postIdField }
+        val userId = data.str("userId", "authorId", "author_id", "uid")
+        val authorIdField = data.str("authorId", "author_id", "userId", "uid")
+        val mediaType = data.str("mediaType", "media_type").ifBlank { "video" }
+        val mediaTypeField = data.str("media_type", "mediaType")
+        val likedBy = data.strList("likedBy", "liked_by")
+        val dislikedBy = data.strList("dislikedBy", "disliked_by")
+        val likesCount = maxOf(data.long("likesCount", "likes_count"), likedBy.size.toLong())
+        val dislikesCount = maxOf(data.long("dislikesCount", "dislikes_count"), dislikedBy.size.toLong())
+        val aspect = data.float("aspectRatio", "aspect_ratio", default = 16f / 9f)
+            .let { if (it <= 0f || it.isNaN()) 16f / 9f else it }
+
+        return PostItem(
+            id = resolvedId,
+            postIdField = postIdField.ifBlank { resolvedId },
+            userId = userId,
+            authorIdField = authorIdField,
+            username = data.str("username", "userName"),
+            userFullName = data.str("userFullName", "user_full_name", "authorName"),
+            userAvatarUrl = data.str("userAvatarUrl", "user_avatar_url", "authorAvatar"),
+            telegramMediaFileId = data.str("telegram_media_file_id", "telegramMediaFileId"),
+            telegramThumbFileId = data.str("telegram_thumb_file_id", "telegramThumbFileId", "thumbUrl", "thumbnailUrl"),
+            telegramCommentMessageId = data.long("telegram_comment_message_id", "telegramCommentMessageId"),
+            mediaUrl = data.str("mediaUrl", "media_url", "videoUrl", "url"),
+            mediaType = mediaType,
+            mediaTypeField = mediaTypeField,
+            isReel = data.bool("reel", "isReel", "is_reel", "isShort"),
+            title = data.str("title").ifBlank { data.str("caption") },
+            caption = data.str("caption", "description"),
+            category = data.str("category").ifBlank { "General" },
+            visibility = data.str("visibility").ifBlank { "Public" },
+            durationSec = data.long("durationSec", "duration_sec").toInt().coerceAtLeast(0),
+            aspectRatio = aspect,
+            viewsCount = data.long("viewsCount", "views_count").coerceAtLeast(0L),
+            watchTimeMinutes = data.long("watchTimeMinutes", "watch_time_minutes").coerceAtLeast(0L),
+            likedBy = likedBy,
+            dislikedBy = dislikedBy,
+            likesCount = likesCount,
+            dislikesCount = dislikesCount,
+            commentsCount = data.long("commentsCount", "comments_count").coerceAtLeast(0L),
+            createdAt = data.timestamp("createdAt", "timestamp"),
+            timestamp = data.timestamp("timestamp", "createdAt")
+        )
+    }
+
+    fun mapToGroupRoom(docId: String, data: Map<String, Any?>): GroupRoom = GroupRoom(
+        id = docId.ifBlank { data.str("id") },
+        name = data.str("name"),
+        topic = data.str("topic"),
+        creatorId = data.str("creatorId", "creator_id"),
+        creatorUsername = data.str("creatorUsername", "creator_username"),
+        memberCount = data.long("memberCount", "member_count", default = 1L).coerceAtLeast(1L),
+        lastMessagePreview = data.str("lastMessagePreview", "last_message_preview"),
+        createdAt = data.timestamp("createdAt", "timestamp"),
+        updatedAt = data.timestamp("updatedAt", "createdAt", "timestamp")
+    )
+
+    fun mapToGroupMessage(docId: String, data: Map<String, Any?>): GroupMessage = GroupMessage(
+        id = docId.ifBlank { data.str("id") },
+        groupId = data.str("groupId", "group_id"),
+        senderId = data.str("senderId", "sender_id"),
+        senderName = data.str("senderName", "sender_name"),
+        senderUsername = data.str("senderUsername", "sender_username"),
+        senderAvatarUrl = data.str("senderAvatarUrl", "sender_avatar_url"),
+        text = data.str("text"),
+        mediaUrl = data.str("mediaUrl", "media_url"),
+        mediaType = data.str("mediaType", "media_type"),
+        audioUrl = data.str("audioUrl", "audio_url"),
+        audioDurationSec = data.long("audioDurationSec", "audio_duration_sec").toInt().coerceAtLeast(0),
+        createdAt = data.timestamp("createdAt", "timestamp")
+    )
+
+    fun snapshotToMapWithEstimatedTimestamps(doc: DocumentSnapshot): Map<String, Any?> {
+        val raw = doc.data ?: return emptyMap()
+        val copy = HashMap<String, Any?>(raw)
+        listOf("createdAt", "timestamp", "updatedAt").forEach { key ->
+            if (copy.containsKey(key) && copy[key] == null) {
+                doc.getTimestamp(key, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.let { ts ->
+                    copy[key] = ts
+                }
+            }
+        }
+        return copy
+    }
+
+    private fun Map<String, Any?>.str(vararg keys: String): String {
+        for (k in keys) {
+            val v = this[k]
+            if (v is String && v.isNotBlank()) return v
+            if (v is Number) return v.toString()
+        }
+        return ""
+    }
+
+    private fun Map<String, Any?>.long(vararg keys: String, default: Long = 0L): Long {
+        for (k in keys) {
+            val v = this[k] ?: continue
+            when (v) {
+                is Number -> return v.toLong()
+                is String -> v.trim().toLongOrNull()?.let { return it }
+            }
+        }
+        return default
+    }
+
+    private fun Map<String, Any?>.float(vararg keys: String, default: Float = 0f): Float {
+        for (k in keys) {
+            val v = this[k] ?: continue
+            when (v) {
+                is Number -> return v.toFloat()
+                is String -> v.trim().toFloatOrNull()?.let { return it }
+            }
+        }
+        return default
+    }
+
+    private fun Map<String, Any?>.bool(vararg keys: String, default: Boolean = false): Boolean {
+        for (k in keys) {
+            val v = this[k] ?: continue
+            when (v) {
+                is Boolean -> return v
+                is Number -> return v.toInt() != 0
+                is String -> {
+                    val clean = v.trim().lowercase()
+                    if (clean == "true" || clean == "1" || clean == "yes") return true
+                    if (clean == "false" || clean == "0" || clean == "no") return false
+                }
+            }
+        }
+        return default
+    }
+
+    private fun Map<String, Any?>.strList(vararg keys: String): List<String> {
+        for (k in keys) {
+            val v = this[k]
+            if (v is List<*>) {
+                return v.mapNotNull { item -> item?.toString()?.takeIf { it.isNotBlank() } }
+            }
+        }
+        return emptyList()
+    }
+
+    private fun Map<String, Any?>.timestamp(vararg keys: String): Timestamp? {
+        for (k in keys) {
+            val v = this[k] ?: continue
+            when (v) {
+                is Timestamp -> return v
+                is java.util.Date -> return Timestamp(v)
+                is Number -> {
+                    val raw = v.toLong()
+                    if (raw > 0L) {
+                        val ms = if (raw < 10_000_000_000L) raw * 1000L else raw
+                        return Timestamp(java.util.Date(ms))
+                    }
+                }
+            }
+        }
+        return null
+    }
 }

@@ -83,6 +83,7 @@ import androidx.media3.ui.PlayerView
 import com.example.R
 import com.example.data.ResolvedVideoPlaybackSource
 import com.example.data.TelegramMediaCache
+import com.example.data.VIEW_QUALIFIED_THRESHOLD_MS
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.RubyError
 import com.example.ui.theme.YoutubeRed
@@ -107,7 +108,10 @@ fun VesperVideoPlayer(
     ambientModeEnabled: Boolean = false,
     onToggleAmbientMode: (() -> Unit)? = null,
     onWatchMinuteTick: ((Long) -> Unit)? = null,
-    onDoubleTapCenter: (() -> Unit)? = null
+    onViewQualified30s: (() -> Unit)? = null,
+    onDoubleTapCenter: (() -> Unit)? = null,
+    showBottomProgressBar: Boolean = false,
+    allowTapToTogglePlayPause: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -126,7 +130,9 @@ fun VesperVideoPlayer(
     var durationMs by remember(videoUrl) { mutableLongStateOf(0L) }
     var isSeekingSlider by remember { mutableStateOf(false) }
     var sliderDragFraction by remember { mutableFloatStateOf(0f) }
-    var accumulatedWatchSec by remember(videoUrl) { mutableIntStateOf(0) }
+    var accumulatedWatchMs by remember(videoUrl) { mutableLongStateOf(0L) }
+    var accumulatedViewMs by remember(videoUrl) { mutableLongStateOf(0L) }
+    var hasQualifiedView by remember(videoUrl) { mutableStateOf(false) }
 
     LaunchedEffect(videoUrl) {
         isBuffering = true
@@ -138,7 +144,7 @@ fun VesperVideoPlayer(
             }
             .onFailure { err ->
                 isBuffering = false
-                playerError = err.localizedMessage ?: "Unable to resolve Telegram video stream."
+                playerError = err.localizedMessage ?: "Unable to resolve video stream."
             }
     }
 
@@ -198,7 +204,7 @@ fun VesperVideoPlayer(
         exoPlayer?.playWhenReady = isActive && !isManuallyPaused
     }
 
-    // Periodic progress & watch-time tracker
+    // Periodic progress, 30-second view qualification, & watch-time tracker
     LaunchedEffect(exoPlayer, isActive, isManuallyPaused) {
         val player = exoPlayer ?: return@LaunchedEffect
         while (true) {
@@ -207,11 +213,20 @@ fun VesperVideoPlayer(
                 val d = player.duration
                 if (d > 0L) durationMs = d
             }
-            if (player.isPlaying && onWatchMinuteTick != null) {
-                accumulatedWatchSec += 1
-                if (accumulatedWatchSec >= 60) {
-                    accumulatedWatchSec -= 60
-                    onWatchMinuteTick(1L)
+            if (player.isPlaying && isActive && !isManuallyPaused) {
+                if (!hasQualifiedView && onViewQualified30s != null) {
+                    accumulatedViewMs += 500L
+                    if (accumulatedViewMs >= VIEW_QUALIFIED_THRESHOLD_MS) {
+                        hasQualifiedView = true
+                        onViewQualified30s()
+                    }
+                }
+                if (onWatchMinuteTick != null) {
+                    accumulatedWatchMs += 500L
+                    if (accumulatedWatchMs >= 60_000L) {
+                        accumulatedWatchMs -= 60_000L
+                        onWatchMinuteTick(1L)
+                    }
                 }
             }
             delay(500L)
@@ -283,9 +298,14 @@ fun VesperVideoPlayer(
                             }
                         }
                     )
-                } else if (onDoubleTapCenter != null) {
+                } else if (allowTapToTogglePlayPause || onDoubleTapCenter != null) {
                     detectTapGestures(
-                        onDoubleTap = { onDoubleTapCenter() }
+                        onTap = {
+                            if (allowTapToTogglePlayPause) {
+                                isManuallyPaused = !isManuallyPaused
+                            }
+                        },
+                        onDoubleTap = { onDoubleTapCenter?.invoke() }
                     )
                 }
             }
@@ -700,6 +720,46 @@ fun VesperVideoPlayer(
                         )
                     }
                 }
+            }
+        }
+
+        if (allowTapToTogglePlayPause && isManuallyPaused && playerError == null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(62.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.56f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = "Paused, tap to play",
+                    tint = Color.White,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
+
+        if (showBottomProgressBar) {
+            val fraction = if (durationMs > 0L) {
+                (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(Color.White.copy(alpha = 0.28f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .height(2.dp)
+                        .background(YoutubeRed)
+                )
             }
         }
     }
