@@ -361,18 +361,18 @@ fun UploadStudioModal(
                             color = IvoryText
                         )
                         Text(
-                            text = "Auto-optimized under 18 MB • Cached locally for instant playback",
+                            text = "Large videos up to 2GB supported • Smart auto-compression for Telegram cloud",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MutedSilver
+                            color = ChampagneGold
                         )
                     }
                 }
             }
 
-            // Explicit Media Picker Action Row (Video / Camera / Photo / Files)
+            // Compact Media Picker Action Row (Video / Camera / Photo / Files)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OutlinedButton(
                     onClick = {
@@ -380,58 +380,62 @@ fun UploadStudioModal(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                         )
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.65f)),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = ObsidianElevated,
                         contentColor = ChampagneGold
                     ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(36.dp)
                         .testTag("studio_pick_video_button")
                 ) {
-                    Icon(Icons.Outlined.Videocam, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Video", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Icon(Icons.Outlined.Videocam, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Video", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
 
                 OutlinedButton(
                     onClick = {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.CAMERA
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (granted) {
-                            val outDir = File(context.cacheDir, "camera_capture").apply { mkdirs() }
-                            val videoFile = File(outDir, "vesper_cam_${System.currentTimeMillis()}.mp4")
-                            val uri = FileProvider.getUriForFile(
+                        runCatching {
+                            val granted = ContextCompat.checkSelfPermission(
                                 context,
-                                "${context.packageName}.fileprovider",
-                                videoFile
-                            )
-                            pendingCameraUri = uri
-                            cameraVideoLauncher.launch(uri)
-                        } else {
-                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                val outDir = File(context.cacheDir, "camera_capture").apply { mkdirs() }
+                                val videoFile = File(outDir, "vesper_cam_${System.currentTimeMillis()}.mp4")
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    videoFile
+                                )
+                                pendingCameraUri = uri
+                                cameraVideoLauncher.launch(uri)
+                            } else {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        }.onFailure { e ->
+                            localError = "Camera access error: ${e.message}"
                         }
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, RoseSilk.copy(alpha = 0.55f)),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = ObsidianElevated,
                         contentColor = RoseSilk
                     ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(36.dp)
                         .testTag("studio_record_camera_button")
                 ) {
-                    Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Cam", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Cam", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
 
                 OutlinedButton(
@@ -440,42 +444,42 @@ fun UploadStudioModal(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, GlassBorder),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = ObsidianElevated,
                         contentColor = IvoryText
                     ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(36.dp)
                         .testTag("studio_pick_photo_button")
                 ) {
-                    Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Photo", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Photo", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
 
                 OutlinedButton(
                     onClick = {
                         documentPickerLauncher.launch(arrayOf("video/*", "image/*"))
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, GlassBorder),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = ObsidianElevated,
                         contentColor = MutedSilver
                     ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(36.dp)
                         .testTag("studio_browse_files_button")
                 ) {
-                    Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Files", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Files", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             }
 
@@ -734,6 +738,8 @@ fun UploadStudioModal(
                         parsedPrice,
                         productCategory
                     )
+                    onResetStatus()
+                    onDismiss()
                 },
                 testTag = "studio_publish_button",
                 modifier = Modifier.fillMaxWidth()
@@ -804,28 +810,28 @@ private fun StudioTypeChip(
 ) {
     Surface(
         color = if (selected) ChampagneGold.copy(alpha = 0.18f) else ObsidianElevated,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, if (selected) ChampagneGold else GlassBorder),
         modifier = modifier
-            .height(50.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .height(36.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 8.dp)
+            modifier = Modifier.padding(horizontal = 6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (selected) ChampagneGold else MutedSilver,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 color = if (selected) ChampagneGold else MutedSilver,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1

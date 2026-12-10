@@ -152,6 +152,70 @@ class VesperRepository(
         Result.failure(e)
     }
 
+    fun observeFollowing(uid: String): Flow<List<String>> =
+        db.collection("users").document(uid)
+            .snapshots()
+            .map { snapshot ->
+                val profile = snapshot.toObject(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                profile?.following.orEmpty()
+            }
+
+    suspend fun toggleFollowUser(currentUid: String, targetUserId: String): Result<Boolean> = try {
+        if (currentUid.isBlank() || targetUserId.isBlank() || currentUid == targetUserId) {
+            Result.success(false)
+        } else {
+            val userRef = db.collection("users").document(currentUid)
+            val targetRef = db.collection("users").document(targetUserId)
+
+            val currentUserSnap = userRef.get().await()
+            val currentFollowing = (currentUserSnap.get("following") as? List<*>)
+                ?.mapNotNull { it?.toString() }.orEmpty()
+
+            val isAlreadyFollowing = currentFollowing.contains(targetUserId)
+            if (isAlreadyFollowing) {
+                userRef.set(
+                    mapOf(
+                        "following" to FieldValue.arrayRemove(targetUserId),
+                        "followingCount" to FieldValue.increment(-1)
+                    ),
+                    SetOptions.merge()
+                ).await()
+                targetRef.set(
+                    mapOf(
+                        "followers" to FieldValue.arrayRemove(currentUid),
+                        "followersCount" to FieldValue.increment(-1)
+                    ),
+                    SetOptions.merge()
+                ).await()
+                Result.success(false)
+            } else {
+                userRef.set(
+                    mapOf(
+                        "following" to FieldValue.arrayUnion(targetUserId),
+                        "followingCount" to FieldValue.increment(1)
+                    ),
+                    SetOptions.merge()
+                ).await()
+                targetRef.set(
+                    mapOf(
+                        "followers" to FieldValue.arrayUnion(currentUid),
+                        "followersCount" to FieldValue.increment(1)
+                    ),
+                    SetOptions.merge()
+                ).await()
+                Result.success(true)
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "users/$currentUid/following")
+        Result.failure(e)
+    }
+
     fun observeActiveStories(): Flow<List<StoryItem>> =
         db.collection("stories")
             .orderBy("createdAt", Query.Direction.DESCENDING)

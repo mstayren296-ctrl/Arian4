@@ -17,11 +17,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -65,6 +68,7 @@ import com.example.ui.components.VesperVideoPlayer
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.IvoryText
+import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.RoseSilk
@@ -75,9 +79,11 @@ fun ReelsScreen(
     reelsState: UiState<List<PostItem>>,
     currentUserId: String,
     hasMorePosts: Boolean,
+    followingUserIds: Set<String> = emptySet(),
     isMuted: Boolean,
     onToggleMute: () -> Unit,
     onLoadMorePosts: () -> Unit,
+    onToggleFollow: (String) -> Unit = {},
     onLikeReel: (PostItem, Boolean?) -> Unit,
     onOpenComments: (PostItem) -> Unit,
     onOpenUploadReel: () -> Unit,
@@ -140,6 +146,8 @@ fun ReelsScreen(
                         ReelPageItem(
                             reel = reel,
                             currentUserId = currentUserId,
+                            followingUserIds = followingUserIds,
+                            onToggleFollow = onToggleFollow,
                             isActive = isActive,
                             isMuted = isMuted,
                             onToggleMute = onToggleMute,
@@ -158,6 +166,8 @@ fun ReelsScreen(
 private fun ReelPageItem(
     reel: PostItem,
     currentUserId: String,
+    followingUserIds: Set<String>,
+    onToggleFollow: (String) -> Unit,
     isActive: Boolean,
     isMuted: Boolean,
     onToggleMute: () -> Unit,
@@ -361,6 +371,26 @@ private fun ReelPageItem(
                         style = MaterialTheme.typography.labelSmall,
                         color = ChampagneGold
                     )
+                }
+                if (reel.userId.isNotBlank() && reel.userId != currentUserId) {
+                    Spacer(Modifier.width(10.dp))
+                    val isSubscribed = followingUserIds.contains(reel.userId)
+                    Surface(
+                        color = if (isSubscribed) ObsidianElevated.copy(alpha = 0.85f) else Color(0xFFCC0000),
+                        shape = RoundedCornerShape(14.dp),
+                        border = if (isSubscribed) BorderStroke(1.dp, GlassBorder) else null,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onToggleFollow(reel.userId) }
+                            .testTag("reel_subscribe_button_${reel.resolvedPostId}")
+                    ) {
+                        Text(
+                            text = if (isSubscribed) "Subscribed" else "Subscribe",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isSubscribed) MutedSilver else Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
             if (reel.caption.isNotBlank()) {

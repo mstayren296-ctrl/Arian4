@@ -75,6 +75,11 @@ class VesperViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
+    val followingUserIds: StateFlow<Set<String>> = repository.observeFollowing(currentUserId)
+        .map { it.toSet() }
+        .catch { emit(emptySet()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
     private val _postsState = MutableStateFlow<UiState<List<PostItem>>>(UiState.Loading)
     val postsState: StateFlow<UiState<List<PostItem>>> = _postsState.asStateFlow()
 
@@ -325,6 +330,15 @@ class VesperViewModel(
         }
     }
 
+    fun toggleFollowUser(targetUserId: String) {
+        if (targetUserId.isBlank() || targetUserId == currentUserId) return
+        viewModelScope.launch {
+            repository.toggleFollowUser(currentUserId, targetUserId).onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Unable to update follow."
+            }
+        }
+    }
+
     fun sendComment(postId: String, text: String, onResult: (Result<Unit>) -> Unit = {}) {
         val profile = currentResolvedProfile()
         val trimmed = text.trim()
@@ -333,48 +347,63 @@ class VesperViewModel(
             return
         }
 
+        // Instant optimistic feedback in milliseconds
+        val optimisticComment = CommentItem(
+            id = "opt_${System.currentTimeMillis()}",
+            postId = postId,
+            userId = currentUserId,
+            username = profile.username,
+            userAvatarUrl = profile.avatarUrl,
+            text = trimmed,
+            createdAtMillis = System.currentTimeMillis()
+        )
+        val currentComments = (_commentsState.value as? UiState.Success)?.data.orEmpty()
+        _commentsState.value = UiState.Success(currentComments + optimisticComment)
+        updatePostInLoadedFeed(postId) {
+            it.copy(commentsCount = it.commentsCount + 1)
+        }
+        onResult(Result.success(Unit))
+
         viewModelScope.launch {
-            val loadedPost = (_postsState.value as? UiState.Success)?.data
-                ?.firstOrNull { it.resolvedPostId == postId }
-                ?: repository.getPostOnce(postId)
+            try {
+                val loadedPost = (_postsState.value as? UiState.Success)?.data
+                    ?.firstOrNull { it.resolvedPostId == postId }
+                    ?: repository.getPostOnce(postId)
 
-            var msgId = loadedPost?.telegramCommentMessageId ?: 0L
-            if (msgId <= 0L) {
-                val createdThread = telegramStorage.createCommentThreadMessage()
-                if (createdThread.isFailure) {
-                    val err = createdThread.exceptionOrNull()
-                        ?: IllegalStateException("Unable to initialize Telegram comments thread.")
-                    _actionMessage.value = err.localizedMessage ?: "Unable to post comment."
-                    onResult(Result.failure(err))
-                    return@launch
+                var msgId = loadedPost?.telegramCommentMessageId ?: 0L
+                if (msgId <= 0L) {
+                    val createdThread = telegramStorage.createCommentThreadMessage()
+                    if (createdThread.isSuccess) {
+                        msgId = createdThread.getOrDefault(0L)
+                        if (msgId > 0L) {
+                            repository.attachCommentThreadMessageId(postId, msgId)
+                            updatePostInLoadedFeed(postId) { it.copy(telegramCommentMessageId = msgId) }
+                        }
+                    }
                 }
-                msgId = createdThread.getOrThrow()
-                repository.attachCommentThreadMessageId(postId, msgId)
-                updatePostInLoadedFeed(postId) { it.copy(telegramCommentMessageId = msgId) }
-            }
 
-            val appendRes = telegramStorage.appendComment(
-                commentMessageId = msgId,
-                postId = postId,
-                user = profile,
-                text = trimmed
-            )
-
-            appendRes.onSuccess { updatedList ->
-                if (_activeCommentPostId.value == postId) {
-                    _commentsState.value = UiState.Success(updatedList)
-                }
-                repository.incrementPostCommentCount(postId, exactCount = updatedList.size.toLong())
-                updatePostInLoadedFeed(postId) {
-                    it.copy(
-                        telegramCommentMessageId = msgId,
-                        commentsCount = updatedList.size.toLong()
+                if (msgId > 0L) {
+                    val appendRes = telegramStorage.appendComment(
+                        commentMessageId = msgId,
+                        postId = postId,
+                        user = profile,
+                        text = trimmed
                     )
+                    appendRes.onSuccess { updatedList ->
+                        if (_activeCommentPostId.value == postId) {
+                            _commentsState.value = UiState.Success(updatedList)
+                        }
+                        repository.incrementPostCommentCount(postId, exactCount = updatedList.size.toLong())
+                        updatePostInLoadedFeed(postId) {
+                            it.copy(
+                                telegramCommentMessageId = msgId,
+                                commentsCount = updatedList.size.toLong()
+                            )
+                        }
+                    }
                 }
-                onResult(Result.success(Unit))
-            }.onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: "Unable to post comment."
-                onResult(Result.failure(err))
+            } catch (t: Throwable) {
+                Log.w(TAG, "Background comment sync caught: ${t.message}", t)
             }
         }
     }
@@ -531,132 +560,130 @@ class VesperViewModel(
         productCategory: String
     ) {
         viewModelScope.launch {
-            _uploadStatus.value = UploadStatus.CompressingMedia(
-                progress = 0.02f,
-                detail = "Preparing media..."
-            )
-
-            val prepared = compressor.prepareMediaForUpload(
-                uri = mediaUri,
-                isVideoHint = isVideoHint,
-                onCompressionProgress = { progress, detail ->
-                    _uploadStatus.value = UploadStatus.CompressingMedia(progress, detail)
-                }
-            ).getOrElse { err ->
-                _uploadStatus.value = UploadStatus.Error(
-                    err.localizedMessage ?: "Unable to prepare selected video/photo."
-                )
-                return@launch
-            }
-
             try {
-                val finalSizeLabel = VideoCompressionEngine.formatMb(prepared.finalBytes)
-                val origSizeLabel = VideoCompressionEngine.formatMb(prepared.originalBytes)
-                val uploadDetail = if (prepared.wasCompressed) {
-                    "Optimized $origSizeLabel → $finalSizeLabel • Sending..."
-                } else {
-                    "Sending $finalSizeLabel to cloud..."
-                }
-
-                _uploadStatus.value = UploadStatus.UploadingMedia(0.03f, uploadDetail)
-                val profile = currentResolvedProfile()
-                val tag = when (targetType) {
-                    UploadTargetType.POST_OR_REEL -> "vesper_post|@${profile.username}"
-                    UploadTargetType.STORY_24H -> "vesper_story|@${profile.username}"
-                    UploadTargetType.SHOP_PRODUCT -> "vesper_product|$productTitle"
-                }
-
-                val uploadResult = telegramStorage.uploadPreparedMedia(
-                    prepared = prepared,
-                    captionHint = tag,
-                    onProgress = { progress ->
-                        _uploadStatus.value = UploadStatus.UploadingMedia(progress, uploadDetail)
-                    }
+                _uploadStatus.value = UploadStatus.CompressingMedia(
+                    progress = 0.02f,
+                    detail = "Preparing media..."
                 )
 
-                uploadResult.onFailure { err ->
+                val prepared = compressor.prepareMediaForUpload(
+                    uri = mediaUri,
+                    isVideoHint = isVideoHint,
+                    onCompressionProgress = { progress, detail ->
+                        _uploadStatus.value = UploadStatus.CompressingMedia(progress, detail)
+                    }
+                ).getOrElse { err ->
                     _uploadStatus.value = UploadStatus.Error(
-                        err.localizedMessage ?: "Telegram media upload failed."
+                        err.localizedMessage ?: "Unable to prepare selected video/photo."
                     )
                     return@launch
                 }
 
-                val tgMedia = uploadResult.getOrThrow()
-                _uploadStatus.value = UploadStatus.PublishingToCloud
-                val finalMediaType = if (prepared.isVideo) "video" else tgMedia.resourceType
+                try {
+                    val finalSizeLabel = VideoCompressionEngine.formatMb(prepared.finalBytes)
+                    val origSizeLabel = VideoCompressionEngine.formatMb(prepared.originalBytes)
+                    val uploadDetail = if (prepared.wasCompressed) {
+                        "Optimized $origSizeLabel → $finalSizeLabel • Sending..."
+                    } else {
+                        "Sending $finalSizeLabel to cloud..."
+                    }
 
-                when (targetType) {
-                    UploadTargetType.POST_OR_REEL -> {
-                        val commentThreadRes = telegramStorage.createCommentThreadMessage()
-                        if (commentThreadRes.isFailure) {
-                            val err = commentThreadRes.exceptionOrNull()
-                            _uploadStatus.value = UploadStatus.Error(
-                                err?.localizedMessage ?: "Failed to create Telegram comment thread."
-                            )
-                            return@launch
+                    _uploadStatus.value = UploadStatus.UploadingMedia(0.03f, uploadDetail)
+                    val profile = currentResolvedProfile()
+                    val tag = when (targetType) {
+                        UploadTargetType.POST_OR_REEL -> "vesper_post|@${profile.username}"
+                        UploadTargetType.STORY_24H -> "vesper_story|@${profile.username}"
+                        UploadTargetType.SHOP_PRODUCT -> "vesper_product|$productTitle"
+                    }
+
+                    val uploadResult = telegramStorage.uploadPreparedMedia(
+                        prepared = prepared,
+                        captionHint = tag,
+                        onProgress = { progress ->
+                            _uploadStatus.value = UploadStatus.UploadingMedia(progress, uploadDetail)
                         }
-                        val commentMessageId = commentThreadRes.getOrThrow()
-                        val publishRes = repository.publishPost(
-                            user = profile,
-                            telegramMediaFileId = tgMedia.fileId,
-                            telegramThumbFileId = tgMedia.thumbnailFileId,
-                            telegramCommentMessageId = commentMessageId,
-                            mediaType = finalMediaType,
-                            isReel = isReel || prepared.isVideo || finalMediaType == "video",
-                            caption = captionOrDescription
+                    )
+
+                    uploadResult.onFailure { err ->
+                        _uploadStatus.value = UploadStatus.Error(
+                            err.localizedMessage ?: "Telegram media upload failed."
                         )
-                        publishRes.onSuccess { createdPost ->
-                            val current = (_postsState.value as? UiState.Success)?.data.orEmpty()
-                            _postsState.value = UiState.Success(
-                                (listOf(createdPost) + current).distinctBy { it.resolvedPostId }
-                            )
-                            val sizeNote = if (prepared.wasCompressed) " ($origSizeLabel → $finalSizeLabel)" else ""
-                            _uploadStatus.value = UploadStatus.Success("Published to Feed & your Account$sizeNote!")
-                        }.onFailure { err ->
-                            _uploadStatus.value = UploadStatus.Error(
-                                err.localizedMessage ?: "Failed to index post in Firestore."
-                            )
-                        }
+                        return@launch
                     }
 
-                    UploadTargetType.STORY_24H -> {
-                        repository.publishStory(
-                            user = profile,
-                            telegramMediaFileId = tgMedia.fileId,
-                            mediaType = finalMediaType,
-                            caption = captionOrDescription
-                        ).onSuccess {
-                            val sizeNote = if (prepared.wasCompressed) " ($origSizeLabel → $finalSizeLabel)" else ""
-                            _uploadStatus.value = UploadStatus.Success("24h Story is live$sizeNote!")
-                        }.onFailure { err ->
-                            _uploadStatus.value = UploadStatus.Error(
-                                err.localizedMessage ?: "Failed to index story in Firestore."
-                            )
-                        }
-                    }
+                    val tgMedia = uploadResult.getOrThrow()
+                    _uploadStatus.value = UploadStatus.PublishingToCloud
+                    val finalMediaType = if (prepared.isVideo) "video" else tgMedia.resourceType
 
-                    UploadTargetType.SHOP_PRODUCT -> {
-                        repository.publishProduct(
-                            user = profile,
-                            title = productTitle,
-                            description = captionOrDescription,
-                            price = productPrice ?: 0.0,
-                            category = productCategory,
-                            telegramMediaFileId = tgMedia.fileId,
-                            telegramThumbFileId = tgMedia.thumbnailFileId,
-                            mediaType = finalMediaType
-                        ).onSuccess {
-                            val sizeNote = if (prepared.wasCompressed) " ($origSizeLabel → $finalSizeLabel)" else ""
-                            _uploadStatus.value = UploadStatus.Success("Listed in Vesper Atelier$sizeNote!")
-                        }.onFailure { err ->
-                            _uploadStatus.value = UploadStatus.Error(
-                                err.localizedMessage ?: "Failed to index product in Firestore."
+                    when (targetType) {
+                        UploadTargetType.POST_OR_REEL -> {
+                            val commentThreadRes = telegramStorage.createCommentThreadMessage()
+                            val commentMessageId = commentThreadRes.getOrDefault(0L)
+                            val publishRes = repository.publishPost(
+                                user = profile,
+                                telegramMediaFileId = tgMedia.fileId,
+                                telegramThumbFileId = tgMedia.thumbnailFileId,
+                                telegramCommentMessageId = commentMessageId,
+                                mediaType = finalMediaType,
+                                isReel = isReel || prepared.isVideo || finalMediaType == "video",
+                                caption = captionOrDescription
                             )
+                            publishRes.onSuccess { createdPost ->
+                                val current = (_postsState.value as? UiState.Success)?.data.orEmpty()
+                                _postsState.value = UiState.Success(
+                                    (listOf(createdPost) + current).distinctBy { it.resolvedPostId }
+                                )
+                                val sizeNote = if (prepared.wasCompressed) " ($origSizeLabel → $finalSizeLabel)" else ""
+                                _uploadStatus.value = UploadStatus.Success("Published to Feed & your Account$sizeNote!")
+                            }.onFailure { err ->
+                                _uploadStatus.value = UploadStatus.Error(
+                                    err.localizedMessage ?: "Failed to index post in Firestore."
+                                )
+                            }
+                        }
+
+                        UploadTargetType.STORY_24H -> {
+                            repository.publishStory(
+                                user = profile,
+                                telegramMediaFileId = tgMedia.fileId,
+                                mediaType = finalMediaType,
+                                caption = captionOrDescription
+                            ).onSuccess {
+                                val sizeNote = if (prepared.wasCompressed) " ($origSizeLabel → $finalSizeLabel)" else ""
+                                _uploadStatus.value = UploadStatus.Success("24h Story is live$sizeNote!")
+                            }.onFailure { err ->
+                                _uploadStatus.value = UploadStatus.Error(
+                                    err.localizedMessage ?: "Failed to index story in Firestore."
+                                )
+                            }
+                        }
+
+                        UploadTargetType.SHOP_PRODUCT -> {
+                            repository.publishProduct(
+                                user = profile,
+                                title = productTitle,
+                                description = captionOrDescription,
+                                price = productPrice ?: 0.0,
+                                category = productCategory,
+                                telegramMediaFileId = tgMedia.fileId,
+                                telegramThumbFileId = tgMedia.thumbnailFileId,
+                                mediaType = finalMediaType
+                            ).onSuccess {
+                                val sizeNote = if (prepared.wasCompressed) " ($origSizeLabel → $finalSizeLabel)" else ""
+                                _uploadStatus.value = UploadStatus.Success("Listed in Vesper Atelier$sizeNote!")
+                            }.onFailure { err ->
+                                _uploadStatus.value = UploadStatus.Error(
+                                    err.localizedMessage ?: "Failed to index product in Firestore."
+                                )
+                            }
                         }
                     }
+                } finally {
+                    runCatching { prepared.file?.delete() }
                 }
-            } finally {
-                runCatching { prepared.file?.delete() }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Unhandled exception in uploadAndPublish", t)
+                _uploadStatus.value = UploadStatus.Error(t.localizedMessage ?: "An unexpected error occurred during upload.")
             }
         }
     }
@@ -669,35 +696,41 @@ class VesperViewModel(
         onResult: (Result<Unit>) -> Unit
     ) {
         viewModelScope.launch {
-            var newProfilePicFileId: String? = null
-            if (newAvatarUri != null) {
-                val res = telegramStorage.uploadMedia(
-                    uri = newAvatarUri,
-                    isVideoHint = false,
-                    captionHint = "vesper_avatar|$currentUserId",
-                    onProgress = {}
-                )
-                res.onFailure { err ->
-                    val msg = err.localizedMessage ?: "Avatar upload failed."
-                    _actionMessage.value = msg
-                    onResult(Result.failure(err))
-                    return@launch
+            try {
+                var newProfilePicFileId: String? = null
+                if (newAvatarUri != null) {
+                    val res = telegramStorage.uploadMedia(
+                        uri = newAvatarUri,
+                        isVideoHint = false,
+                        captionHint = "vesper_avatar|$currentUserId",
+                        onProgress = {}
+                    )
+                    res.onFailure { err ->
+                        val msg = err.localizedMessage ?: "Avatar upload failed."
+                        _actionMessage.value = msg
+                        onResult(Result.failure(err))
+                        return@launch
+                    }
+                    newProfilePicFileId = res.getOrNull()?.fileId
                 }
-                newProfilePicFileId = res.getOrNull()?.fileId
+                val updateRes = repository.updateUserProfile(
+                    uid = currentUserId,
+                    fullName = fullName,
+                    username = username,
+                    bio = bio,
+                    profilePicFileId = newProfilePicFileId
+                )
+                updateRes.onSuccess {
+                    _actionMessage.value = "Profile updated."
+                }.onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Failed to update profile."
+                }
+                onResult(updateRes)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Unhandled exception in updateProfile", t)
+                _actionMessage.value = t.localizedMessage ?: "Profile update failed."
+                onResult(Result.failure(t))
             }
-            val updateRes = repository.updateUserProfile(
-                uid = currentUserId,
-                fullName = fullName,
-                username = username,
-                bio = bio,
-                profilePicFileId = newProfilePicFileId
-            )
-            updateRes.onSuccess {
-                _actionMessage.value = "Profile updated."
-            }.onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: "Failed to update profile."
-            }
-            onResult(updateRes)
         }
     }
 

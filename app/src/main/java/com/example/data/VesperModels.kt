@@ -21,6 +21,10 @@ data class UserProfile(
     val profilePicFileId: String = "",
     val avatarUrl: String = "",
     val bio: String = "",
+    val followersCount: Long = 0L,
+    val followingCount: Long = 0L,
+    val followers: List<String> = emptyList(),
+    val following: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     val resolvedAvatarRef: String

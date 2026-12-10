@@ -3,42 +3,49 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-val ObsidianVoid = Color(0xFF06060A)
-val ObsidianSurface = Color(0xFF0E0E15)
-val ObsidianElevated = Color(0xFF151520)
-val GlassSurface = Color(0xCC171724)
-val GlassSurfaceSoft = Color(0x991E1E2E)
-val GlassBorder = Color(0x33FFFFFF)
-val GlassBorderSubtle = Color(0x1AFFFFFF)
+val YoutubeRed = Color(0xFFFF0000)
+val YouTubeLightSurface = Color(0xFFF9F9F9)
+val YouTubeLightCard = Color(0xFFFFFFFF)
+val YouTubeBorder = Color(0xFFE5E5E5)
+val YouTubeDarkText = Color(0xFF0F0F0F)
+val YouTubeGrayText = Color(0xFF606060)
 
-val ChampagneGold = Color(0xFFE6C88A)
-val ChampagneGoldBright = Color(0xFFF6DFB0)
-val AmberGlow = Color(0xFFD4A359)
-val RoseSilk = Color(0xFFE86A92)
-val IridescentViolet = Color(0xFF8C5CE6)
-val DeepAmethyst = Color(0xFF4C2B85)
+val ObsidianVoid = Color(0xFFFFFFFF)
+val ObsidianSurface = Color(0xFFF9F9F9)
+val ObsidianElevated = Color(0xFFF1F1F1)
+val GlassSurface = Color(0xCCFFFFFF)
+val GlassSurfaceSoft = Color(0x99F9F9F9)
+val GlassBorder = Color(0xFFE5E5E5)
+val GlassBorderSubtle = Color(0xFFEFEFEF)
 
-val IvoryText = Color(0xFFF6F4F0)
-val MutedSilver = Color(0xFFA0A0B2)
-val DimSlate = Color(0xFF646478)
+val ChampagneGold = Color(0xFFCC0000)
+val ChampagneGoldBright = Color(0xFFFF0000)
+val AmberGlow = Color(0xFFCC0000)
+val RoseSilk = Color(0xFFCC0000)
+val IridescentViolet = Color(0xFFCC0000)
+val DeepAmethyst = Color(0xFFF1F1F1)
 
-val RubyError = Color(0xFFFF5C77)
-val EmeraldSuccess = Color(0xFF4ADE80)
+val IvoryText = Color(0xFF0F0F0F)
+val MutedSilver = Color(0xFF606060)
+val DimSlate = Color(0xFF888888)
+
+val RubyError = Color(0xFFCC0000)
+val EmeraldSuccess = Color(0xFF065FD4)
 
 val LuxuryGradientBrush = Brush.linearGradient(
-    colors = listOf(ChampagneGold, RoseSilk, IridescentViolet)
+    colors = listOf(YoutubeRed, YoutubeRed)
 )
 
 val ShimmerGoldBrush = Brush.linearGradient(
-    colors = listOf(AmberGlow, ChampagneGoldBright, RoseSilk)
+    colors = listOf(YoutubeRed, YoutubeRed)
 )
 
 val StoryRingBrush = Brush.sweepGradient(
     colors = listOf(
-        ChampagneGold,
-        RoseSilk,
-        IridescentViolet,
-        ChampagneGoldBright,
-        ChampagneGold
+        YoutubeRed,
+        YoutubeRed,
+        YoutubeRed,
+        YoutubeRed,
+        YoutubeRed
     )
 )

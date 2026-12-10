@@ -98,14 +98,15 @@ class VideoCompressionEngine(context: Context) {
             durationSec > 120.0 -> 540
             else -> 720
         }
-        val clampedShort = shortSide.coerceAtMost(maxShortSide)
-        val targetOutputHeight = if (videoWidth > 0 && videoHeight > videoWidth) {
+        val clampedShort = ((shortSide.coerceAtMost(maxShortSide)) / 2) * 2
+        val rawOutputHeight = if (videoWidth > 0 && videoHeight > videoWidth) {
             ((clampedShort.toDouble() * videoHeight.toDouble()) / videoWidth.toDouble())
                 .toInt()
                 .coerceIn(480, 1280)
         } else {
             clampedShort
         }
+        val targetOutputHeight = ((rawOutputHeight / 2) * 2).coerceIn(360, 1280)
 
         val outDir = File(appContext.cacheDir, "compressed_media").apply { mkdirs() }
         val outputFile = File(outDir, "vesper_opt_${System.currentTimeMillis()}.mp4")
@@ -114,18 +115,23 @@ class VideoCompressionEngine(context: Context) {
         val origLabel = if (knownBytes > 0L) formatMb(knownBytes) else "video"
         onCompressionProgress(0.03f, "Optimizing $origLabel for Telegram...")
 
-        val compressResult = runTransformerOnMain(
-            sourceUri = uri,
-            outputFile = outputFile,
-            targetVideoBitrate = targetVideoBitrate,
-            targetOutputHeight = targetOutputHeight,
-            onProgress = { progress ->
-                onCompressionProgress(
-                    progress,
-                    "Optimizing $origLabel (${(progress * 100).toInt()}%)"
-                )
-            }
-        )
+        val compressResult = runCatching {
+            runTransformerOnMain(
+                sourceUri = uri,
+                outputFile = outputFile,
+                targetVideoBitrate = targetVideoBitrate,
+                targetOutputHeight = targetOutputHeight,
+                onProgress = { progress ->
+                    onCompressionProgress(
+                        progress,
+                        "Optimizing $origLabel (${(progress * 100).toInt()}%)"
+                    )
+                }
+            )
+        }.getOrElse { err ->
+            Log.w(TAG, "Transformer exception caught safely: ${err.message}", err)
+            Result.failure(err)
+        }
 
         return if (compressResult.isSuccess && outputFile.exists() && outputFile.length() > 1024L) {
             val finalSize = outputFile.length()

@@ -170,7 +170,7 @@ fun ProfileScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 112.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -188,14 +188,6 @@ fun ProfileScreen(
                         color = IvoryText
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PremiumGlassIconButton(
-                            icon = Icons.Outlined.Security,
-                            contentDescription = "App permissions",
-                            onClick = onOpenPermissions,
-                            tint = if (grantedPermCount == 8) EmeraldSuccess else ChampagneGold,
-                            isActive = grantedPermCount < 8,
-                            testTag = "profile_permissions_button"
-                        )
                         PremiumGlassIconButton(
                             icon = Icons.Outlined.Settings,
                             contentDescription = "Cloud settings",
@@ -258,7 +250,8 @@ fun ProfileScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = videoPosts.size.toString(),
-                                    style = MaterialTheme.typography.headlineMedium,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
                                     color = ChampagneGold
                                 )
                                 Text(
@@ -267,163 +260,92 @@ fun ProfileScreen(
                                     color = MutedSilver
                                 )
                             }
+                            val followersTotal = userProfile?.followersCount ?: userProfile?.followers?.size?.toLong() ?: 0L
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    text = userPosts.size.toString(),
-                                    style = MaterialTheme.typography.headlineMedium,
+                                    text = followersTotal.toString(),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
                                     color = IvoryText
                                 )
                                 Text(
-                                    text = "Creations",
+                                    text = "Followers",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MutedSilver
                                 )
                             }
-                            val ordersCount = (ordersState as? UiState.Success)?.data?.size ?: 0
+                            val followingTotal = userProfile?.followingCount ?: userProfile?.following?.size?.toLong() ?: 0L
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    text = ordersCount.toString(),
-                                    style = MaterialTheme.typography.headlineMedium,
+                                    text = followingTotal.toString(),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
                                     color = IvoryText
                                 )
                                 Text(
-                                    text = "Orders",
+                                    text = "Following",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MutedSilver
                                 )
                             }
                         }
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(14.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
                                 onClick = { showEditDialog = true },
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.65f)),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     containerColor = ObsidianElevated.copy(alpha = 0.7f),
                                     contentColor = ChampagneGold
                                 ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .height(36.dp)
                                     .testTag("edit_profile_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Edit,
                                     contentDescription = null,
                                     tint = ChampagneGold,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Edit Profile", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text("Edit Profile", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = onOpenUpload,
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, RoseSilk.copy(alpha = 0.65f)),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     containerColor = ObsidianElevated.copy(alpha = 0.7f),
                                     contentColor = RoseSilk
                                 ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .height(36.dp)
                                     .testTag("profile_upload_video_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Videocam,
                                     contentDescription = null,
                                     tint = RoseSilk,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Upload", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text("Upload", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                             }
                         }
                     }
                 }
             }
 
-            // 8-Permission Guard Card
-            item(key = "permissions_guard_card") {
-                Surface(
-                    color = ObsidianElevated.copy(alpha = 0.88f),
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        Brush.linearGradient(
-                            listOf(
-                                if (grantedPermCount == 8) EmeraldSuccess.copy(alpha = 0.55f) else ChampagneGold.copy(alpha = 0.65f),
-                                IridescentViolet.copy(alpha = 0.35f)
-                            )
-                        )
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 680.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable(onClick = onOpenPermissions)
-                        .testTag("profile_permissions_banner")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (grantedPermCount == 8) EmeraldSuccess.copy(alpha = 0.16f)
-                                    else ChampagneGold.copy(alpha = 0.16f)
-                                )
-                                .border(1.dp, ChampagneGold.copy(alpha = 0.45f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Security,
-                                contentDescription = null,
-                                tint = if (grantedPermCount == 8) EmeraldSuccess else ChampagneGold,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "App Permissions Guard ($grantedPermCount/8)",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = IvoryText
-                            )
-                            Text(
-                                text = if (grantedPermCount == 8) {
-                                    "All 8 voice, camera, media & notification permissions active"
-                                } else {
-                                    "Tap to enable Mic, Camera, Bluetooth, Location & Alerts"
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MutedSilver
-                            )
-                        }
-                        Surface(
-                            color = ChampagneGold.copy(alpha = 0.18f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.55f))
-                        ) {
-                            Text(
-                                text = "Manage",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = ChampagneGold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-            }
+
 
             // Segmented Tabs: Videos / All Posts / Orders
             item(key = "profile_tabs") {
@@ -1025,26 +947,23 @@ private fun EditProfileDialog(
                         errorText = "Full Name cannot be empty."
                         return@Button
                     }
-                    errorText = null
-                    isSaving = true
-                    onSave(fullName, username, bio, pickedAvatarUri) { res ->
-                        isSaving = false
-                        res.onFailure { err ->
-                            errorText = err.localizedMessage ?: "Unable to save profile."
-                        }
-                    }
+                    onSave(fullName, username, bio, pickedAvatarUri) { _ -> }
+                    onDismiss()
                 },
+                shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = ChampagneGold, contentColor = ObsidianVoid),
-                modifier = Modifier.testTag("edit_profile_save_button")
+                modifier = Modifier
+                    .height(36.dp)
+                    .testTag("edit_profile_save_button")
             ) {
                 if (isSaving) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
                         color = ObsidianVoid
                     )
                 } else {
-                    Text("Save", fontWeight = FontWeight.Bold)
+                    Text("Save", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 }
             }
         },

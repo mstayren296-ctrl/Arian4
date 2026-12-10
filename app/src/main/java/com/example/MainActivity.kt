@@ -3,6 +3,7 @@ package com.example
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -248,6 +249,7 @@ private fun VesperAuthenticatedShell(
     val postsState by viewModel.postsState.collectAsStateWithLifecycle()
     val isLoadingMorePosts by viewModel.isLoadingMorePosts.collectAsStateWithLifecycle()
     val hasMorePosts by viewModel.hasMorePosts.collectAsStateWithLifecycle()
+    val followingUserIds by viewModel.followingUserIds.collectAsStateWithLifecycle()
     val userPostsState by viewModel.userPostsState.collectAsStateWithLifecycle()
     val reelsState by viewModel.reelsState.collectAsStateWithLifecycle()
     val productsState by viewModel.productsState.collectAsStateWithLifecycle()
@@ -280,13 +282,7 @@ private fun VesperAuthenticatedShell(
     var isFirstLaunchPermPrompt by remember { mutableStateOf(false) }
     var storyViewerStartIndex by remember { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(hasPromptedPermissions) {
-        if (!hasPromptedPermissions && hasPendingRuntimePermissions(context)) {
-            isFirstLaunchPermPrompt = true
-            showPermissionsSheet = true
-            viewModel.markPermissionsPrompted()
-        }
-    }
+    // Permissions prompt is now accessible on-demand from Profile/Settings rather than blocking startup.
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(actionMessage) {
@@ -309,6 +305,24 @@ private fun VesperAuthenticatedShell(
             .background(ObsidianVoid)
     ) {
         val isExpanded = maxWidth >= 840.dp
+
+        BackHandler(
+            enabled = activeCommentPostId != null || showUploadStudio || storyViewerStartIndex != null || showBagDrawer || showPermissionsSheet || currentRoute != ROUTE_FEED
+        ) {
+            when {
+                activeCommentPostId != null -> viewModel.closeComments()
+                showUploadStudio -> showUploadStudio = false
+                storyViewerStartIndex != null -> storyViewerStartIndex = null
+                showBagDrawer -> showBagDrawer = false
+                showPermissionsSheet -> showPermissionsSheet = false
+                currentRoute != ROUTE_FEED -> {
+                    navController.navigate(ROUTE_FEED) {
+                        popUpTo(ROUTE_FEED) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
+            }
+        }
 
         Scaffold(
             containerColor = ObsidianVoid,
@@ -357,11 +371,13 @@ private fun VesperAuthenticatedShell(
                                 postsState = postsState,
                                 isLoadingMorePosts = isLoadingMorePosts,
                                 hasMorePosts = hasMorePosts,
+                                followingUserIds = followingUserIds,
                                 cartCount = cartCount,
                                 isMuted = isMuted,
                                 onToggleMute = viewModel::toggleGlobalMute,
                                 onLoadMorePosts = viewModel::loadMorePosts,
                                 onRefreshFeed = viewModel::refreshFeed,
+                                onToggleFollow = viewModel::toggleFollowUser,
                                 onOpenUploadForStory = { openUpload(UploadTargetType.STORY_24H) },
                                 onOpenUploadForPost = { openUpload(UploadTargetType.POST_OR_REEL) },
                                 onOpenCartDrawer = { showBagDrawer = true },
@@ -376,9 +392,11 @@ private fun VesperAuthenticatedShell(
                                 reelsState = reelsState,
                                 currentUserId = viewModel.currentUserId,
                                 hasMorePosts = hasMorePosts,
+                                followingUserIds = followingUserIds,
                                 isMuted = isMuted,
                                 onToggleMute = viewModel::toggleGlobalMute,
                                 onLoadMorePosts = viewModel::loadMorePosts,
+                                onToggleFollow = viewModel::toggleFollowUser,
                                 onLikeReel = viewModel::toggleLike,
                                 onOpenComments = { post -> viewModel.openCommentsForPost(post.resolvedPostId) },
                                 onOpenUploadReel = { openUpload(UploadTargetType.POST_OR_REEL) }
@@ -688,9 +706,9 @@ private fun FloatingGlassBottomBar(
 
     Surface(
         color = GlassSurface,
-        shape = RoundedCornerShape(30.dp),
+        shape = RoundedCornerShape(20.dp),
         border = BorderStroke(
-            1.15.dp,
+            1.dp,
             Brush.linearGradient(
                 listOf(
                     Color.White.copy(alpha = 0.28f),
@@ -700,10 +718,10 @@ private fun FloatingGlassBottomBar(
                 )
             )
         ),
-        shadowElevation = 14.dp,
+        shadowElevation = 8.dp,
         modifier = modifier
             .fillMaxWidth()
-            .height(70.dp)
+            .height(52.dp)
     ) {
         Row(
             modifier = Modifier
@@ -741,34 +759,10 @@ private fun FloatingGlassBottomBar(
             Box(
                 modifier = Modifier
                     .padding(horizontal = 4.dp)
-                    .size(52.dp)
+                    .size(40.dp)
                     .scale(plusScale)
-                    .drawBehind {
-                        drawRoundRect(
-                            brush = Brush.radialGradient(
-                                listOf(
-                                    ChampagneGold.copy(alpha = glowAlpha),
-                                    RoseSilk.copy(alpha = glowAlpha * 0.6f),
-                                    Color.Transparent
-                                )
-                            ),
-                            topLeft = Offset(-5.dp.toPx(), -5.dp.toPx()),
-                            size = androidx.compose.ui.geometry.Size(
-                                width = size.width + 10.dp.toPx(),
-                                height = size.height + 10.dp.toPx()
-                            ),
-                            cornerRadius = CornerRadius(30.dp.toPx(), 30.dp.toPx())
-                        )
-                    }
                     .clip(CircleShape)
                     .background(LuxuryGradientBrush)
-                    .border(
-                        1.5.dp,
-                        Brush.linearGradient(
-                            listOf(Color.White.copy(alpha = 0.85f), ChampagneGold)
-                        ),
-                        CircleShape
-                    )
                     .clickable(
                         interactionSource = plusInteraction,
                         indication = null,
@@ -781,7 +775,7 @@ private fun FloatingGlassBottomBar(
                     imageVector = Icons.Filled.Add,
                     contentDescription = "Open upload studio",
                     tint = ObsidianVoid,
-                    modifier = Modifier.size(27.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
@@ -828,9 +822,9 @@ private fun RowScope.BottomBarTab(
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
             .weight(1f)
-            .height(54.dp)
+            .height(44.dp)
             .scale(scale)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 if (selected) {
                     Brush.verticalGradient(
@@ -855,7 +849,7 @@ private fun RowScope.BottomBarTab(
                 imageVector = if (selected) selectedIcon else unselectedIcon,
                 contentDescription = label,
                 tint = if (selected) ChampagneGold else MutedSilver,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(19.dp)
             )
             if (badgeActive) {
                 Box(

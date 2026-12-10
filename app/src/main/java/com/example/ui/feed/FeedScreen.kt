@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -93,11 +94,13 @@ fun FeedScreen(
     postsState: UiState<List<PostItem>>,
     isLoadingMorePosts: Boolean,
     hasMorePosts: Boolean,
+    followingUserIds: Set<String> = emptySet(),
     cartCount: Int,
     isMuted: Boolean,
     onToggleMute: () -> Unit,
     onLoadMorePosts: () -> Unit,
     onRefreshFeed: () -> Unit,
+    onToggleFollow: (String) -> Unit = {},
     onOpenUploadForStory: () -> Unit,
     onOpenUploadForPost: () -> Unit,
     onOpenCartDrawer: () -> Unit,
@@ -217,7 +220,7 @@ fun FeedScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 110.dp),
+            contentPadding = PaddingValues(bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             item(key = "stories_bar_section") {
@@ -291,6 +294,8 @@ fun FeedScreen(
                                 FeedPostCard(
                                     post = post,
                                     currentUserId = currentUserId,
+                                    followingUserIds = followingUserIds,
+                                    onToggleFollow = onToggleFollow,
                                     isActiveVideo = isSingleFocusedVideo,
                                     isMuted = isMuted,
                                     onToggleMute = onToggleMute,
@@ -298,8 +303,8 @@ fun FeedScreen(
                                     onToggleLike = { onLikePost(post, null) },
                                     onOpenComments = { onOpenComments(post) },
                                     modifier = Modifier
-                                        .widthIn(max = 600.dp)
-                                        .padding(horizontal = 14.dp)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp)
                                         .testTag("feed_post_card_$index")
                                 )
                             }
@@ -332,6 +337,8 @@ fun FeedScreen(
 private fun FeedPostCard(
     post: PostItem,
     currentUserId: String,
+    followingUserIds: Set<String>,
+    onToggleFollow: (String) -> Unit,
     isActiveVideo: Boolean,
     isMuted: Boolean,
     onToggleMute: () -> Unit,
@@ -383,6 +390,26 @@ private fun FeedPostCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = ChampagneGold
                     )
+                }
+                if (post.userId.isNotBlank() && post.userId != currentUserId) {
+                    val isSubscribed = followingUserIds.contains(post.userId)
+                    Surface(
+                        color = if (isSubscribed) ObsidianElevated else Color(0xFFCC0000),
+                        shape = RoundedCornerShape(14.dp),
+                        border = if (isSubscribed) BorderStroke(1.dp, GlassBorder) else null,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onToggleFollow(post.userId) }
+                            .testTag("post_subscribe_button_${post.resolvedPostId}")
+                    ) {
+                        Text(
+                            text = if (isSubscribed) "Subscribed" else "Subscribe",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (isSubscribed) MutedSilver else Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
                 }
                 if (post.isReel || mediaType == "video") {
                     Surface(

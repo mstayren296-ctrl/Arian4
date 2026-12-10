@@ -178,7 +178,7 @@ fun ShimmeringLuxuryButton(
         onClick = onClick,
         enabled = enabled && !isLoading,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
             disabledContainerColor = ObsidianElevated.copy(alpha = 0.65f),
@@ -203,13 +203,13 @@ fun ShimmeringLuxuryButton(
                             width = size.width + 8.dp.toPx(),
                             height = size.height + 6.dp.toPx()
                         ),
-                        cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+                        cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx())
                     )
                 }
             }
-            .height(56.dp)
+            .height(42.dp)
             .border(
-                width = 1.25.dp,
+                width = 1.dp,
                 brush = Brush.linearGradient(
                     listOf(
                         Color.White.copy(alpha = if (enabled) 0.75f else 0.15f),
@@ -217,7 +217,7 @@ fun ShimmeringLuxuryButton(
                         RoseSilk.copy(alpha = if (enabled) 0.7f else 0.15f)
                     )
                 ),
-                shape = RoundedCornerShape(20.dp)
+                shape = RoundedCornerShape(12.dp)
             )
     ) {
         Box(
@@ -238,7 +238,7 @@ fun ShimmeringLuxuryButton(
                     } else {
                         Brush.linearGradient(listOf(ObsidianElevated, ObsidianSurface))
                     },
-                    shape = RoundedCornerShape(20.dp)
+                    shape = RoundedCornerShape(12.dp)
                 )
                 .background(
                     brush = Brush.verticalGradient(
@@ -247,7 +247,7 @@ fun ShimmeringLuxuryButton(
                             Color.Transparent
                         )
                     ),
-                    shape = RoundedCornerShape(20.dp)
+                    shape = RoundedCornerShape(12.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
