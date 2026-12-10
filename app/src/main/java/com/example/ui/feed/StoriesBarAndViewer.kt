@@ -58,6 +58,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.StoryItem
 import com.example.data.UserProfile
+import com.example.data.rememberResolvedMediaModel
 import com.example.ui.components.VesperAvatar
 import com.example.ui.components.VesperVideoPlayer
 import com.example.ui.theme.ChampagneGold
@@ -96,7 +97,7 @@ fun StoriesBar(
                     contentAlignment = Alignment.Center
                 ) {
                     VesperAvatar(
-                        avatarUrl = currentUser?.avatarUrl.orEmpty(),
+                        avatarUrl = currentUser?.resolvedAvatarRef.orEmpty(),
                         fallbackName = currentUser?.fullName ?: "You",
                         size = 62.dp,
                         hasActiveStoryRing = false
@@ -131,7 +132,7 @@ fun StoriesBar(
 
         itemsIndexed(
             items = stories,
-            key = { _, story -> story.id.ifBlank { story.mediaUrl } }
+            key = { _, story -> story.id.ifBlank { story.resolvedMediaRef } }
         ) { index, story ->
             val viewed = story.viewerIds.contains(currentUserId)
             Column(
@@ -143,7 +144,7 @@ fun StoriesBar(
             ) {
                 VesperAvatar(
                     avatarUrl = story.userAvatarUrl.ifBlank {
-                        if (story.mediaType == "image") story.mediaUrl else ""
+                        if (story.mediaType == "image") story.resolvedMediaRef else ""
                     },
                     fallbackName = story.username.ifBlank { story.userFullName },
                     size = 66.dp,
@@ -238,7 +239,7 @@ fun FullscreenStoryViewer(
         ) {
             if (activeStory.mediaType == "video") {
                 VesperVideoPlayer(
-                    videoUrl = activeStory.mediaUrl,
+                    videoUrl = activeStory.resolvedMediaRef,
                     isActive = !isPaused,
                     isMuted = isMuted,
                     onToggleMute = { isMuted = !isMuted },
@@ -247,8 +248,9 @@ fun FullscreenStoryViewer(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
+                val storyImageModel = rememberResolvedMediaModel(activeStory.resolvedMediaRef, defaultExt = "jpg")
                 AsyncImage(
-                    model = activeStory.mediaUrl,
+                    model = storyImageModel,
                     contentDescription = activeStory.caption.ifBlank { "Story media" },
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

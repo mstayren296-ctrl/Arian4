@@ -1,6 +1,8 @@
 package com.example.media
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
@@ -24,10 +26,12 @@ import androidx.media3.transformer.VideoEncoderSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import kotlin.coroutines.resume
+import kotlin.math.max
 import kotlin.math.min
 
 data class PreparedMediaFile(
@@ -59,29 +63,8 @@ class VideoCompressionEngine(context: Context) {
         }
 
         val knownBytes = resolveUriSizeBytes(uri)
-        if (knownBytes > MAX_UPLOAD_BYTES) {
-            return Result.failure(
-                IllegalStateException(
-                    "Selected file (${formatMb(knownBytes)}) exceeds the 2 GB maximum limit."
-                )
-            )
-        }
-
         if (!isVideo) {
-            if (knownBytes > 0L) {
-                return Result.success(
-                    PreparedMediaFile(
-                        file = null,
-                        sourceUri = uri,
-                        mimeType = resolvedMime,
-                        originalBytes = knownBytes,
-                        finalBytes = knownBytes,
-                        wasCompressed = false,
-                        isVideo = false
-                    )
-                )
-            }
-            return copyUriToCacheFile(uri, isVideo = false)
+            return prepareImageForTelegram(uri, resolvedMime, knownBytes, onCompressionProgress)
         }
 
         if (knownBytes in 1L..PASS_THROUGH_MAX_BYTES) {
@@ -100,18 +83,18 @@ class VideoCompressionEngine(context: Context) {
 
         val durationMs = extractDurationMs(uri)
         val durationSec = (durationMs / 1000.0).coerceAtLeast(3.0)
-        // Keep short/medium videos around 12.2 MB, and very long large videos well under 95 MB
-        val targetBytes = if (durationSec > 600.0) LONG_VIDEO_TARGET_BYTES else TARGET_COMPRESSED_BYTES
-        val audioBitrate = if (durationSec > 900.0) 64_000.0 else 96_000.0
-        val minVideoBps = if (durationSec > 900.0) 260_000 else 450_000
+        // Target <= 18 MB so Telegram Bot API getFile() (20 MB download cap) always succeeds smoothly.
+        val targetBytes = if (durationSec > 300.0) LONG_VIDEO_TARGET_BYTES else TARGET_COMPRESSED_BYTES
+        val audioBitrate = if (durationSec > 480.0) 48_000.0 else 96_000.0
+        val minVideoBps = if (durationSec > 480.0) 180_000 else 380_000
         val totalTargetBits = targetBytes * 8.0
         val calculatedVideoBps = ((totalTargetBits / durationSec) - audioBitrate).toInt()
-        val targetVideoBitrate = calculatedVideoBps.coerceIn(minVideoBps, 2_800_000)
+        val targetVideoBitrate = calculatedVideoBps.coerceIn(minVideoBps, 2_400_000)
 
         val (videoWidth, videoHeight) = extractDimensionsPx(uri)
         val shortSide = if (videoWidth > 0 && videoHeight > 0) min(videoWidth, videoHeight) else 720
         val maxShortSide = when {
-            durationSec > 900.0 -> 480
+            durationSec > 480.0 -> 480
             durationSec > 120.0 -> 540
             else -> 720
         }
@@ -129,7 +112,7 @@ class VideoCompressionEngine(context: Context) {
         if (outputFile.exists()) outputFile.delete()
 
         val origLabel = if (knownBytes > 0L) formatMb(knownBytes) else "video"
-        onCompressionProgress(0.03f, "Optimizing $origLabel before upload...")
+        onCompressionProgress(0.03f, "Optimizing $origLabel for Telegram...")
 
         val compressResult = runTransformerOnMain(
             sourceUri = uri,
@@ -146,6 +129,14 @@ class VideoCompressionEngine(context: Context) {
 
         return if (compressResult.isSuccess && outputFile.exists() && outputFile.length() > 1024L) {
             val finalSize = outputFile.length()
+            if (finalSize > TELEGRAM_BOT_UPLOAD_MAX_BYTES) {
+                outputFile.delete()
+                return Result.failure(
+                    IllegalStateException(
+                        "Video compressed to ${formatMb(finalSize)}, which still exceeds Telegram's 50 MB Bot upload limit."
+                    )
+                )
+            }
             Result.success(
                 PreparedMediaFile(
                     file = outputFile,
@@ -159,9 +150,9 @@ class VideoCompressionEngine(context: Context) {
             )
         } else {
             val err = compressResult.exceptionOrNull()
-            Log.w(TAG, "Media3 compression skipped; streaming original up to 2 GB: ${err?.message}", err)
+            Log.w(TAG, "Media3 compression skipped; checking direct upload cap: ${err?.message}", err)
             outputFile.delete()
-            if (knownBytes in 1L..MAX_UPLOAD_BYTES) {
+            if (knownBytes in 1L..TELEGRAM_BOT_UPLOAD_MAX_BYTES) {
                 Result.success(
                     PreparedMediaFile(
                         file = null,
@@ -173,19 +164,97 @@ class VideoCompressionEngine(context: Context) {
                         isVideo = true
                     )
                 )
+            } else if (knownBytes > TELEGRAM_BOT_UPLOAD_MAX_BYTES) {
+                Result.failure(
+                    IllegalStateException(
+                        "Video is ${formatMb(knownBytes)} and could not be compressed under Telegram's 50 MB limit."
+                    )
+                )
             } else {
                 copyUriToCacheFile(uri, isVideo = true).also { copiedRes ->
                     val copiedBytes = copiedRes.getOrNull()?.finalBytes ?: 0L
-                    if (copiedBytes > MAX_UPLOAD_BYTES) {
+                    if (copiedBytes > TELEGRAM_BOT_UPLOAD_MAX_BYTES) {
                         copiedRes.getOrNull()?.file?.delete()
                         return Result.failure(
-                            IllegalStateException("Selected video exceeds the 2 GB maximum upload size.")
+                            IllegalStateException(
+                                "Selected video (${formatMb(copiedBytes)}) exceeds Telegram's 50 MB upload limit."
+                            )
                         )
                     }
                 }
             }
         }
     }
+
+    private suspend fun prepareImageForTelegram(
+        uri: Uri,
+        resolvedMime: String,
+        knownBytes: Long,
+        onProgress: (Float, String) -> Unit
+    ): Result<PreparedMediaFile> = withContext(Dispatchers.IO) {
+        if (knownBytes in 1L..TELEGRAM_PHOTO_SAFE_BYTES) {
+            return@withContext Result.success(
+                PreparedMediaFile(
+                    file = null,
+                    sourceUri = uri,
+                    mimeType = resolvedMime,
+                    originalBytes = knownBytes,
+                    finalBytes = knownBytes,
+                    wasCompressed = false,
+                    isVideo = false
+                )
+            )
+        }
+
+        if (knownBytes > TELEGRAM_PHOTO_SAFE_BYTES || knownBytes <= 0L) {
+            onProgress(0.25f, "Optimizing high-res photo...")
+            val compressed = compressImageToJpeg(uri, knownBytes)
+            if (compressed != null) {
+                onProgress(1f, "Photo optimized")
+                return@withContext Result.success(compressed)
+            }
+        }
+
+        copyUriToCacheFile(uri, isVideo = false)
+    }
+
+    private fun compressImageToJpeg(uri: Uri, originalBytes: Long): PreparedMediaFile? = runCatching {
+        val resolver = appContext.contentResolver
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+        val maxDim = max(boundsOpts.outWidth, boundsOpts.outHeight)
+        var sampleSize = 1
+        while (maxDim / sampleSize > 2048) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+            ?: return@runCatching null
+
+        val outDir = File(appContext.cacheDir, "compressed_media").apply { mkdirs() }
+        val outFile = File(outDir, "vesper_img_${System.currentTimeMillis()}.jpg")
+        var quality = 90
+        var bytes: ByteArray
+        do {
+            val baos = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+            bytes = baos.toByteArray()
+            quality -= 10
+        } while (bytes.size > TELEGRAM_PHOTO_SAFE_BYTES && quality >= 40)
+
+        bitmap.recycle()
+        FileOutputStream(outFile).use { it.write(bytes) }
+        val finalSize = outFile.length()
+        PreparedMediaFile(
+            file = outFile,
+            sourceUri = null,
+            mimeType = "image/jpeg",
+            originalBytes = if (originalBytes > 0L) originalBytes else finalSize,
+            finalBytes = finalSize,
+            wasCompressed = originalBytes <= 0L || finalSize < originalBytes,
+            isVideo = false
+        )
+    }.getOrNull()
 
     @OptIn(UnstableApi::class)
     private suspend fun runTransformerOnMain(
@@ -386,10 +455,11 @@ class VideoCompressionEngine(context: Context) {
 
     companion object {
         private const val TAG = "VesperCompressor"
-        private const val PASS_THROUGH_MAX_BYTES = 14_500_000L // <= ~13.8 MB uploads directly
+        const val PASS_THROUGH_MAX_BYTES = 18_500_000L // <= ~17.6 MB plays & fetches via Telegram getFile reliably
         private const val TARGET_COMPRESSED_BYTES = 12_200_000L // ~11.6 MB target output
-        private const val LONG_VIDEO_TARGET_BYTES = 45_000_000L // keep long videos well under 100 MB
-        const val MAX_UPLOAD_BYTES = 2L * 1024L * 1024L * 1024L // 2 GB limit
+        private const val LONG_VIDEO_TARGET_BYTES = 17_800_000L // <= ~17 MB (under Telegram's 20 MB getFile cap)
+        private const val TELEGRAM_PHOTO_SAFE_BYTES = 9_000_000L // under Telegram's 10 MB sendPhoto limit
+        private const val TELEGRAM_BOT_UPLOAD_MAX_BYTES = 49L * 1024L * 1024L // Telegram Bot API 50 MB upload cap
 
         fun formatMb(bytes: Long): String {
             return if (bytes >= 1024L * 1024L * 1024L) {

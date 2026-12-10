@@ -81,6 +81,7 @@ import com.example.R
 import com.example.data.CartEntry
 import com.example.data.ProductItem
 import com.example.data.UiState
+import com.example.data.rememberResolvedMediaModel
 import com.example.ui.components.FrostedGlassCard
 import com.example.ui.components.LuxuryEmptyStateCard
 import com.example.ui.components.ShimmeringLuxuryButton
@@ -303,7 +304,7 @@ private fun LuxuryProductCard(
             ) {
                 if (product.mediaType == "video") {
                     VesperVideoPlayer(
-                        videoUrl = product.mediaUrl,
+                        videoUrl = product.resolvedMediaRef,
                         isActive = false,
                         showControls = false,
                         modifier = Modifier
@@ -311,8 +312,9 @@ private fun LuxuryProductCard(
                             .scale(imageZoom)
                     )
                 } else {
+                    val productImageModel = rememberResolvedMediaModel(product.resolvedMediaRef, defaultExt = "jpg")
                     AsyncImage(
-                        model = product.mediaUrl,
+                        model = productImageModel,
                         contentDescription = product.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -588,8 +590,12 @@ fun AnimatedBagDrawerOverlay(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        val bagThumbModel = rememberResolvedMediaModel(
+                                            entry.product.resolvedThumbRef.ifBlank { entry.product.resolvedMediaRef },
+                                            defaultExt = "jpg"
+                                        )
                                         AsyncImage(
-                                            model = entry.product.mediaUrl,
+                                            model = bagThumbModel,
                                             contentDescription = entry.product.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier

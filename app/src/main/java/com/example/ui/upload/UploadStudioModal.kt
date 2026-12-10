@@ -327,7 +327,7 @@ fun UploadStudioModal(
                         ) {
                             val sizeSuffix = if (selectedFileBytes > 0L) {
                                 val sizeStr = VideoCompressionEngine.formatMb(selectedFileBytes)
-                                if (selectedIsVideo && selectedFileBytes > 14_500_000L) {
+                                if (selectedIsVideo && selectedFileBytes > VideoCompressionEngine.PASS_THROUGH_MAX_BYTES) {
                                     " • $sizeStr → ~12 MB"
                                 } else {
                                     " • $sizeStr"
@@ -361,7 +361,7 @@ fun UploadStudioModal(
                             color = IvoryText
                         )
                         Text(
-                            text = "Videos up to 2 GB supported • Auto-optimized before upload",
+                            text = "Auto-optimized under 18 MB • Cached locally for instant playback",
                             style = MaterialTheme.typography.labelSmall,
                             color = MutedSilver
                         )

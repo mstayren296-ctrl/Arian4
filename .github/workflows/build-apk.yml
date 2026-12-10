@@ -39,20 +39,20 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Configure ImageKit environment secret if present
+      - name: Configure Telegram environment secret if present
         env:
-          IMAGEKIT_PRIVATE_KEY: ${{ secrets.IMAGEKIT_PRIVATE_KEY }}
-          IMAGEKIT_URL_ENDPOINT: ${{ secrets.IMAGEKIT_URL_ENDPOINT }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
         run: |
           rm -f .env
-          if [ -n "$IMAGEKIT_PRIVATE_KEY" ]; then
-            printf 'IMAGEKIT_PRIVATE_KEY=%s\n' "$IMAGEKIT_PRIVATE_KEY" >> .env
-            echo "IMAGEKIT_PRIVATE_KEY injected from GitHub Secrets."
+          if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
+            printf 'TELEGRAM_BOT_TOKEN=%s\n' "$TELEGRAM_BOT_TOKEN" >> .env
+            echo "TELEGRAM_BOT_TOKEN injected from GitHub Secrets."
           else
-            echo "::warning::IMAGEKIT_PRIVATE_KEY secret is not set in GitHub Repository Secrets!"
+            echo "::warning::TELEGRAM_BOT_TOKEN secret is not set in GitHub Repository Secrets!"
           fi
-          if [ -n "$IMAGEKIT_URL_ENDPOINT" ]; then
-            printf 'IMAGEKIT_URL_ENDPOINT=%s\n' "$IMAGEKIT_URL_ENDPOINT" >> .env
+          if [ -n "$TELEGRAM_CHANNEL_ID" ]; then
+            printf 'TELEGRAM_CHANNEL_ID=%s\n' "$TELEGRAM_CHANNEL_ID" >> .env
           fi
 
       - name: Build Debug APK

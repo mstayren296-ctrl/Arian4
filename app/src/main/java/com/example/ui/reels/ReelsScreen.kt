@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.MovieFilter
@@ -35,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +57,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.PostItem
 import com.example.data.UiState
+import com.example.data.rememberResolvedMediaModel
 import com.example.ui.components.FloatingHeartBurst
 import com.example.ui.components.LuxuryEmptyStateCard
 import com.example.ui.components.VesperAvatar
@@ -71,8 +74,10 @@ import com.example.ui.theme.RubyError
 fun ReelsScreen(
     reelsState: UiState<List<PostItem>>,
     currentUserId: String,
+    hasMorePosts: Boolean,
     isMuted: Boolean,
     onToggleMute: () -> Unit,
+    onLoadMorePosts: () -> Unit,
     onLikeReel: (PostItem, Boolean?) -> Unit,
     onOpenComments: (PostItem) -> Unit,
     onOpenUploadReel: () -> Unit,
@@ -116,8 +121,16 @@ fun ReelsScreen(
                     )
                 } else {
                     val pagerState = rememberPagerState(pageCount = { reels.size })
+                    LaunchedEffect(pagerState.currentPage, reels.size, hasMorePosts) {
+                        if (hasMorePosts && pagerState.currentPage >= reels.size - 2) {
+                            onLoadMorePosts()
+                        }
+                    }
+
                     VerticalPager(
                         state = pagerState,
+                        beyondViewportPageCount = 0,
+                        key = { idx -> reels[idx].resolvedPostId.ifBlank { idx.toString() } },
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("reels_vertical_pager")
@@ -153,6 +166,9 @@ private fun ReelPageItem(
     onOpenComments: () -> Unit
 ) {
     val isLiked = reel.likedBy.contains(currentUserId)
+    val mediaType = reel.resolvedMediaType
+    val mediaRef = reel.resolvedMediaRef
+    val thumbRef = reel.resolvedThumbRef
     var burstTrigger by remember { mutableIntStateOf(0) }
     val likeScale by animateFloatAsState(
         targetValue = if (isLiked) 1.2f else 1f,
@@ -164,7 +180,7 @@ private fun ReelPageItem(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianVoid)
-            .pointerInput(reel.id) {
+            .pointerInput(reel.resolvedPostId) {
                 detectTapGestures(
                     onDoubleTap = {
                         burstTrigger += 1
@@ -173,19 +189,43 @@ private fun ReelPageItem(
                 )
             }
     ) {
-        if (reel.mediaType == "video") {
-            VesperVideoPlayer(
-                videoUrl = reel.mediaUrl,
-                isActive = isActive,
-                isMuted = isMuted,
-                onToggleMute = null,
-                showControls = false,
-                cropToFill = true,
-                modifier = Modifier.fillMaxSize()
-            )
+        if (mediaType == "video") {
+            if (isActive) {
+                VesperVideoPlayer(
+                    videoUrl = mediaRef,
+                    isActive = true,
+                    isMuted = isMuted,
+                    onToggleMute = null,
+                    showControls = false,
+                    cropToFill = true,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                val posterModel = rememberResolvedMediaModel(thumbRef, defaultExt = "jpg")
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (posterModel != null) {
+                        AsyncImage(
+                            model = posterModel,
+                            contentDescription = reel.caption,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = ChampagneGold.copy(alpha = 0.7f),
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+            }
         } else {
+            val photoModel = rememberResolvedMediaModel(mediaRef, defaultExt = "jpg")
             AsyncImage(
-                model = reel.mediaUrl,
+                model = photoModel,
                 contentDescription = reel.caption,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -222,7 +262,7 @@ private fun ReelPageItem(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .clickable(onClick = onToggleLike)
-                    .testTag("reel_like_button_${reel.id}")
+                    .testTag("reel_like_button_${reel.resolvedPostId}")
             ) {
                 Box(
                     modifier = Modifier
@@ -253,7 +293,7 @@ private fun ReelPageItem(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .clickable(onClick = onOpenComments)
-                    .testTag("reel_comment_button_${reel.id}")
+                    .testTag("reel_comment_button_${reel.resolvedPostId}")
             ) {
                 Box(
                     modifier = Modifier

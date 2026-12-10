@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_vesper_foreground_1796793856409"
+        android:drawable="@drawable/vesper_app_icon_1796873946070"
         android:gravity="center" />
 </layer-list>

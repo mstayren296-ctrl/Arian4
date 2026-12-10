@@ -106,7 +106,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.audio.GroupVoiceEngine
 import com.example.data.FirebaseBootstrap
-import com.example.data.ImageKitUploader
+import com.example.data.TelegramStorageService
 import com.example.data.UiState
 import com.example.data.VesperRepository
 import com.example.data.VesperSettingsStore
@@ -210,7 +210,7 @@ private fun VesperRoot() {
                         val app = checkNotNull(this[APPLICATION_KEY])
                         VesperViewModel(
                             repository = VesperRepository(),
-                            uploader = ImageKitUploader(app),
+                            telegramStorage = TelegramStorageService(app),
                             compressor = VideoCompressionEngine(app),
                             settingsStore = VesperSettingsStore(app),
                             voiceEngine = GroupVoiceEngine(app),
@@ -246,6 +246,8 @@ private fun VesperAuthenticatedShell(
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     val storiesState by viewModel.storiesState.collectAsStateWithLifecycle()
     val postsState by viewModel.postsState.collectAsStateWithLifecycle()
+    val isLoadingMorePosts by viewModel.isLoadingMorePosts.collectAsStateWithLifecycle()
+    val hasMorePosts by viewModel.hasMorePosts.collectAsStateWithLifecycle()
     val userPostsState by viewModel.userPostsState.collectAsStateWithLifecycle()
     val reelsState by viewModel.reelsState.collectAsStateWithLifecycle()
     val productsState by viewModel.productsState.collectAsStateWithLifecycle()
@@ -353,15 +355,19 @@ private fun VesperAuthenticatedShell(
                                 currentUserId = viewModel.currentUserId,
                                 storiesState = storiesState,
                                 postsState = postsState,
+                                isLoadingMorePosts = isLoadingMorePosts,
+                                hasMorePosts = hasMorePosts,
                                 cartCount = cartCount,
                                 isMuted = isMuted,
                                 onToggleMute = viewModel::toggleGlobalMute,
+                                onLoadMorePosts = viewModel::loadMorePosts,
+                                onRefreshFeed = viewModel::refreshFeed,
                                 onOpenUploadForStory = { openUpload(UploadTargetType.STORY_24H) },
                                 onOpenUploadForPost = { openUpload(UploadTargetType.POST_OR_REEL) },
                                 onOpenCartDrawer = { showBagDrawer = true },
                                 onOpenStoryViewer = { startIndex -> storyViewerStartIndex = startIndex },
                                 onLikePost = viewModel::toggleLike,
-                                onOpenComments = { post -> viewModel.openCommentsForPost(post.id) },
+                                onOpenComments = { post -> viewModel.openCommentsForPost(post.resolvedPostId) },
                                 modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                             )
                         }
@@ -369,10 +375,12 @@ private fun VesperAuthenticatedShell(
                             ReelsScreen(
                                 reelsState = reelsState,
                                 currentUserId = viewModel.currentUserId,
+                                hasMorePosts = hasMorePosts,
                                 isMuted = isMuted,
                                 onToggleMute = viewModel::toggleGlobalMute,
+                                onLoadMorePosts = viewModel::loadMorePosts,
                                 onLikeReel = viewModel::toggleLike,
-                                onOpenComments = { post -> viewModel.openCommentsForPost(post.id) },
+                                onOpenComments = { post -> viewModel.openCommentsForPost(post.resolvedPostId) },
                                 onOpenUploadReel = { openUpload(UploadTargetType.POST_OR_REEL) }
                             )
                         }

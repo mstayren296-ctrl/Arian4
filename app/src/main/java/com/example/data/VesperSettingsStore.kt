@@ -11,34 +11,40 @@ import kotlinx.coroutines.flow.map
 
 private val Context.vesperDataStore by preferencesDataStore(name = "vesper_settings")
 
-data class ResolvedImageKitConfig(
-    val urlEndpoint: String,
-    val privateKey: String
+data class ResolvedTelegramConfig(
+    val botToken: String,
+    val channelId: String
 ) {
-    val uploadEndpoint: String
-        get() = "https://upload.imagekit.io/api/v1/files/upload"
+    val apiBaseUrl: String
+        get() = "https://api.telegram.org/bot$botToken"
+
+    val fileBaseUrl: String
+        get() = "https://api.telegram.org/file/bot$botToken"
 
     val hasPlaceholder: Boolean
-        get() = privateKey.contains("your_imagekit", ignoreCase = true) ||
-            privateKey.contains("<") ||
-            privateKey.contains(">")
+        get() = botToken.contains("your_telegram", ignoreCase = true) ||
+            botToken.contains("<") ||
+            botToken.contains(">")
 
     val isConfigured: Boolean
-        get() = privateKey.isNotBlank() && !hasPlaceholder
+        get() = botToken.isNotBlank() &&
+            botToken.contains(":") &&
+            !hasPlaceholder &&
+            channelId.isNotBlank()
 
     companion object {
-        const val DEFAULT_URL_ENDPOINT = "https://ik.imagekit.io/emoudvvoe"
+        const val DEFAULT_CHANNEL_ID = "-1006085305046"
 
         fun parse(
-            rawPrivateKey: String,
-            rawUrlEndpoint: String = DEFAULT_URL_ENDPOINT
-        ): ResolvedImageKitConfig {
-            val cleanKey = rawPrivateKey
+            rawBotToken: String,
+            rawChannelId: String = DEFAULT_CHANNEL_ID
+        ): ResolvedTelegramConfig {
+            val cleanToken = rawBotToken
                 .trim()
                 .removeSurrounding("\"")
                 .removeSurrounding("'")
                 .let { value ->
-                    if (value.startsWith("IMAGEKIT_PRIVATE_KEY=", ignoreCase = true)) {
+                    if (value.startsWith("TELEGRAM_BOT_TOKEN=", ignoreCase = true)) {
                         value.substringAfter("=")
                     } else {
                         value
@@ -48,33 +54,40 @@ data class ResolvedImageKitConfig(
                 .removeSurrounding("\"")
                 .removeSurrounding("'")
 
-            val cleanEndpoint = rawUrlEndpoint
+            val cleanChannelId = rawChannelId
                 .trim()
                 .removeSurrounding("\"")
                 .removeSurrounding("'")
                 .let { value ->
-                    if (value.startsWith("IMAGEKIT_URL_ENDPOINT=", ignoreCase = true)) {
+                    if (value.startsWith("TELEGRAM_CHANNEL_ID=", ignoreCase = true)) {
                         value.substringAfter("=")
                     } else {
                         value
                     }
                 }
                 .trim()
-                .trimEnd('/')
-                .ifBlank { DEFAULT_URL_ENDPOINT }
+                .removeSurrounding("\"")
+                .removeSurrounding("'")
+                .let { value ->
+                    when {
+                        value.isBlank() -> DEFAULT_CHANNEL_ID
+                        value.startsWith("100") && value.length >= 11 && value.all { it.isDigit() } -> "-$value"
+                        else -> value
+                    }
+                }
 
-            return ResolvedImageKitConfig(
-                urlEndpoint = cleanEndpoint,
-                privateKey = cleanKey
+            return ResolvedTelegramConfig(
+                botToken = cleanToken,
+                channelId = cleanChannelId
             )
         }
     }
 }
 
-object ImageKitConfigResolver {
-    fun resolve(): ResolvedImageKitConfig = ResolvedImageKitConfig.parse(
-        rawPrivateKey = BuildConfig.IMAGEKIT_PRIVATE_KEY,
-        rawUrlEndpoint = BuildConfig.IMAGEKIT_URL_ENDPOINT
+object TelegramConfigResolver {
+    fun resolve(): ResolvedTelegramConfig = ResolvedTelegramConfig.parse(
+        rawBotToken = BuildConfig.TELEGRAM_BOT_TOKEN,
+        rawChannelId = BuildConfig.TELEGRAM_CHANNEL_ID
     )
 }
 

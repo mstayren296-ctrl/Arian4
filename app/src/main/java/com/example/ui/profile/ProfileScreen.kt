@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Movie
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.outlined.Collections
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MovieCreation
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Videocam
@@ -84,6 +84,7 @@ import com.example.data.OrderRecord
 import com.example.data.PostItem
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.data.rememberResolvedMediaModel
 import com.example.ui.components.CloudSettingsDialog
 import com.example.ui.components.FrostedGlassCard
 import com.example.ui.components.LuxuryEmptyStateCard
@@ -153,11 +154,11 @@ fun ProfileScreen(
     val resolvedUsername = userProfile?.username?.takeIf { it.isNotBlank() }
         ?: authUser?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
         ?: "member"
-    val resolvedAvatar = userProfile?.avatarUrl?.takeIf { it.isNotBlank() }
+    val resolvedAvatar = userProfile?.resolvedAvatarRef?.takeIf { it.isNotBlank() }
         ?: authUser?.photoUrl?.toString().orEmpty()
 
     val videoPosts = remember(userPosts) {
-        userPosts.filter { it.mediaType == "video" || it.isReel }
+        userPosts.filter { it.resolvedMediaType == "video" || it.isReel }
     }
 
     BoxWithConstraints(
@@ -240,10 +241,11 @@ fun ProfileScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = ChampagneGold
                         )
-                        if (!userProfile?.bio.isNullOrBlank()) {
+                        val bioText = userProfile?.bio.orEmpty()
+                        if (bioText.isNotBlank()) {
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                text = userProfile!!.bio,
+                                text = bioText,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MutedSilver
                             )
@@ -455,7 +457,7 @@ fun ProfileScreen(
                     )
                     ProfileTabPill(
                         label = "Orders",
-                        icon = Icons.Outlined.ReceiptLong,
+                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
                         selected = selectedTab == ProfileTab.ORDERS,
                         onClick = { selectedTab = ProfileTab.ORDERS },
                         modifier = Modifier
@@ -691,21 +693,16 @@ private fun ProfileMediaGridCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isVideo = post.mediaType == "video" || post.isReel
-    val posterUrl = remember(post.mediaUrl, isVideo) {
+    val isVideo = post.resolvedMediaType == "video" || post.isReel
+    val posterUrl = remember(post.resolvedMediaRef, post.resolvedThumbRef, isVideo) {
+        val explicitThumb = post.resolvedThumbRef
         when {
-            isVideo && post.mediaUrl.contains("ik.imagekit.io", ignoreCase = true) -> {
-                val baseUrl = post.mediaUrl.substringBefore('?').trimEnd('/')
-                "$baseUrl/ik-thumbnail.jpg?tr=so-0"
-            }
-            isVideo && post.mediaUrl.contains("/video/upload/") -> {
-                val replaced = post.mediaUrl.replace("/video/upload/", "/video/upload/so_0,f_jpg/")
-                val lastDot = replaced.lastIndexOf('.')
-                if (lastDot > replaced.lastIndexOf('/')) "${replaced.substring(0, lastDot)}.jpg" else "$replaced.jpg"
-            }
-            else -> post.mediaUrl
+            explicitThumb.isNotBlank() -> explicitThumb
+            !isVideo -> post.resolvedMediaRef
+            else -> ""
         }
     }
+    val resolvedPosterModel = rememberResolvedMediaModel(posterUrl, defaultExt = "jpg")
 
     Surface(
         color = ObsidianSurface,
@@ -718,7 +715,7 @@ private fun ProfileMediaGridCard(
             .aspectRatio(0.75f)
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
-            .testTag("profile_media_card_${post.id}")
+            .testTag("profile_media_card_${post.resolvedPostId}")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -730,12 +727,14 @@ private fun ProfileMediaGridCard(
                         )
                     )
             )
-            AsyncImage(
-                model = posterUrl,
-                contentDescription = post.caption.ifBlank { "Uploaded creation" },
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (resolvedPosterModel != null) {
+                AsyncImage(
+                    model = resolvedPosterModel,
+                    contentDescription = post.caption.ifBlank { "Uploaded creation" },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -857,7 +856,7 @@ private fun ProfileMediaPreviewDialog(
     onDismiss: () -> Unit
 ) {
     var isMuted by remember { mutableStateOf(false) }
-    val isVideo = post.mediaType == "video" || post.isReel
+    val isVideo = post.resolvedMediaType == "video" || post.isReel
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -870,7 +869,7 @@ private fun ProfileMediaPreviewDialog(
         ) {
             if (isVideo) {
                 VesperVideoPlayer(
-                    videoUrl = post.mediaUrl,
+                    videoUrl = post.resolvedMediaRef,
                     isActive = true,
                     isMuted = isMuted,
                     onToggleMute = { isMuted = !isMuted },
@@ -879,8 +878,9 @@ private fun ProfileMediaPreviewDialog(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
+                val previewImageModel = rememberResolvedMediaModel(post.resolvedMediaRef, defaultExt = "jpg")
                 AsyncImage(
-                    model = post.mediaUrl,
+                    model = previewImageModel,
                     contentDescription = post.caption.ifBlank { "Creation preview" },
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()

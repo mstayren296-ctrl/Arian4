@@ -48,15 +48,20 @@ class VesperRepository(
         fullName: String,
         username: String,
         email: String,
-        avatarUrl: String = ""
+        avatarUrl: String = "",
+        profilePicFileId: String = ""
     ): Result<Unit> = try {
         val cleanUsername = username.trim().lowercase().replace(Regex("[^a-z0-9._]"), "")
             .ifBlank { "member_${uid.take(6)}" }
+        val resolvedPicId = profilePicFileId.ifBlank {
+            TelegramMediaRefs.extractFileId(avatarUrl).orEmpty()
+        }
         val payload = hashMapOf<String, Any>(
             "uid" to uid,
             "fullName" to fullName.trim().ifBlank { "Vesper Member" },
             "username" to cleanUsername,
             "email" to email.trim(),
+            "profile_pic_file_id" to resolvedPicId,
             "avatarUrl" to avatarUrl.trim(),
             "bio" to "",
             "createdAt" to FieldValue.serverTimestamp()
@@ -92,6 +97,7 @@ class VesperRepository(
                     "fullName" to fallbackFullName.ifBlank { "Vesper Member" },
                     "username" to baseUsername,
                     "email" to fallbackEmail,
+                    "profile_pic_file_id" to TelegramMediaRefs.extractFileId(fallbackAvatarUrl).orEmpty(),
                     "avatarUrl" to fallbackAvatarUrl,
                     "bio" to "",
                     "createdAt" to FieldValue.serverTimestamp()
@@ -110,7 +116,7 @@ class VesperRepository(
         fullName: String,
         username: String,
         bio: String,
-        avatarUrl: String?
+        profilePicFileId: String?
     ): Result<Unit> = try {
         val currentUid = requireUid()
         check(currentUid == uid) { "Cannot edit another user's profile." }
@@ -133,8 +139,9 @@ class VesperRepository(
             "bio" to bio.trim(),
             "email" to (auth.currentUser?.email.orEmpty())
         )
-        if (!avatarUrl.isNullOrBlank()) {
-            updates["avatarUrl"] = avatarUrl
+        if (!profilePicFileId.isNullOrBlank()) {
+            updates["profile_pic_file_id"] = profilePicFileId
+            updates["avatarUrl"] = TelegramMediaRefs.toStorageRef(profilePicFileId)
         }
         db.collection("users").document(uid).set(updates, SetOptions.merge()).await()
         Result.success(Unit)
@@ -148,6 +155,7 @@ class VesperRepository(
     fun observeActiveStories(): Flow<List<StoryItem>> =
         db.collection("stories")
             .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(30)
             .snapshots()
             .map { snapshot ->
                 val nowMillis = System.currentTimeMillis()
@@ -162,19 +170,21 @@ class VesperRepository(
 
     suspend fun publishStory(
         user: UserProfile,
-        mediaUrl: String,
+        telegramMediaFileId: String,
         mediaType: String,
         caption: String
     ): Result<Unit> = try {
         val uid = requireUid()
         val nowMillis = System.currentTimeMillis()
         val expiresAt = Timestamp(Date(nowMillis + 24L * 60L * 60L * 1000L))
+        val storageRef = TelegramMediaRefs.toStorageRef(telegramMediaFileId)
         val payload = hashMapOf<String, Any>(
             "userId" to uid,
             "username" to user.username.ifBlank { "member" },
             "userFullName" to user.fullName.ifBlank { "Vesper Member" },
-            "userAvatarUrl" to user.avatarUrl,
-            "mediaUrl" to mediaUrl,
+            "userAvatarUrl" to user.resolvedAvatarRef,
+            "telegram_media_file_id" to telegramMediaFileId,
+            "mediaUrl" to storageRef,
             "mediaType" to mediaType,
             "caption" to caption.trim(),
             "expiresAt" to expiresAt,
@@ -203,16 +213,38 @@ class VesperRepository(
         Result.failure(e)
     }
 
-    fun observePosts(): Flow<List<PostItem>> =
-        db.collection("posts")
+    /**
+     * Paginates feed posts cleanly in batches of 5 using Firestore cursors.
+     */
+    suspend fun fetchPostsPage(
+        pageSize: Int = FEED_PAGE_SIZE,
+        startAfterDoc: DocumentSnapshot? = null
+    ): Result<PagedPostsResult> = try {
+        var query = db.collection("posts")
             .orderBy("createdAt", Query.Direction.DESCENDING)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    PostItem::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
+            .limit(pageSize.toLong())
+        if (startAfterDoc != null) {
+            query = query.startAfter(startAfterDoc)
+        }
+        val snapshot = query.get().await()
+        val posts = snapshot.toObjects(
+            PostItem::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+        )
+        val lastDoc = snapshot.documents.lastOrNull()
+        Result.success(
+            PagedPostsResult(
+                posts = posts,
+                lastVisibleSnapshot = lastDoc,
+                hasMore = snapshot.documents.size >= pageSize
+            )
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "posts")
+        Result.failure(e)
+    }
 
     fun observeUserPosts(userId: String): Flow<List<PostItem>> =
         db.collection("posts")
@@ -227,28 +259,60 @@ class VesperRepository(
 
     suspend fun publishPost(
         user: UserProfile,
-        mediaUrl: String,
+        telegramMediaFileId: String,
+        telegramThumbFileId: String,
+        telegramCommentMessageId: Long,
         mediaType: String,
         isReel: Boolean,
         caption: String
-    ): Result<Unit> = try {
+    ): Result<PostItem> = try {
         val uid = requireUid()
+        val docRef = db.collection("posts").document()
+        val storageRef = TelegramMediaRefs.toStorageRef(telegramMediaFileId)
         val payload = hashMapOf<String, Any>(
+            "post_id" to docRef.id,
             "userId" to uid,
+            "author_id" to uid,
             "username" to user.username.ifBlank { "member" },
             "userFullName" to user.fullName.ifBlank { "Vesper Member" },
-            "userAvatarUrl" to user.avatarUrl,
-            "mediaUrl" to mediaUrl,
+            "userAvatarUrl" to user.resolvedAvatarRef,
+            "telegram_media_file_id" to telegramMediaFileId,
+            "telegram_thumb_file_id" to telegramThumbFileId,
+            "telegram_comment_message_id" to telegramCommentMessageId,
+            "mediaUrl" to storageRef,
             "mediaType" to mediaType,
+            "media_type" to mediaType,
             "reel" to isReel,
             "caption" to caption.trim(),
             "likedBy" to emptyList<String>(),
             "likesCount" to 0L,
             "commentsCount" to 0L,
+            "timestamp" to FieldValue.serverTimestamp(),
             "createdAt" to FieldValue.serverTimestamp()
         )
-        db.collection("posts").add(payload).await()
-        Result.success(Unit)
+        docRef.set(payload).await()
+        val createdSnap = docRef.get().await()
+        val createdPost = createdSnap.toObject(
+            PostItem::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+        ) ?: PostItem(
+            id = docRef.id,
+            postIdField = docRef.id,
+            userId = uid,
+            authorIdField = uid,
+            username = user.username.ifBlank { "member" },
+            userFullName = user.fullName.ifBlank { "Vesper Member" },
+            userAvatarUrl = user.resolvedAvatarRef,
+            telegramMediaFileId = telegramMediaFileId,
+            telegramThumbFileId = telegramThumbFileId,
+            telegramCommentMessageId = telegramCommentMessageId,
+            mediaUrl = storageRef,
+            mediaType = mediaType,
+            mediaTypeField = mediaType,
+            isReel = isReel,
+            caption = caption.trim()
+        )
+        Result.success(createdPost)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -256,11 +320,51 @@ class VesperRepository(
         Result.failure(e)
     }
 
+    suspend fun attachCommentThreadMessageId(postId: String, messageId: Long): Result<Unit> = try {
+        requireUid()
+        db.collection("posts").document(postId)
+            .update("telegram_comment_message_id", messageId)
+            .await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "posts/$postId")
+        Result.failure(e)
+    }
+
+    suspend fun incrementPostCommentCount(postId: String, exactCount: Long? = null): Result<Unit> = try {
+        requireUid()
+        val postRef = db.collection("posts").document(postId)
+        if (exactCount != null) {
+            postRef.update("commentsCount", exactCount).await()
+        } else {
+            postRef.update("commentsCount", FieldValue.increment(1L)).await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "posts/$postId")
+        Result.failure(e)
+    }
+
+    suspend fun getPostOnce(postId: String): PostItem? = try {
+        db.collection("posts").document(postId).get().await()
+            .toObject(PostItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.GET, "posts/$postId")
+        null
+    }
+
     suspend fun deletePost(postId: String): Result<Unit> = try {
         val uid = requireUid()
         val ref = db.collection("posts").document(postId)
         val snap = ref.get().await()
         val ownerId = snap.getString("userId").orEmpty()
+            .ifBlank { snap.getString("author_id").orEmpty() }
         check(ownerId == uid) { "You can only delete your own creations." }
         ref.delete().await()
         Result.success(Unit)
@@ -301,46 +405,6 @@ class VesperRepository(
         Result.failure(e)
     }
 
-    fun observeComments(postId: String): Flow<List<CommentItem>> =
-        db.collection("posts").document(postId)
-            .collection("comments")
-            .orderBy("createdAt", Query.Direction.ASCENDING)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    CommentItem::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
-
-    suspend fun addComment(postId: String, user: UserProfile, text: String): Result<Unit> = try {
-        val uid = requireUid()
-        val trimmed = text.trim()
-        require(trimmed.isNotEmpty()) { "Comment cannot be empty." }
-        val postRef = db.collection("posts").document(postId)
-        val commentRef = postRef.collection("comments").document()
-        val batch = db.batch()
-        batch.set(
-            commentRef,
-            hashMapOf<String, Any>(
-                "postId" to postId,
-                "userId" to uid,
-                "username" to user.username.ifBlank { "member" },
-                "userAvatarUrl" to user.avatarUrl,
-                "text" to trimmed,
-                "createdAt" to FieldValue.serverTimestamp()
-            )
-        )
-        batch.update(postRef, "commentsCount", FieldValue.increment(1L))
-        batch.commit().await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        handleFirestoreError(e, OperationType.WRITE, "posts/$postId/comments")
-        Result.failure(e)
-    }
-
     fun observeProducts(): Flow<List<ProductItem>> =
         db.collection("products")
             .orderBy("createdAt", Query.Direction.DESCENDING)
@@ -358,12 +422,14 @@ class VesperRepository(
         description: String,
         price: Double,
         category: String,
-        mediaUrl: String,
+        telegramMediaFileId: String,
+        telegramThumbFileId: String,
         mediaType: String
     ): Result<Unit> = try {
         val uid = requireUid()
         require(title.isNotBlank()) { "Product title is required." }
         require(price > 0.0) { "Price must be greater than zero." }
+        val storageRef = TelegramMediaRefs.toStorageRef(telegramMediaFileId)
         val payload = hashMapOf<String, Any>(
             "sellerId" to uid,
             "sellerUsername" to user.username.ifBlank { "atelier" },
@@ -371,7 +437,9 @@ class VesperRepository(
             "description" to description.trim(),
             "price" to price,
             "category" to category.trim().ifBlank { "Atelier" },
-            "mediaUrl" to mediaUrl,
+            "telegram_media_file_id" to telegramMediaFileId,
+            "telegram_thumb_file_id" to telegramThumbFileId,
+            "mediaUrl" to storageRef,
             "mediaType" to mediaType,
             "createdAt" to FieldValue.serverTimestamp()
         )
@@ -412,7 +480,7 @@ class VesperRepository(
                 "title" to entry.product.title,
                 "price" to entry.product.price,
                 "quantity" to entry.quantity,
-                "mediaUrl" to entry.product.mediaUrl
+                "mediaUrl" to entry.product.resolvedMediaRef
             )
         }
         val orderRef = db.collection("orders").document()
@@ -509,7 +577,7 @@ class VesperRepository(
                 "senderId" to uid,
                 "senderName" to user.fullName.ifBlank { user.username },
                 "senderUsername" to user.username.ifBlank { "member" },
-                "senderAvatarUrl" to user.avatarUrl,
+                "senderAvatarUrl" to user.resolvedAvatarRef,
                 "text" to cleanText,
                 "audioUrl" to audioUrl,
                 "audioDurationSec" to audioDurationSec,
@@ -535,5 +603,9 @@ class VesperRepository(
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.WRITE, "groups/$groupId/messages")
         Result.failure(e)
+    }
+
+    companion object {
+        const val FEED_PAGE_SIZE = 5
     }
 }

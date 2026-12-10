@@ -82,6 +82,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.data.GroupMessage
 import com.example.data.GroupRoom
+import com.example.data.TelegramMediaCache
 import com.example.data.UiState
 import com.example.data.VoiceParticipant
 import com.example.ui.components.AnimatedVoiceOrb
@@ -852,28 +853,46 @@ private fun VoiceNoteInlinePlayer(
 ) {
     val context = LocalContext.current
     var isPlaying by remember { mutableStateOf(false) }
+    var resolvedAudioUri by remember(audioUrl) { mutableStateOf<String?>(null) }
 
-    val player = remember(audioUrl) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(audioUrl))
-            prepare()
+    LaunchedEffect(audioUrl) {
+        resolvedAudioUri = TelegramMediaCache.getInstance(context)
+            .resolveVoicePlaybackUri(audioUrl)
+            .getOrNull()
+    }
+
+    val activeAudioUri = resolvedAudioUri
+    val player = remember(activeAudioUri) {
+        if (activeAudioUri.isNullOrBlank()) {
+            null
+        } else {
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(activeAudioUri))
+                prepare()
+            }
         }
     }
 
     DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
-                    isPlaying = false
-                    player.seekTo(0)
-                    player.pause()
+        val p = player
+        if (p == null) {
+            onDispose { }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) {
+                        isPlaying = false
+                        p.seekTo(0)
+                        p.pause()
+                    }
                 }
             }
-        }
-        player.addListener(listener)
-        onDispose {
-            player.removeListener(listener)
-            player.release()
+            p.addListener(listener)
+            onDispose {
+                p.removeListener(listener)
+                p.stop()
+                p.release()
+            }
         }
     }
 
@@ -883,12 +902,13 @@ private fun VoiceNoteInlinePlayer(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .background(ObsidianVoid.copy(alpha = 0.5f))
-            .clickable {
+            .clickable(enabled = player != null) {
+                val p = player ?: return@clickable
                 if (isPlaying) {
-                    player.pause()
+                    p.pause()
                     isPlaying = false
                 } else {
-                    player.play()
+                    p.play()
                     isPlaying = true
                 }
             }

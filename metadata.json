@@ -1,6 +1,6 @@
 {
   "name": "Vesper",
-  "description": "Luxury dark-mode social video, 24h stories, and curated commerce app powered by Firebase and Cloudinary.",
+  "description": "Luxury dark-mode social video, 24h stories, voice lounge, and curated commerce app powered by Firebase Auth/Firestore index and Telegram Channel media storage.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

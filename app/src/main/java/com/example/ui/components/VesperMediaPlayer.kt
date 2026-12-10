@@ -47,13 +47,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.R
+import com.example.data.ResolvedVideoPlaybackSource
+import com.example.data.TelegramMediaCache
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.IvoryText
@@ -74,30 +74,56 @@ fun VesperVideoPlayer(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val mediaCache = remember(context) { TelegramMediaCache.getInstance(context) }
+
     var isManuallyPaused by remember(videoUrl) { mutableStateOf(false) }
     var isBuffering by remember(videoUrl) { mutableStateOf(true) }
     var playerError by remember(videoUrl) { mutableStateOf<String?>(null) }
+    var resolvedSource by remember(videoUrl) { mutableStateOf<ResolvedVideoPlaybackSource?>(null) }
 
-    val exoPlayer = remember(videoUrl) {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
-        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
-
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .build()
-            .apply {
-                setMediaItem(MediaItem.fromUri(videoUrl))
-                repeatMode = Player.REPEAT_MODE_ONE
-                volume = if (isMuted) 0f else 1f
-                prepare()
+    LaunchedEffect(videoUrl) {
+        isBuffering = true
+        playerError = null
+        resolvedSource = null
+        mediaCache.resolveVideoSource(videoUrl)
+            .onSuccess { source ->
+                resolvedSource = source
+            }
+            .onFailure { err ->
+                isBuffering = false
+                playerError = err.localizedMessage ?: "Unable to resolve Telegram video stream."
             }
     }
 
+    val activeSource = resolvedSource
+    val exoPlayer = remember(activeSource) {
+        if (activeSource == null) {
+            null
+        } else {
+            val mediaItem = MediaItem.Builder()
+                .setUri(activeSource.playbackUri)
+                .apply {
+                    if (!activeSource.cacheKey.isNullOrBlank()) {
+                        setCustomCacheKey(activeSource.cacheKey)
+                    }
+                }
+                .build()
+
+            ExoPlayer.Builder(context)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(mediaCache.videoCacheDataSourceFactory))
+                .build()
+                .apply {
+                    setMediaItem(mediaItem)
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    volume = if (isMuted) 0f else 1f
+                    prepare()
+                }
+        }
+    }
+
     LaunchedEffect(exoPlayer) {
-        exoPlayer.addListener(object : Player.Listener {
+        val player = exoPlayer ?: return@LaunchedEffect
+        player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
@@ -112,20 +138,21 @@ fun VesperVideoPlayer(
         })
     }
 
-    LaunchedEffect(isMuted) {
-        exoPlayer.volume = if (isMuted) 0f else 1f
+    LaunchedEffect(exoPlayer, isMuted) {
+        exoPlayer?.volume = if (isMuted) 0f else 1f
     }
 
-    LaunchedEffect(isActive, isManuallyPaused) {
-        exoPlayer.playWhenReady = isActive && !isManuallyPaused
+    LaunchedEffect(exoPlayer, isActive, isManuallyPaused) {
+        exoPlayer?.playWhenReady = isActive && !isManuallyPaused
     }
 
     DisposableEffect(lifecycleOwner, exoPlayer) {
+        val player = exoPlayer
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
+                Lifecycle.Event.ON_PAUSE -> player?.pause()
                 Lifecycle.Event.ON_RESUME -> {
-                    if (isActive && !isManuallyPaused) exoPlayer.play()
+                    if (isActive && !isManuallyPaused) player?.play()
                 }
                 else -> Unit
             }
@@ -133,41 +160,44 @@ fun VesperVideoPlayer(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            exoPlayer.release()
+            player?.stop()
+            player?.release()
         }
     }
 
     Box(modifier = modifier.background(ObsidianVoid)) {
-        AndroidView(
-            factory = { ctx ->
-                val view = LayoutInflater.from(ctx)
-                    .inflate(R.layout.vesper_player_view, null, false) as PlayerView
-                view.apply {
-                    player = exoPlayer
-                    useController = false
-                    resizeMode = if (cropToFill) {
+        if (exoPlayer != null) {
+            AndroidView(
+                factory = { ctx ->
+                    val view = LayoutInflater.from(ctx)
+                        .inflate(R.layout.vesper_player_view, null, false) as PlayerView
+                    view.apply {
+                        player = exoPlayer
+                        useController = false
+                        resizeMode = if (cropToFill) {
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        } else {
+                            AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                update = { playerView ->
+                    if (playerView.player !== exoPlayer) {
+                        playerView.player = exoPlayer
+                    }
+                    playerView.resizeMode = if (cropToFill) {
                         AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     } else {
                         AspectRatioFrameLayout.RESIZE_MODE_FIT
                     }
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                }
-            },
-            update = { playerView ->
-                if (playerView.player !== exoPlayer) {
-                    playerView.player = exoPlayer
-                }
-                playerView.resizeMode = if (cropToFill) {
-                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                } else {
-                    AspectRatioFrameLayout.RESIZE_MODE_FIT
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         if (isBuffering && playerError == null) {
             CircularProgressIndicator(

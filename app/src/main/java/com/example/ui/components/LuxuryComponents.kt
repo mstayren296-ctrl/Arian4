@@ -75,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.rememberResolvedMediaModel
 import com.example.ui.theme.AmberGlow
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldBright
@@ -432,6 +433,7 @@ fun VesperAvatar(
         }
 
         val innerPadding = if (hasActiveStoryRing) 4.dp else 0.dp
+        val resolvedAvatarModel = rememberResolvedMediaModel(avatarUrl, defaultExt = "jpg")
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -445,9 +447,9 @@ fun VesperAvatar(
                 .border(1.dp, GlassBorder, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            if (avatarUrl.isNotBlank()) {
+            if (resolvedAvatarModel != null) {
                 AsyncImage(
-                    model = avatarUrl,
+                    model = resolvedAvatarModel,
                     contentDescription = "$fallbackName avatar",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

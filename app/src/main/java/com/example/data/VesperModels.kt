@@ -3,6 +3,7 @@ package com.example.data
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
@@ -15,10 +16,16 @@ data class UserProfile(
     val fullName: String = "",
     val username: String = "",
     val email: String = "",
+    @get:PropertyName("profile_pic_file_id")
+    @PropertyName("profile_pic_file_id")
+    val profilePicFileId: String = "",
     val avatarUrl: String = "",
     val bio: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    val resolvedAvatarRef: String
+        get() = profilePicFileId.ifBlank { avatarUrl }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -28,24 +35,48 @@ data class StoryItem(
     val username: String = "",
     val userFullName: String = "",
     val userAvatarUrl: String = "",
+    @get:PropertyName("telegram_media_file_id")
+    @PropertyName("telegram_media_file_id")
+    val telegramMediaFileId: String = "",
     val mediaUrl: String = "",
     val mediaType: String = "image",
     val caption: String = "",
     val expiresAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     val viewerIds: List<String> = emptyList()
-)
+) {
+    val resolvedMediaRef: String
+        get() = telegramMediaFileId.ifBlank { mediaUrl }
+}
 
 @Keep
 @IgnoreExtraProperties
 data class PostItem(
     @DocumentId val id: String = "",
+    @get:PropertyName("post_id")
+    @PropertyName("post_id")
+    val postIdField: String = "",
     val userId: String = "",
+    @get:PropertyName("author_id")
+    @PropertyName("author_id")
+    val authorIdField: String = "",
     val username: String = "",
     val userFullName: String = "",
     val userAvatarUrl: String = "",
+    @get:PropertyName("telegram_media_file_id")
+    @PropertyName("telegram_media_file_id")
+    val telegramMediaFileId: String = "",
+    @get:PropertyName("telegram_thumb_file_id")
+    @PropertyName("telegram_thumb_file_id")
+    val telegramThumbFileId: String = "",
+    @get:PropertyName("telegram_comment_message_id")
+    @PropertyName("telegram_comment_message_id")
+    val telegramCommentMessageId: Long = 0L,
     val mediaUrl: String = "",
     val mediaType: String = "video",
+    @get:PropertyName("media_type")
+    @PropertyName("media_type")
+    val mediaTypeField: String = "",
     @get:PropertyName("reel")
     @PropertyName("reel")
     val isReel: Boolean = false,
@@ -53,7 +84,31 @@ data class PostItem(
     val likedBy: List<String> = emptyList(),
     val likesCount: Long = 0L,
     val commentsCount: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val timestamp: Timestamp? = null
+) {
+    val resolvedPostId: String
+        get() = id.ifBlank { postIdField }
+
+    val resolvedAuthorId: String
+        get() = authorIdField.ifBlank { userId }
+
+    val resolvedMediaRef: String
+        get() = telegramMediaFileId.ifBlank { mediaUrl }
+
+    val resolvedMediaType: String
+        get() = mediaTypeField.ifBlank { mediaType }.ifBlank { "video" }
+
+    val resolvedThumbRef: String
+        get() = telegramThumbFileId.ifBlank {
+            if (resolvedMediaType == "image") resolvedMediaRef else ""
+        }
+}
+
+data class PagedPostsResult(
+    val posts: List<PostItem>,
+    val lastVisibleSnapshot: DocumentSnapshot?,
+    val hasMore: Boolean
 )
 
 @Keep
@@ -65,6 +120,7 @@ data class CommentItem(
     val username: String = "",
     val userAvatarUrl: String = "",
     val text: String = "",
+    val createdAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -78,10 +134,24 @@ data class ProductItem(
     val description: String = "",
     val price: Double = 0.0,
     val category: String = "Atelier",
+    @get:PropertyName("telegram_media_file_id")
+    @PropertyName("telegram_media_file_id")
+    val telegramMediaFileId: String = "",
+    @get:PropertyName("telegram_thumb_file_id")
+    @PropertyName("telegram_thumb_file_id")
+    val telegramThumbFileId: String = "",
     val mediaUrl: String = "",
     val mediaType: String = "image",
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    val resolvedMediaRef: String
+        get() = telegramMediaFileId.ifBlank { mediaUrl }
+
+    val resolvedThumbRef: String
+        get() = telegramThumbFileId.ifBlank {
+            if (mediaType == "image") resolvedMediaRef else ""
+        }
+}
 
 data class CartEntry(
     val product: ProductItem,
