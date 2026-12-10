@@ -569,60 +569,63 @@ class TelegramStorageService(context: Context) {
             .post(bodyBuilder.build())
             .build()
 
-        client.newCall(request).execute().use { response ->
-            val rawBody = response.body?.string().orEmpty()
-            val json = runCatching { JSONObject(rawBody) }.getOrNull()
-            if (!response.isSuccessful || json?.optBoolean("ok") != true) {
-                val desc = json?.optString("description")?.takeIf { it.isNotBlank() }
-                    ?: "Telegram upload failed (HTTP ${response.code})."
-                return Result.failure(IllegalStateException(desc))
-            }
-
-            val resultObj = json.optJSONObject("result")
-                ?: return Result.failure(IllegalStateException("Telegram response missing result."))
-            val messageId = resultObj.optLong("message_id", 0L)
-
-            val (fileId, thumbFileId, resourceType) = when {
-                isAudio -> {
-                    val fid = resultObj.optJSONObject("audio")?.optString("file_id").orEmpty()
-                        .ifBlank { resultObj.optJSONObject("voice")?.optString("file_id").orEmpty() }
-                        .ifBlank { resultObj.optJSONObject("document")?.optString("file_id").orEmpty() }
-                    Triple(fid, "", "audio")
+        return runCatching {
+            client.newCall(request).execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(rawBody) }.getOrNull()
+                if (!response.isSuccessful || json?.optBoolean("ok") != true) {
+                    val desc = json?.optString("description")?.takeIf { it.isNotBlank() }
+                        ?: "Telegram upload failed (HTTP ${response.code})."
+                    throw IllegalStateException(desc)
                 }
-                isVideo -> {
-                    val videoObj = resultObj.optJSONObject("video")
-                    val fid = videoObj?.optString("file_id").orEmpty()
-                        .ifBlank { resultObj.optJSONObject("animation")?.optString("file_id").orEmpty() }
-                        .ifBlank { resultObj.optJSONObject("document")?.optString("file_id").orEmpty() }
-                    val thumb = videoObj?.optJSONObject("thumbnail")?.optString("file_id").orEmpty()
-                        .ifBlank { videoObj?.optJSONObject("thumb")?.optString("file_id").orEmpty() }
-                    Triple(fid, thumb, "video")
-                }
-                else -> {
-                    val photos = resultObj.optJSONArray("photo")
-                    val fid = if (photos != null && photos.length() > 0) {
-                        photos.optJSONObject(photos.length() - 1)?.optString("file_id").orEmpty()
-                    } else {
-                        resultObj.optJSONObject("document")?.optString("file_id").orEmpty()
+
+                val resultObj = json.optJSONObject("result")
+                    ?: throw IllegalStateException("Telegram response missing result.")
+                val messageId = resultObj.optLong("message_id", 0L)
+
+                val (fileId, thumbFileId, resourceType) = when {
+                    isAudio -> {
+                        val fid = resultObj.optJSONObject("audio")?.optString("file_id").orEmpty()
+                            .ifBlank { resultObj.optJSONObject("voice")?.optString("file_id").orEmpty() }
+                            .ifBlank { resultObj.optJSONObject("document")?.optString("file_id").orEmpty() }
+                        Triple(fid, "", "audio")
                     }
-                    Triple(fid, fid, "image")
+                    isVideo -> {
+                        val videoObj = resultObj.optJSONObject("video")
+                        val fid = videoObj?.optString("file_id").orEmpty()
+                            .ifBlank { resultObj.optJSONObject("animation")?.optString("file_id").orEmpty() }
+                            .ifBlank { resultObj.optJSONObject("document")?.optString("file_id").orEmpty() }
+                        val thumb = videoObj?.optJSONObject("thumbnail")?.optString("file_id").orEmpty()
+                            .ifBlank { videoObj?.optJSONObject("thumb")?.optString("file_id").orEmpty() }
+                        Triple(fid, thumb, "video")
+                    }
+                    else -> {
+                        val photos = resultObj.optJSONArray("photo")
+                        val fid = if (photos != null && photos.length() > 0) {
+                            photos.optJSONObject(photos.length() - 1)?.optString("file_id").orEmpty()
+                        } else {
+                            resultObj.optJSONObject("document")?.optString("file_id").orEmpty()
+                        }
+                        Triple(fid, fid, "image")
+                    }
                 }
-            }
 
-            if (fileId.isBlank()) {
-                return Result.failure(IllegalStateException("Telegram upload succeeded without a file_id."))
-            }
+                if (fileId.isBlank()) {
+                    throw IllegalStateException("Telegram upload succeeded without a file_id.")
+                }
 
-            onProgress(1f)
-            return Result.success(
+                onProgress(1f)
                 TelegramMediaUploadResult(
                     fileId = fileId,
                     thumbnailFileId = thumbFileId,
                     resourceType = resourceType,
                     messageId = messageId
                 )
-            )
-        }
+            }
+        }.fold(
+            onSuccess = { Result.success(it) },
+            onFailure = { Result.failure(it) }
+        )
     }
 
     suspend fun resolveFreshFileUrl(fileId: String): Result<String> = withContext(Dispatchers.IO) {
