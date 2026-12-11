@@ -598,6 +598,27 @@ class VesperRepository(
             "createdAt" to FieldValue.serverTimestamp()
         )
         docRef.set(payload).await()
+        runCatching {
+            val rtdbRef = FirebaseBootstrap.rtdb.getReference("posts").push()
+            val rtdbPayload = mapOf<String, Any>(
+                "postId" to docRef.id,
+                "title" to cleanTitle,
+                "caption" to cleanCaption,
+                "userId" to uid,
+                "author_id" to uid,
+                "username" to user.username.ifBlank { "member" },
+                "userFullName" to user.fullName.ifBlank { "Vesper Member" },
+                "userAvatarUrl" to user.resolvedAvatarRef,
+                "telegramMediaFileId" to telegramMediaFileId,
+                "telegramThumbFileId" to telegramThumbFileId,
+                "telegramMessageId" to telegramCommentMessageId,
+                "mediaUrl" to storageRef,
+                "mediaType" to mediaType,
+                "reel" to isReel,
+                "timestamp" to System.currentTimeMillis()
+            )
+            rtdbRef.setValue(rtdbPayload)
+        }
         val createdPost = PostItem(
             id = docRef.id,
             postIdField = docRef.id,
