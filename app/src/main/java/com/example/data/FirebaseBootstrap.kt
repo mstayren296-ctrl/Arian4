@@ -13,8 +13,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object FirebaseBootstrap {
-    private const val API_KEY = "AIzaSyAE6NxnQs3FASmD0RHUwX3b1PR8eIjumVM"
-    private const val APPLICATION_ID = "1:1099409620500:web:6b4d900c98b6f2ec68b101"
+    private const val API_KEY = "AIzaSyDCwxBa7PcFVNDW9y4ZLh4RP_mOOCzvwnQ"
+    private const val APPLICATION_ID = "1:1099409620500:android:4f3f41bf73210d6868b101"
     private const val PROJECT_ID = "social-b467d"
     private const val DATABASE_URL = "https://social-b467d-default-rtdb.firebaseio.com"
     private const val STORAGE_BUCKET = "social-b467d.firebasestorage.app"
