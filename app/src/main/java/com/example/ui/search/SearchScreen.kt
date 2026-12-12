@@ -28,18 +28,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.PersonSearch
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,11 +67,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -74,17 +87,19 @@ import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.formatYouTubeCount
 import com.example.data.rememberResolvedMediaModel
+import com.example.ui.components.FeedSkeletonList
 import com.example.ui.components.ShortsSortOrder
 import com.example.ui.components.VesperAvatar
 import com.example.ui.components.YouTubeCommunityPostCard
-import com.example.ui.components.YouTubeEmptyChannelState
 import com.example.ui.components.YouTubeShortGridTile
 import com.example.ui.components.YouTubeSubChipsRow
 import com.example.ui.components.YouTubeVideoRow
 import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.RubyError
 import com.example.ui.theme.YoutubeRed
@@ -97,6 +112,7 @@ fun SearchScreen(
     creatorsState: UiState<List<UserProfile>>,
     currentUserId: String,
     followingUserIds: Set<String>,
+    blockedUserIds: Set<String> = emptySet(),
     onToggleFollow: (String) -> Unit,
     onSelectVideo: (PostItem) -> Unit,
     onSelectCreator: (UserProfile) -> Unit,
@@ -107,6 +123,12 @@ fun SearchScreen(
     var query by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf(SearchTab.ALL) }
     var voiceError by remember { mutableStateOf<String?>(null) }
+    val focusManager = LocalFocusManager.current
+    val searchFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        runCatching { searchFocusRequester.requestFocus() }
+    }
 
     val voiceSearchLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -138,15 +160,17 @@ fun SearchScreen(
     }
 
     val allPosts = (postsState as? UiState.Success)?.data.orEmpty()
-        .filter { it.isVisibleTo(currentUserId) }
+        .filter { it.isVisibleTo(currentUserId) && !blockedUserIds.contains(it.resolvedAuthorId) }
     val allCreators = (creatorsState as? UiState.Success)?.data.orEmpty()
+        .filter { !blockedUserIds.contains(it.resolvedUid) }
 
     val cleanQuery = query.trim().lowercase()
-    val matchedPosts = remember(allPosts, cleanQuery, currentUserId) {
+    val hasActiveQuery = cleanQuery.isNotBlank()
+
+    // Strictly show results only after the user types or speaks a search query (never pre-dump all users/videos).
+    val matchedPosts = remember(allPosts, cleanQuery) {
         if (cleanQuery.isBlank()) {
-            allPosts
-                .sortedByDescending { it.resolvedAuthorId != currentUserId }
-                .take(35)
+            emptyList()
         } else {
             allPosts.filter { p ->
                 p.resolvedTitle.lowercase().contains(cleanQuery) ||
@@ -158,11 +182,9 @@ fun SearchScreen(
         }
     }
 
-    val matchedCreators = remember(allCreators, cleanQuery, currentUserId) {
+    val matchedCreators = remember(allCreators, cleanQuery) {
         if (cleanQuery.isBlank()) {
-            allCreators
-                .filter { it.resolvedUid.isNotBlank() && it.resolvedUid != currentUserId }
-                .take(30)
+            emptyList()
         } else {
             allCreators.filter { u ->
                 u.fullName.lowercase().contains(cleanQuery) ||
@@ -228,6 +250,8 @@ fun SearchScreen(
                         }
                     }
                 },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = IvoryText,
@@ -240,6 +264,7 @@ fun SearchScreen(
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 8.dp)
+                    .focusRequester(searchFocusRequester)
                     .testTag("search_query_input")
             )
         }
@@ -253,145 +278,191 @@ fun SearchScreen(
             )
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf(
-                SearchTab.ALL to "All",
-                SearchTab.VIDEOS to "Videos (${matchedPosts.size})",
-                SearchTab.CHANNELS to "Channels (${matchedCreators.size})"
-            ).forEach { (tab, label) ->
-                val active = selectedTab == tab
-                Surface(
-                    color = if (active) IvoryText else ObsidianElevated,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier
-                        .height(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { selectedTab = tab }
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 11.dp)) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (active) ObsidianVoid else IvoryText
-                        )
+        if (hasActiveQuery) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    SearchTab.ALL to "All",
+                    SearchTab.VIDEOS to "Videos (${matchedPosts.size})",
+                    SearchTab.CHANNELS to "Channels (${matchedCreators.size})"
+                ).forEach { (tab, label) ->
+                    val active = selectedTab == tab
+                    Surface(
+                        color = if (active) IvoryText else ObsidianElevated,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { selectedTab = tab }
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (active) ObsidianVoid else IvoryText
+                            )
+                        }
                     }
                 }
             }
         }
 
-        HorizontalDivider(color = GlassBorder, modifier = Modifier.padding(top = 6.dp))
+        HorizontalDivider(color = GlassBorder, thickness = 0.6.dp, modifier = Modifier.padding(top = 6.dp))
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (selectedTab != SearchTab.VIDEOS && matchedCreators.isNotEmpty()) {
-                item(key = "search_creators_header") {
+        if (!hasActiveQuery) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = ObsidianElevated,
+                        border = BorderStroke(0.8.dp, GlassBorder),
+                        modifier = Modifier.size(64.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = MutedSilver,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
                     Text(
-                        text = "Creators & Channels",
+                        text = "Search Vesper",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = IvoryText
                     )
+                    Text(
+                        text = "Type a keyword or tap the mic to search videos, Shorts, or channels.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSilver,
+                        textAlign = TextAlign.Center
+                    )
                 }
-                items(matchedCreators, key = { "creator_${it.resolvedUid}" }) { creator ->
-                    val isSelf = creator.resolvedUid == currentUserId
-                    val isSub = followingUserIds.contains(creator.resolvedUid)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ObsidianElevated)
-                            .clickable { onSelectCreator(creator) }
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        VesperAvatar(
-                            avatarUrl = creator.resolvedAvatarRef,
-                            fallbackName = creator.fullName.ifBlank { creator.username },
-                            size = 42.dp
+            }
+        } else {
+            val showCreatorsSection = selectedTab != SearchTab.VIDEOS && matchedCreators.isNotEmpty()
+            val showVideosSection = selectedTab != SearchTab.CHANNELS && matchedPosts.isNotEmpty()
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (showCreatorsSection) {
+                    item(key = "search_creators_header") {
+                        Text(
+                            text = "Channels",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = IvoryText
                         )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = creator.fullName.ifBlank { creator.username },
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = IvoryText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                    }
+                    items(matchedCreators, key = { "creator_${it.resolvedUid}" }) { creator ->
+                        val isSelf = creator.resolvedUid == currentUserId
+                        val isSub = followingUserIds.contains(creator.resolvedUid)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ObsidianElevated)
+                                .clickable { onSelectCreator(creator) }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            VesperAvatar(
+                                avatarUrl = creator.resolvedAvatarRef,
+                                fallbackName = creator.fullName.ifBlank { creator.username },
+                                size = 42.dp
                             )
-                            Text(
-                                text = "@${creator.username} • ${formatYouTubeCount(creator.resolvedFollowersCount)} followers",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MutedSilver,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (!isSelf) {
-                            Surface(
-                                color = if (isSub) ObsidianVoid else IvoryText,
-                                shape = RoundedCornerShape(16.dp),
-                                border = if (isSub) BorderStroke(1.dp, GlassBorder) else null,
-                                modifier = Modifier
-                                    .height(30.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onToggleFollow(creator.resolvedUid) }
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 11.dp)) {
-                                    Text(
-                                        text = if (isSub) "Subscribed" else "Subscribe",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isSub) IvoryText else ObsidianVoid
-                                    )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = creator.fullName.ifBlank { creator.username },
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = IvoryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "@${creator.username} • ${formatYouTubeCount(creator.resolvedFollowersCount)} followers",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MutedSilver,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!isSelf) {
+                                Surface(
+                                    color = if (isSub) ObsidianVoid else IvoryText,
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = if (isSub) BorderStroke(1.dp, GlassBorder) else null,
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { onToggleFollow(creator.resolvedUid) }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                        Text(
+                                            text = if (isSub) "Following" else "Follow",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isSub) IvoryText else ObsidianVoid
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            if (selectedTab != SearchTab.CHANNELS && matchedPosts.isNotEmpty()) {
-                item(key = "search_videos_header") {
-                    Text(
-                        text = "Videos & Shorts",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = IvoryText
-                    )
-                }
-                items(matchedPosts, key = { "video_${it.resolvedPostId}" }) { post ->
-                    SearchVideoResultRow(
-                        post = post,
-                        onClick = { onSelectVideo(post) }
-                    )
-                }
-            }
-
-            if (matchedPosts.isEmpty() && matchedCreators.isEmpty()) {
-                item(key = "search_empty") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.PersonSearch,
-                            contentDescription = null,
-                            tint = MutedSilver,
-                            modifier = Modifier.size(44.dp)
-                        )
-                        Spacer(Modifier.height(10.dp))
+                if (showVideosSection) {
+                    item(key = "search_videos_header") {
                         Text(
-                            text = if (query.isBlank()) "No videos or channels found yet." else "No videos or creators matched \"$query\"",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSilver
+                            text = "Videos & Shorts",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = IvoryText
                         )
+                    }
+                    items(matchedPosts, key = { "video_${it.resolvedPostId}" }) { post ->
+                        SearchVideoResultRow(
+                            post = post,
+                            onClick = { onSelectVideo(post) }
+                        )
+                    }
+                }
+
+                if (!showCreatorsSection && !showVideosSection) {
+                    item(key = "search_empty") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PersonSearch,
+                                contentDescription = null,
+                                tint = MutedSilver,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = "No results matched \"${query.trim()}\"",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MutedSilver
+                            )
+                        }
                     }
                 }
             }
@@ -401,8 +472,9 @@ fun SearchScreen(
 
 private enum class ChannelTab(val label: String) {
     HOME("Home"),
+    SHORTS("Shorts"),
     VIDEOS("Videos"),
-    SHORTS("Shorts")
+    POSTS("Posts")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -421,6 +493,8 @@ fun CreatorChannelDialog(
     onLikePost: (PostItem) -> Unit = {},
     onDislikePost: (PostItem) -> Unit = {},
     onOpenComments: (PostItem) -> Unit = {},
+    onReportPost: (PostItem) -> Unit = {},
+    onBlockCreator: (UserProfile) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val isSelf = creator.resolvedUid == currentUserId
@@ -429,6 +503,7 @@ fun CreatorChannelDialog(
     var followModalTitle by remember { mutableStateOf<String?>(null) }
     var followModalIds by remember { mutableStateOf<List<String>>(emptyList()) }
     var bioExpanded by remember { mutableStateOf(false) }
+    var channelMenuOpen by remember { mutableStateOf(false) }
 
     val allChannelPosts = (postsState as? UiState.Success)?.data.orEmpty()
         .filter { it.isVisibleTo(currentUserId) }
@@ -457,26 +532,23 @@ fun CreatorChannelDialog(
                 .navigationBarsPadding()
         ) {
             PullToRefreshBox(
-                isRefreshing = isRefreshing,
+                isRefreshing = isRefreshing && postsState !is UiState.Loading,
                 onRefresh = onRefreshChannel,
                 modifier = Modifier.fillMaxSize()
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    contentPadding = PaddingValues(bottom = 28.dp)
                 ) {
                     item(key = "channel_banner_header") {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             val bannerModel = rememberResolvedMediaModel(creator.resolvedBannerRef, defaultExt = "jpg")
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(132.dp)
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .height(176.dp)
                                     .background(
                                         Brush.linearGradient(
                                             listOf(Color(0xFF1E1E24), Color(0xFF420D18), Color(0xFF141418))
@@ -491,13 +563,24 @@ fun CreatorChannelDialog(
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(72.dp)
+                                        .align(Alignment.BottomCenter)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f))
+                                            )
+                                        )
+                                )
                                 Surface(
                                     color = Color.Black.copy(alpha = 0.56f),
                                     shape = androidx.compose.foundation.shape.CircleShape,
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
-                                        .padding(10.dp)
-                                        .size(34.dp)
+                                        .padding(12.dp)
+                                        .size(38.dp)
                                         .clip(androidx.compose.foundation.shape.CircleShape)
                                         .clickable(onClick = onDismiss)
                                 ) {
@@ -506,124 +589,178 @@ fun CreatorChannelDialog(
                                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                             contentDescription = "Close channel",
                                             tint = Color.White,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 }
-                            }
-                            Spacer(Modifier.height(14.dp))
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                                if (!isSelf && creator.resolvedUid.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(12.dp)
+                                    ) {
+                                        Surface(
+                                            color = Color.Black.copy(alpha = 0.56f),
+                                            shape = androidx.compose.foundation.shape.CircleShape,
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                                .clickable { channelMenuOpen = true }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.MoreVert,
+                                                    contentDescription = "Channel options",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+                                        }
+                                        DropdownMenu(
+                                            expanded = channelMenuOpen,
+                                            onDismissRequest = { channelMenuOpen = false },
+                                            containerColor = ObsidianSurface
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Block @${creator.username}", color = RubyError) },
+                                                leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = RubyError) },
+                                                onClick = {
+                                                    channelMenuOpen = false
+                                                    onBlockCreator(creator)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
                             ) {
-                                VesperAvatar(
-                                    avatarUrl = creator.resolvedAvatarRef,
-                                    fallbackName = creator.fullName.ifBlank { creator.username },
-                                    size = 80.dp
-                                )
-                                Spacer(Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = creator.fullName.ifBlank { creator.username },
-                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = IvoryText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    VesperAvatar(
+                                        avatarUrl = creator.resolvedAvatarRef,
+                                        fallbackName = creator.fullName.ifBlank { creator.username },
+                                        size = 84.dp
                                     )
-                                    Text(
-                                        text = "@${creator.username}  •  $totalVideoCount ${if (totalVideoCount == 1) "video" else "videos"}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MutedSilver
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Spacer(Modifier.width(16.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "${formatYouTubeCount(creator.resolvedFollowersCount)} subscribers",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            text = creator.fullName.ifBlank { creator.username },
+                                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                                             color = IvoryText,
-                                            modifier = Modifier
-                                                .clickable {
-                                                    followModalTitle = "Subscribers"
-                                                    followModalIds = creator.followers
-                                                }
-                                                .testTag("channel_followers_stat")
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
+                                        Spacer(Modifier.height(3.dp))
                                         Text(
-                                            text = "${formatYouTubeCount(creator.resolvedFollowingCount)} following",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MutedSilver,
-                                            modifier = Modifier
-                                                .clickable {
-                                                    followModalTitle = "Following"
-                                                    followModalIds = creator.following
-                                                }
-                                                .testTag("channel_following_stat")
+                                            text = "@${creator.username}  •  $totalVideoCount ${if (totalVideoCount == 1) "video" else "videos"}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MutedSilver
                                         )
+                                        Spacer(Modifier.height(5.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                            Text(
+                                                text = "${formatYouTubeCount(creator.resolvedFollowersCount)} followers",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = IvoryText,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        followModalTitle = "Followers"
+                                                        followModalIds = creator.followers
+                                                    }
+                                                    .testTag("channel_followers_stat")
+                                            )
+                                            Text(
+                                                text = "${formatYouTubeCount(creator.resolvedFollowingCount)} following",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MutedSilver,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        followModalTitle = "Following"
+                                                        followModalIds = creator.following
+                                                    }
+                                                    .testTag("channel_following_stat")
+                                            )
+                                        }
                                     }
                                 }
-                            }
 
-                            if (creator.bio.isNotBlank()) {
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(14.dp))
                                 Surface(
                                     color = ObsidianElevated,
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .clickable { bioExpanded = !bioExpanded }
                                         .animateContentSize()
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "About this channel",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = IvoryText
+                                            )
+                                            Icon(
+                                                imageVector = if (bioExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                tint = MutedSilver,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                         Text(
-                                            text = creator.bio,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MutedSilver,
-                                            maxLines = if (bioExpanded) Int.MAX_VALUE else 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Icon(
-                                            imageVector = if (bioExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                                            contentDescription = null,
-                                            tint = MutedSilver,
-                                            modifier = Modifier.size(18.dp)
+                                            text = creator.bio.ifBlank { "Welcome to @${creator.username}'s official Vesper channel." },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (creator.bio.isNotBlank()) IvoryText.copy(alpha = 0.88f) else MutedSilver,
+                                            maxLines = if (bioExpanded) Int.MAX_VALUE else 3,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-                            }
 
-                            if (!isSelf && creator.resolvedUid.isNotBlank()) {
-                                Spacer(Modifier.height(12.dp))
-                                Surface(
-                                    color = if (isSub) ObsidianElevated else IvoryText,
-                                    shape = RoundedCornerShape(18.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(36.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .clickable { onToggleFollow(creator.resolvedUid) }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = if (isSub) "Subscribed" else "Subscribe",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isSub) IvoryText else ObsidianVoid
-                                        )
+                                if (!isSelf && creator.resolvedUid.isNotBlank()) {
+                                    Spacer(Modifier.height(12.dp))
+                                    Surface(
+                                        color = if (isSub) ObsidianElevated else IvoryText,
+                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(36.dp)
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .clickable { onToggleFollow(creator.resolvedUid) }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = if (isSub) "Following" else "Follow",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = if (isSub) IvoryText else ObsidianVoid
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        // Clean YouTube Underline Tabs: Home | Videos | Shorts
+                        // Full-width YouTube Underline Tabs: Home | Shorts | Videos | Posts
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp),
+                                .padding(horizontal = 6.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
                             ChannelTab.entries.forEach { tab ->
@@ -644,30 +781,23 @@ fun CreatorChannelDialog(
                                         color = if (active) IvoryText else MutedSilver,
                                         maxLines = 1
                                     )
-                                    Spacer(Modifier.height(8.dp))
+                                    Spacer(Modifier.height(9.dp))
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth(0.7f)
+                                            .fillMaxWidth(0.72f)
                                             .height(2.5.dp)
                                             .background(if (active) IvoryText else Color.Transparent)
                                     )
                                 }
                             }
                         }
-                        HorizontalDivider(color = GlassBorder, thickness = 0.8.dp)
+                        HorizontalDivider(color = GlassBorderSubtle, thickness = 0.7.dp)
                     }
 
                     when (postsState) {
                         is UiState.Loading -> {
                             item(key = "channel_loading") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(32.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(color = YoutubeRed)
-                                }
+                                FeedSkeletonList(count = 2)
                             }
                         }
                         is UiState.Error -> {
@@ -750,7 +880,9 @@ fun CreatorChannelDialog(
                                                     onLikePost = { onLikePost(post) },
                                                     onDislikePost = { onDislikePost(post) },
                                                     onOpenComments = { onOpenComments(post) },
-                                                    onOpenChannel = {}
+                                                    onOpenChannel = {},
+                                                    onReportPost = if (!isSelf) ({ onReportPost(post) }) else null,
+                                                    onBlockUser = if (!isSelf) ({ onBlockCreator(creator) }) else null
                                                 )
                                             }
                                         }
@@ -773,7 +905,9 @@ fun CreatorChannelDialog(
                                                 onClick = {
                                                     onDismiss()
                                                     onSelectVideo(post)
-                                                }
+                                                },
+                                                onReport = if (!isSelf) ({ onReportPost(post) }) else null,
+                                                onBlockUser = if (!isSelf) ({ onBlockCreator(creator) }) else null
                                             )
                                         }
                                     }
@@ -810,6 +944,8 @@ fun CreatorChannelDialog(
                                                             onDismiss()
                                                             onSelectVideo(shortPost)
                                                         },
+                                                        onReport = if (!isSelf) ({ onReportPost(shortPost) }) else null,
+                                                        onBlockUser = if (!isSelf) ({ onBlockCreator(creator) }) else null,
                                                         modifier = Modifier.weight(1f)
                                                     )
                                                 }
@@ -817,6 +953,32 @@ fun CreatorChannelDialog(
                                                     Spacer(Modifier.weight(1f))
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+                                ChannelTab.POSTS -> {
+                                    if (bannerPosts.isEmpty()) {
+                                        item(key = "channel_empty_posts") {
+                                            Text(
+                                                text = "No community posts yet.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MutedSilver,
+                                                modifier = Modifier.padding(16.dp)
+                                            )
+                                        }
+                                    } else {
+                                        items(bannerPosts, key = { "ch_tab_p_${it.resolvedPostId}" }) { post ->
+                                            YouTubeCommunityPostCard(
+                                                post = post,
+                                                currentUserId = currentUserId,
+                                                onLikePost = { onLikePost(post) },
+                                                onDislikePost = { onDislikePost(post) },
+                                                onOpenComments = { onOpenComments(post) },
+                                                onOpenChannel = {},
+                                                onReportPost = if (!isSelf) ({ onReportPost(post) }) else null,
+                                                onBlockUser = if (!isSelf) ({ onBlockCreator(creator) }) else null
+                                            )
+                                            HorizontalDivider(color = GlassBorderSubtle, thickness = 0.6.dp)
                                         }
                                     }
                                 }
@@ -1038,7 +1200,7 @@ fun FollowUsersSheetDialog(
                                     ) {
                                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 11.dp)) {
                                             Text(
-                                                text = if (isSub) "Subscribed" else "Subscribe",
+                                                text = if (isSub) "Following" else "Follow",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = if (isSub) IvoryText else ObsidianVoid
                                             )

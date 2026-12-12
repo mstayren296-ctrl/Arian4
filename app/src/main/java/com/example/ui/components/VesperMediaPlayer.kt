@@ -83,6 +83,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -252,7 +253,18 @@ fun VesperVideoPlayer(
                 }
                 .build()
 
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    2_500,  // minBufferMs
+                    12_000, // maxBufferMs
+                    400,    // bufferForPlaybackMs (fast start)
+                    900     // bufferForPlaybackAfterRebufferMs
+                )
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
+
             ExoPlayer.Builder(context)
+                .setLoadControl(loadControl)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(mediaCache.videoCacheDataSourceFactory))
                 .build()
                 .apply {
@@ -323,11 +335,20 @@ fun VesperVideoPlayer(
     LaunchedEffect(exoPlayer, isActive, isManuallyPaused) {
         val player = exoPlayer ?: return@LaunchedEffect
         while (true) {
-            if (!isSeekingSlider) {
-                currentPosMs = player.currentPosition.coerceAtLeast(0L)
-                onPositionUpdate?.invoke(currentPosMs)
+            val needsPositionUi = !isSeekingSlider && (
+                (showFullYouTubeControls && controlsVisible) ||
+                    showBottomProgressBar ||
+                    showCaptions ||
+                    onPositionUpdate != null
+                )
+            if (needsPositionUi) {
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                if (pos != currentPosMs) {
+                    currentPosMs = pos
+                }
+                onPositionUpdate?.invoke(pos)
                 val d = player.duration
-                if (d > 0L) durationMs = d
+                if (d > 0L && d != durationMs) durationMs = d
             }
             if (player.isPlaying && isActive && !isManuallyPaused) {
                 if (!hasQualifiedView && onViewQualified30s != null) {

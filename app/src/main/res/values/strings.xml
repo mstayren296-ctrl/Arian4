@@ -11,7 +11,6 @@
     <string name="auth_password_label">Password</string>
     <string name="auth_sign_in_cta">Sign In to Vesper</string>
     <string name="auth_sign_up_cta">Join Vesper</string>
-    <string name="auth_google_cta">Continue with Google</string>
     <string name="nav_feed">Home</string>
     <string name="nav_reels">Shorts</string>
     <string name="nav_upload">Create</string>

@@ -11,6 +11,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +32,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
@@ -50,60 +54,207 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.rememberResolvedMediaModel
-import com.example.ui.theme.AmberGlow
-import com.example.ui.theme.ChampagneGold
-import com.example.ui.theme.ChampagneGoldBright
 import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.GlassSurface
-import com.example.ui.theme.IridescentViolet
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.LuxuryGradientBrush
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.RoseSilk
+import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.StoryRingBrush
+import com.example.ui.theme.YoutubeRed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * Vesper official glossy black V brand logo with transparent outer bounds.
+ */
+@Composable
+fun VesperBrandLogoMark(modifier: Modifier = Modifier) {
+    Image(
+        painter = painterResource(id = R.drawable.vesper_brand_logo),
+        contentDescription = "Vesper",
+        contentScale = ContentScale.Fit,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun rememberSkeletonShimmerBrush(): Brush {
+    val transition = rememberInfiniteTransition(label = "vesper_skeleton_shimmer")
+    val progress by transition.animateFloat(
+        initialValue = -0.4f,
+        targetValue = 1.4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "skeleton_sweep"
+    )
+    val baseColor = ObsidianElevated
+    val highlightColor = GlassBorder.copy(alpha = 0.55f)
+    return Brush.linearGradient(
+        colors = listOf(baseColor, highlightColor, baseColor),
+        start = Offset(x = progress * 600f, y = 0f),
+        end = Offset(x = (progress + 0.55f) * 600f, y = 260f)
+    )
+}
+
+@Composable
+fun FeedSkeletonList(
+    count: Int = 4,
+    modifier: Modifier = Modifier
+) {
+    val shimmerBrush = rememberSkeletonShimmerBrush()
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianVoid)
+    ) {
+        repeat(count) { index ->
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .background(shimmerBrush)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(shimmerBrush)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.88f)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(shimmerBrush)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.56f)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(shimmerBrush)
+                        )
+                    }
+                }
+                if (index < count - 1) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.6.dp)
+                            .background(GlassBorderSubtle)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ShortsSkeletonPlaceholder(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "shorts_skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.7f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "shorts_pulse"
+    )
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF0B0B0D))
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 16.dp, end = 92.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = alpha * 0.25f))
+                )
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .width(120.dp)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.White.copy(alpha = alpha * 0.25f))
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.75f)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.White.copy(alpha = alpha * 0.2f))
+            )
+        }
+    }
+}
 
 @Composable
 fun FrostedGlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(20.dp),
+    shape: Shape = RoundedCornerShape(16.dp),
     borderBrush: Brush = Brush.linearGradient(
-        listOf(
-            GlassBorder,
-            GlassBorder
-        )
+        listOf(GlassBorder, GlassBorder)
     ),
-    contentPadding: PaddingValues = PaddingValues(18.dp),
+    contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable BoxScope.() -> Unit
 ) {
     Surface(
         modifier = modifier
             .clip(shape)
-            .border(width = 1.dp, brush = borderBrush, shape = shape),
+            .border(width = 0.8.dp, brush = borderBrush, shape = shape),
         shape = shape,
         color = GlassSurface,
-        tonalElevation = 0.dp
+        tonalElevation = 0.dp,
+        shadowElevation = 2.dp
     ) {
         Box(
             modifier = Modifier.padding(contentPadding),
@@ -125,9 +276,9 @@ fun ShimmeringLuxuryButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.97f else 1f,
+        targetValue = if (isPressed && enabled) 0.98f else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium
         ),
         label = "sleek_button_scale"
@@ -139,21 +290,21 @@ fun ShimmeringLuxuryButton(
         onClick = onClick,
         enabled = enabled && !isLoading,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(19.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (enabled) com.example.ui.theme.YoutubeRed else ObsidianElevated.copy(alpha = 0.7f),
-            disabledContainerColor = ObsidianElevated.copy(alpha = 0.65f),
+            containerColor = if (enabled) YoutubeRed else ObsidianElevated,
+            disabledContainerColor = ObsidianElevated.copy(alpha = 0.7f),
             contentColor = Color.White,
             disabledContentColor = MutedSilver
         ),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
         modifier = taggedModifier
             .scale(scale)
-            .height(40.dp)
+            .height(38.dp)
     ) {
         if (isLoading) {
             CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
                 strokeWidth = 2.dp,
                 color = Color.White
             )
@@ -173,7 +324,7 @@ fun ShimmeringLuxuryButton(
                 }
                 Text(
                     text = text,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = if (enabled) Color.White else MutedSilver,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -190,15 +341,15 @@ fun PremiumGlassIconButton(
     contentDescription: String,
     modifier: Modifier = Modifier,
     isActive: Boolean = false,
-    tint: Color = ChampagneGold,
+    tint: Color = YoutubeRed,
     size: Dp = 44.dp,
     testTag: String? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        targetValue = if (isPressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
         label = "glass_icon_scale"
     )
     val baseMod = if (testTag != null) modifier.testTag(testTag) else modifier
@@ -211,24 +362,18 @@ fun PremiumGlassIconButton(
             .scale(scale)
             .clip(CircleShape)
             .background(
-                if (isActive) {
-                    Brush.linearGradient(
-                        listOf(tint.copy(alpha = 0.22f), RoseSilk.copy(alpha = 0.14f))
-                    )
-                } else {
-                    Brush.linearGradient(listOf(ObsidianElevated, ObsidianSurface))
-                }
+                if (isActive) tint.copy(alpha = 0.14f) else ObsidianElevated
             )
             .border(
-                width = 1.dp,
-                brush = if (isActive) LuxuryGradientBrush else Brush.linearGradient(listOf(GlassBorder, GlassBorder)),
+                width = 0.8.dp,
+                color = if (isActive) tint.copy(alpha = 0.55f) else GlassBorder,
                 shape = CircleShape
             )
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = tint,
+            tint = if (isActive) tint else IvoryText,
             modifier = Modifier.size(20.dp)
         )
     }
@@ -263,7 +408,7 @@ fun AnimatedVoiceOrb(
                         brush = LuxuryGradientBrush,
                         shape = CircleShape
                     )
-                    .background(ChampagneGold.copy(alpha = 0.14f * animatedLevel))
+                    .background(YoutubeRed.copy(alpha = 0.14f * animatedLevel))
             )
         }
         VesperAvatar(
@@ -284,17 +429,6 @@ fun VesperAvatar(
     isViewed: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "story_ring")
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ring_rotation"
-    )
-
     val initial = fallbackName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "V"
 
     Box(
@@ -302,22 +436,7 @@ fun VesperAvatar(
         contentAlignment = Alignment.Center
     ) {
         if (hasActiveStoryRing) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        if (!isViewed) rotationZ = rotation
-                    }
-                    .border(
-                        width = 2.5.dp,
-                        brush = if (isViewed) {
-                            Brush.linearGradient(listOf(MutedSilver.copy(alpha = 0.45f), MutedSilver.copy(alpha = 0.25f)))
-                        } else {
-                            StoryRingBrush
-                        },
-                        shape = CircleShape
-                    )
-            )
+            VesperSpinningStoryRing(isViewed = isViewed)
         }
 
         val innerPadding = if (hasActiveStoryRing) 4.dp else 0.dp
@@ -327,12 +446,8 @@ fun VesperAvatar(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(ObsidianElevated, ObsidianSurface)
-                    )
-                )
-                .border(1.dp, GlassBorder, CircleShape),
+                .background(ObsidianElevated)
+                .border(0.6.dp, GlassBorder, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (resolvedAvatarModel != null) {
@@ -346,13 +461,48 @@ fun VesperAvatar(
                 Text(
                     text = initial,
                     style = MaterialTheme.typography.titleMedium.copy(
-                        color = ChampagneGold,
+                        color = IvoryText,
                         fontWeight = FontWeight.Bold
                     )
                 )
             }
         }
     }
+}
+
+@Composable
+private fun VesperSpinningStoryRing(isViewed: Boolean) {
+    val rotation = if (isViewed) {
+        0f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "story_ring")
+        val anim by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 5200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "ring_rotation"
+        )
+        anim
+    }
+    val muted = MutedSilver
+    val viewedBrush = remember(muted) {
+        Brush.linearGradient(listOf(muted.copy(alpha = 0.45f), muted.copy(alpha = 0.25f)))
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                if (!isViewed) rotationZ = rotation
+            }
+            .border(
+                width = 2.dp,
+                brush = if (isViewed) viewedBrush else StoryRingBrush,
+                shape = CircleShape
+            )
+    )
 }
 
 @Composable
@@ -365,7 +515,7 @@ fun FloatingHeartBurst(
     val scale = remember(triggerKey) { Animatable(0.2f) }
     val alpha = remember(triggerKey) { Animatable(0f) }
     val offsetY = remember(triggerKey) { Animatable(24f) }
-    val tilt = remember(triggerKey) { Animatable(-16f) }
+    val tilt = remember(triggerKey) { Animatable(-12f) }
 
     LaunchedEffect(triggerKey) {
         launch {
@@ -377,18 +527,18 @@ fun FloatingHeartBurst(
         launch {
             scale.snapTo(0.25f)
             scale.animateTo(
-                1.35f,
+                1.28f,
                 spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
             )
-            scale.animateTo(1.05f, tween(180))
+            scale.animateTo(1.02f, tween(180))
         }
         launch {
             offsetY.snapTo(20f)
             offsetY.animateTo(-44f, tween(680, easing = FastOutSlowInEasing))
         }
         launch {
-            tilt.snapTo(-18f)
-            tilt.animateTo(8f, spring(dampingRatio = Spring.DampingRatioLowBouncy))
+            tilt.snapTo(-12f)
+            tilt.animateTo(4f, spring(dampingRatio = Spring.DampingRatioLowBouncy))
         }
     }
 
@@ -399,16 +549,15 @@ fun FloatingHeartBurst(
         Icon(
             imageVector = Icons.Filled.Favorite,
             contentDescription = null,
-            tint = RoseSilk,
+            tint = YoutubeRed,
             modifier = Modifier
-                .size(98.dp)
+                .size(90.dp)
                 .graphicsLayer {
                     scaleX = scale.value
                     scaleY = scale.value
                     this.alpha = alpha.value
                     translationY = offsetY.value
                     rotationZ = tilt.value
-                    rotationY = tilt.value * 1.4f
                 }
         )
     }
@@ -427,14 +576,10 @@ fun LuxuryEmptyStateCard(
     FrostedGlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 20.dp),
-        borderBrush = Brush.linearGradient(
-            listOf(
-                GlassBorder,
-                ChampagneGold.copy(alpha = 0.28f)
-            )
-        ),
-        contentPadding = PaddingValues(24.dp)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        shape = RoundedCornerShape(16.dp),
+        borderBrush = Brush.linearGradient(listOf(GlassBorder, GlassBorder)),
+        contentPadding = PaddingValues(20.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -442,34 +587,34 @@ fun LuxuryEmptyStateCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(ObsidianElevated)
-                    .border(1.5.dp, LuxuryGradientBrush, CircleShape),
+                    .border(0.8.dp, GlassBorder, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = ChampagneGold,
-                    modifier = Modifier.size(28.dp)
+                    tint = YoutubeRed,
+                    modifier = Modifier.size(22.dp)
                 )
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = IvoryText,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MutedSilver,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             ShimmeringLuxuryButton(
                 text = ctaText,
                 onClick = onCtaClick,
@@ -491,31 +636,35 @@ fun VesperTextField(
     maxLines: Int = 1,
     leadingIcon: @Composable (() -> Unit)? = null,
     trailingIcon: @Composable (() -> Unit)? = null,
-    isError: Boolean = false
+    isError: Boolean = false,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
         placeholder = if (placeholder.isNotEmpty()) {
-            { Text(placeholder, color = MutedSilver.copy(alpha = 0.6f)) }
+            { Text(placeholder, color = MutedSilver.copy(alpha = 0.65f)) }
         } else null,
         singleLine = singleLine,
         maxLines = maxLines,
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
         isError = isError,
-        shape = RoundedCornerShape(14.dp),
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = ChampagneGold,
+            focusedBorderColor = YoutubeRed,
             unfocusedBorderColor = GlassBorder,
-            focusedLabelColor = ChampagneGold,
+            focusedLabelColor = YoutubeRed,
             unfocusedLabelColor = MutedSilver,
             focusedTextColor = IvoryText,
             unfocusedTextColor = IvoryText,
-            cursorColor = ChampagneGold,
-            focusedContainerColor = ObsidianElevated.copy(alpha = 0.72f),
-            unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.48f)
+            cursorColor = YoutubeRed,
+            focusedContainerColor = ObsidianElevated.copy(alpha = 0.55f),
+            unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.35f)
         ),
         modifier = modifier.fillMaxWidth()
     )

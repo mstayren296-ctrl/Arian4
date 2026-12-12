@@ -31,8 +31,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.GifBox
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
@@ -91,6 +93,8 @@ fun CommentsBottomSheet(
     postAuthorId: String = "",
     totalCommentsCountHint: Long = 0L,
     onDeleteComment: (CommentItem) -> Unit = {},
+    onReportComment: (CommentItem) -> Unit = {},
+    onBlockUser: (CommentItem) -> Unit = {},
     onSeekTimestamp: ((Long) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSendComment: (
@@ -345,7 +349,9 @@ fun CommentsBottomSheet(
                                                 replyTarget = target
                                             },
                                             onSeekTimestamp = onSeekTimestamp,
-                                            onDeleteComment = onDeleteComment
+                                            onDeleteComment = onDeleteComment,
+                                            onReportComment = onReportComment,
+                                            onBlockUser = onBlockUser
                                         )
 
                                         if (nestedReplies.isNotEmpty()) {
@@ -383,7 +389,9 @@ fun CommentsBottomSheet(
                                                             replyTarget = item
                                                         },
                                                         onSeekTimestamp = onSeekTimestamp,
-                                                        onDeleteComment = onDeleteComment
+                                                        onDeleteComment = onDeleteComment,
+                                                        onReportComment = onReportComment,
+                                                        onBlockUser = onBlockUser
                                                     )
                                                 }
                                             }
@@ -605,11 +613,14 @@ private fun CommentEntryRow(
     onToggleDislike: (String) -> Unit,
     onReplyClick: (CommentItem) -> Unit,
     onSeekTimestamp: ((Long) -> Unit)?,
-    onDeleteComment: (CommentItem) -> Unit
+    onDeleteComment: (CommentItem) -> Unit,
+    onReportComment: (CommentItem) -> Unit,
+    onBlockUser: (CommentItem) -> Unit
 ) {
     val canDelete = item.userId == currentUserId ||
         (postAuthorId.isNotBlank() && postAuthorId == currentUserId) ||
         item.userId.isBlank()
+    val isOtherUser = item.userId.isNotBlank() && item.userId != currentUserId
     var menuExpanded by remember { mutableStateOf(false) }
 
     val commentKey = item.id.ifBlank { "${item.userId}_${item.text.hashCode()}_${item.createdAtMillis}" }
@@ -751,12 +762,12 @@ private fun CommentEntryRow(
                 }
             }
         }
-        if (canDelete) {
+        if (canDelete || isOtherUser) {
             Box {
                 IconButton(
                     onClick = { menuExpanded = true },
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(36.dp)
                         .testTag("comment_menu_${item.id}")
                 ) {
                     Icon(
@@ -771,15 +782,37 @@ private fun CommentEntryRow(
                     onDismissRequest = { menuExpanded = false },
                     containerColor = ObsidianSurface
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("Delete comment", color = RubyError) },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
-                        onClick = {
-                            menuExpanded = false
-                            onDeleteComment(item)
-                        },
-                        modifier = Modifier.testTag("delete_comment_${item.id}")
-                    )
+                    if (isOtherUser) {
+                        DropdownMenuItem(
+                            text = { Text("Report Comment", color = IvoryText) },
+                            leadingIcon = { Icon(Icons.Outlined.Flag, contentDescription = null, tint = IvoryText) },
+                            onClick = {
+                                menuExpanded = false
+                                onReportComment(item)
+                            },
+                            modifier = Modifier.testTag("report_comment_${item.id}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Block User", color = RubyError) },
+                            leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = RubyError) },
+                            onClick = {
+                                menuExpanded = false
+                                onBlockUser(item)
+                            },
+                            modifier = Modifier.testTag("block_comment_user_${item.id}")
+                        )
+                    }
+                    if (canDelete) {
+                        DropdownMenuItem(
+                            text = { Text("Delete comment", color = RubyError) },
+                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
+                            onClick = {
+                                menuExpanded = false
+                                onDeleteComment(item)
+                            },
+                            modifier = Modifier.testTag("delete_comment_${item.id}")
+                        )
+                    }
                 }
             }
         }

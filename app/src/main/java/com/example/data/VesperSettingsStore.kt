@@ -152,6 +152,15 @@ class VesperSettingsStore(context: Context) {
         if (raw.isBlank()) emptyList() else raw.split(",").filter { it.isNotBlank() }.distinct()
     }
 
+    val blockedUserIdsFlow: Flow<Set<String>> = appContext.vesperDataStore.data.map { prefs ->
+        val raw = prefs[KEY_BLOCKED_USER_IDS].orEmpty()
+        if (raw.isBlank()) emptySet() else raw.split(",").filter { it.isNotBlank() }.toSet()
+    }
+
+    val acceptedTermsFlow: Flow<Boolean> = appContext.vesperDataStore.data.map { prefs ->
+        prefs[KEY_ACCEPTED_TERMS] ?: false
+    }
+
     suspend fun saveGoogleWebClientId(clientId: String) {
         appContext.vesperDataStore.edit { prefs ->
             prefs[KEY_GOOGLE_WEB_CLIENT_ID] = clientId.trim()
@@ -186,6 +195,36 @@ class VesperSettingsStore(context: Context) {
         }
     }
 
+    suspend fun setAcceptedTerms(accepted: Boolean) {
+        appContext.vesperDataStore.edit { prefs ->
+            prefs[KEY_ACCEPTED_TERMS] = accepted
+        }
+    }
+
+    suspend fun blockUserId(uid: String) {
+        val clean = uid.trim()
+        if (clean.isBlank()) return
+        appContext.vesperDataStore.edit { prefs ->
+            val current = prefs[KEY_BLOCKED_USER_IDS].orEmpty()
+                .split(",")
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            current.add(clean)
+            prefs[KEY_BLOCKED_USER_IDS] = current.joinToString(",")
+        }
+    }
+
+    suspend fun unblockUserId(uid: String) {
+        val clean = uid.trim()
+        if (clean.isBlank()) return
+        appContext.vesperDataStore.edit { prefs ->
+            val current = prefs[KEY_BLOCKED_USER_IDS].orEmpty()
+                .split(",")
+                .filter { it.isNotBlank() && it != clean }
+            prefs[KEY_BLOCKED_USER_IDS] = current.joinToString(",")
+        }
+    }
+
     suspend fun recordWatchHistoryId(postId: String) {
         val clean = postId.trim()
         if (clean.isBlank()) return
@@ -212,5 +251,7 @@ class VesperSettingsStore(context: Context) {
         private val KEY_DARK_MODE = booleanPreferencesKey("dark_mode_enabled")
         private val KEY_INITIAL_WIPE_V2 = booleanPreferencesKey("initial_wipe_v2_done")
         private val KEY_WATCH_HISTORY_IDS = stringPreferencesKey("watch_history_ids")
+        private val KEY_BLOCKED_USER_IDS = stringPreferencesKey("blocked_user_ids")
+        private val KEY_ACCEPTED_TERMS = booleanPreferencesKey("accepted_terms_v1")
     }
 }

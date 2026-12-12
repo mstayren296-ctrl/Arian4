@@ -19,9 +19,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.filled.ThumbDown
@@ -38,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,6 +54,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,12 +107,16 @@ fun YouTubeCommunityPostCard(
     onOpenComments: () -> Unit,
     onOpenChannel: () -> Unit,
     onDeletePost: (() -> Unit)? = null,
+    onDeleteAllMyPosts: (() -> Unit)? = null,
+    onReportPost: (() -> Unit)? = null,
+    onBlockUser: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isLiked = post.likedBy.contains(currentUserId)
     val isDisliked = post.dislikedBy.contains(currentUserId)
     val isOwner = post.resolvedAuthorId == currentUserId
     var menuExpanded by remember { mutableStateOf(false) }
+    var lastVoteTapMs by remember(post.resolvedPostId) { mutableLongStateOf(0L) }
 
     val photoModel = rememberResolvedMediaModel(
         post.resolvedMediaRef.ifBlank { post.resolvedThumbRef },
@@ -183,6 +192,26 @@ fun YouTubeCommunityPostCard(
                             onOpenComments()
                         }
                     )
+                    if (!isOwner && onReportPost != null) {
+                        DropdownMenuItem(
+                            text = { Text("Report Content", color = IvoryText) },
+                            leadingIcon = { Icon(Icons.Outlined.Flag, contentDescription = null, tint = IvoryText) },
+                            onClick = {
+                                menuExpanded = false
+                                onReportPost()
+                            }
+                        )
+                    }
+                    if (!isOwner && onBlockUser != null && post.resolvedAuthorId.isNotBlank()) {
+                        DropdownMenuItem(
+                            text = { Text("Block User", color = RubyError) },
+                            leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = RubyError) },
+                            onClick = {
+                                menuExpanded = false
+                                onBlockUser()
+                            }
+                        )
+                    }
                     if (isOwner && onDeletePost != null) {
                         DropdownMenuItem(
                             text = { Text("Delete", color = RubyError) },
@@ -190,6 +219,16 @@ fun YouTubeCommunityPostCard(
                             onClick = {
                                 menuExpanded = false
                                 onDeletePost()
+                            }
+                        )
+                    }
+                    if (isOwner && onDeleteAllMyPosts != null) {
+                        DropdownMenuItem(
+                            text = { Text("Delete all my videos & photos", color = RubyError) },
+                            leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = RubyError) },
+                            onClick = {
+                                menuExpanded = false
+                                onDeleteAllMyPosts()
                             }
                         )
                     }
@@ -243,7 +282,13 @@ fun YouTubeCommunityPostCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onLikePost)
+                    .clickable {
+                        val now = System.currentTimeMillis()
+                        if (now - lastVoteTapMs >= 650L) {
+                            lastVoteTapMs = now
+                            onLikePost()
+                        }
+                    }
                     .padding(horizontal = 8.dp, vertical = 6.dp)
                     .testTag("post_like_button_${post.resolvedPostId}")
             ) {
@@ -267,7 +312,13 @@ fun YouTubeCommunityPostCard(
 
             // Thumbs down
             IconButton(
-                onClick = onDislikePost,
+                onClick = {
+                    val now = System.currentTimeMillis()
+                    if (now - lastVoteTapMs >= 650L) {
+                        lastVoteTapMs = now
+                        onDislikePost()
+                    }
+                },
                 modifier = Modifier.size(34.dp)
             ) {
                 Icon(
@@ -319,6 +370,9 @@ fun YouTubeVideoRow(
     post: PostItem,
     onClick: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    onDeleteAllMyPosts: (() -> Unit)? = null,
+    onReport: (() -> Unit)? = null,
+    onBlockUser: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val thumbModel = rememberResolvedMediaModel(
@@ -421,6 +475,26 @@ fun YouTubeVideoRow(
                         onClick()
                     }
                 )
+                if (onReport != null) {
+                    DropdownMenuItem(
+                        text = { Text("Report Video", color = IvoryText) },
+                        leadingIcon = { Icon(Icons.Outlined.Flag, contentDescription = null, tint = IvoryText) },
+                        onClick = {
+                            menuOpen = false
+                            onReport()
+                        }
+                    )
+                }
+                if (onBlockUser != null) {
+                    DropdownMenuItem(
+                        text = { Text("Block User", color = RubyError) },
+                        leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = RubyError) },
+                        onClick = {
+                            menuOpen = false
+                            onBlockUser()
+                        }
+                    )
+                }
                 if (onDelete != null) {
                     DropdownMenuItem(
                         text = { Text("Delete", color = RubyError) },
@@ -428,6 +502,16 @@ fun YouTubeVideoRow(
                         onClick = {
                             menuOpen = false
                             onDelete()
+                        }
+                    )
+                }
+                if (onDeleteAllMyPosts != null) {
+                    DropdownMenuItem(
+                        text = { Text("Delete all my videos & photos", color = RubyError) },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = RubyError) },
+                        onClick = {
+                            menuOpen = false
+                            onDeleteAllMyPosts()
                         }
                     )
                 }
@@ -448,6 +532,9 @@ fun YouTubeShortGridTile(
     post: PostItem,
     onClick: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    onDeleteAllMyPosts: (() -> Unit)? = null,
+    onReport: (() -> Unit)? = null,
+    onBlockUser: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val thumbModel = rememberResolvedMediaModel(
@@ -481,16 +568,17 @@ fun YouTubeShortGridTile(
         }
 
         // Gradient at bottom for text contrast
+        val tileScrimBrush = remember {
+            Brush.verticalGradient(
+                listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
+            )
+        }
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(64.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
-                    )
-                )
+                .background(tileScrimBrush)
         )
 
         // 3-dots menu at top right
@@ -523,6 +611,26 @@ fun YouTubeShortGridTile(
                         onClick()
                     }
                 )
+                if (onReport != null) {
+                    DropdownMenuItem(
+                        text = { Text("Report Short", color = IvoryText) },
+                        leadingIcon = { Icon(Icons.Outlined.Flag, contentDescription = null, tint = IvoryText) },
+                        onClick = {
+                            menuOpen = false
+                            onReport()
+                        }
+                    )
+                }
+                if (onBlockUser != null) {
+                    DropdownMenuItem(
+                        text = { Text("Block User", color = RubyError) },
+                        leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = RubyError) },
+                        onClick = {
+                            menuOpen = false
+                            onBlockUser()
+                        }
+                    )
+                }
                 if (onDelete != null) {
                     DropdownMenuItem(
                         text = { Text("Delete", color = RubyError) },
@@ -530,6 +638,16 @@ fun YouTubeShortGridTile(
                         onClick = {
                             menuOpen = false
                             onDelete()
+                        }
+                    )
+                }
+                if (onDeleteAllMyPosts != null) {
+                    DropdownMenuItem(
+                        text = { Text("Delete all my videos & photos", color = RubyError) },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = RubyError) },
+                        onClick = {
+                            menuOpen = false
+                            onDeleteAllMyPosts()
                         }
                     )
                 }
@@ -624,7 +742,8 @@ fun YouTubeEmptyChannelState(
         Text(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
-            color = MutedSilver
+            color = MutedSilver,
+            textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(14.dp))
         Surface(

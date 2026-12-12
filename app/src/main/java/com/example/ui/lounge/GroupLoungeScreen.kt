@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,26 +33,34 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.GifBox
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -60,9 +69,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -86,6 +97,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -103,14 +117,12 @@ import com.example.ui.components.AnimatedVoiceOrb
 import com.example.ui.components.FrostedGlassCard
 import com.example.ui.components.LuxuryEmptyStateCard
 import com.example.ui.components.PremiumGlassIconButton
-import com.example.ui.components.ShimmeringLuxuryButton
 import com.example.ui.components.VesperAvatar
 import com.example.ui.components.VesperTextField
 import com.example.ui.components.VesperVideoPlayer
-import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.IridescentViolet
+import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LuxuryGradientBrush
@@ -118,7 +130,6 @@ import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.RoseSilk
 import com.example.ui.theme.RubyError
 import com.example.ui.theme.YoutubeRed
 import kotlinx.coroutines.delay
@@ -134,6 +145,7 @@ fun GroupLoungeScreen(
     activeVoiceGroupId: String?,
     voiceParticipants: List<VoiceParticipant>,
     isVoiceMuted: Boolean,
+    isVoiceCameraOn: Boolean = false,
     isSpeakerOn: Boolean,
     localSpeakingLevel: Float,
     voiceError: String? = null,
@@ -142,7 +154,8 @@ fun GroupLoungeScreen(
     onClearVoiceError: () -> Unit = {},
     onOpenGroup: (GroupRoom) -> Unit,
     onCloseGroup: () -> Unit,
-    onCreateGroup: (name: String, topic: String, onResult: (Result<String>) -> Unit) -> Unit,
+    onCreateGroup: (name: String, topic: String, password: String?, onResult: (Result<String>) -> Unit) -> Unit,
+    onUpdateGroupPassword: (groupId: String, newPassword: String?, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, _ -> },
     onDeleteGroup: (String) -> Unit = {},
     onSendGroupText: (groupId: String, text: String, mediaUri: Uri?, mediaTypeHint: String, onResult: (Result<Unit>) -> Unit) -> Unit,
     onDeleteGroupMessage: (groupId: String, messageId: String) -> Unit = { _, _ -> },
@@ -151,12 +164,28 @@ fun GroupLoungeScreen(
     onCancelVoiceNote: () -> Unit,
     onJoinVoiceRoom: (groupId: String) -> Unit,
     onToggleVoiceMute: () -> Unit,
+    onToggleVoiceCamera: () -> Unit = {},
+    onSetVoiceCameraEnabled: (Boolean) -> Unit = {},
     onToggleVoiceSpeaker: () -> Unit,
     onLeaveVoiceRoom: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var groupPendingDelete by remember { mutableStateOf<GroupRoom?>(null) }
+    var groupPendingUnlock by remember { mutableStateOf<GroupRoom?>(null) }
+    var groupPendingPasswordEdit by remember { mutableStateOf<GroupRoom?>(null) }
+    var unlockedGroupIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val tryEnterGroup: (GroupRoom) -> Unit = { room ->
+        val canBypassLock = !room.isPasswordProtected ||
+            room.creatorId == currentUserId ||
+            unlockedGroupIds.contains(room.id)
+        if (canBypassLock) {
+            onOpenGroup(room)
+        } else {
+            groupPendingUnlock = room
+        }
+    }
 
     if (selectedGroup != null) {
         BackHandler { onCloseGroup() }
@@ -167,11 +196,13 @@ fun GroupLoungeScreen(
             isVoiceJoinedHere = activeVoiceGroupId == selectedGroup.id,
             voiceParticipants = if (activeVoiceGroupId == selectedGroup.id) voiceParticipants else emptyList(),
             isVoiceMuted = isVoiceMuted,
+            isVoiceCameraOn = isVoiceCameraOn,
             isSpeakerOn = isSpeakerOn,
             localSpeakingLevel = localSpeakingLevel,
             voiceError = voiceError,
             isRecordingVoiceNote = isRecordingVoiceNote,
             onBack = onCloseGroup,
+            onRequestManagePassword = { groupPendingPasswordEdit = selectedGroup },
             onRequestDeleteGroup = { groupPendingDelete = selectedGroup },
             onClearVoiceError = onClearVoiceError,
             onSendText = { text, mediaUri, mediaTypeHint, onResult ->
@@ -183,6 +214,8 @@ fun GroupLoungeScreen(
             onCancelVoiceNote = onCancelVoiceNote,
             onJoinVoice = { onJoinVoiceRoom(selectedGroup.id) },
             onToggleVoiceMute = onToggleVoiceMute,
+            onToggleVoiceCamera = onToggleVoiceCamera,
+            onSetVoiceCameraEnabled = onSetVoiceCameraEnabled,
             onToggleVoiceSpeaker = onToggleVoiceSpeaker,
             onLeaveVoice = onLeaveVoiceRoom,
             modifier = modifier
@@ -201,25 +234,41 @@ fun GroupLoungeScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Voice Lounge",
+                        text = "Group Lounge",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = IvoryText
                     )
                     Text(
-                        text = "Private Groups, Chat Media & Live Voice",
+                        text = "Open & Password Groups • Live Voice & Face Call",
                         style = MaterialTheme.typography.labelSmall,
                         color = MutedSilver
                     )
                 }
-                PremiumGlassIconButton(
-                    onClick = { showCreateGroupDialog = true },
-                    icon = Icons.Filled.Add,
-                    contentDescription = "Create new group",
-                    isActive = true,
-                    size = 38.dp,
-                    testTag = "create_group_button"
-                )
+                Surface(
+                    color = IvoryText,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { showCreateGroupDialog = true }
+                        .testTag("create_group_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = ObsidianVoid, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "New Group",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = ObsidianVoid
+                        )
+                    }
+                }
             }
+
+            HorizontalDivider(color = GlassBorderSubtle, thickness = 0.6.dp)
 
             PullToRefreshBox(
                 isRefreshing = isRefreshingGroups,
@@ -250,10 +299,10 @@ fun GroupLoungeScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 LuxuryEmptyStateCard(
-                                    title = "No Voice Groups Yet",
-                                    subtitle = "Create a private lounge to talk live, send voice notes, or share photos, GIFs, and videos.",
+                                    title = "No Groups Yet",
+                                    subtitle = "Create an Open or Password-protected group to talk live with voice, live camera face preview, and media chat.",
                                     icon = Icons.Outlined.Groups,
-                                    ctaText = "Create First Group",
+                                    ctaText = "Create Group",
                                     onCtaClick = { showCreateGroupDialog = true },
                                     modifier = Modifier.widthIn(max = 520.dp),
                                     testTag = "lounge_empty_create_cta"
@@ -261,135 +310,201 @@ fun GroupLoungeScreen(
                             }
                         } else {
                             LazyColumn(
-                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                            item(key = "create_group_banner") {
-                                ShimmeringLuxuryButton(
-                                    text = "Create New Voice Group",
-                                    icon = Icons.Outlined.RecordVoiceOver,
-                                    onClick = { showCreateGroupDialog = true },
-                                    testTag = "create_group_banner_button",
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .widthIn(max = 600.dp)
-                                )
-                            }
+                                items(groups, key = { it.id }) { room ->
+                                    val isLiveHere = activeVoiceGroupId == room.id
+                                    val isGroupOwner = room.creatorId == currentUserId || room.creatorId.isBlank()
+                                    val isLockedForMe = room.isPasswordProtected &&
+                                        !isGroupOwner &&
+                                        !unlockedGroupIds.contains(room.id)
 
-                            items(groups, key = { it.id }) { room ->
-                                val isLiveHere = activeVoiceGroupId == room.id
-                                FrostedGlassCard(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .widthIn(max = 600.dp)
-                                        .clickable { onOpenGroup(room) }
-                                        .testTag("group_card_${room.id}"),
-                                    shape = RoundedCornerShape(16.dp),
-                                    borderBrush = if (isLiveHere) LuxuryGradientBrush else Brush.linearGradient(
-                                        listOf(GlassBorder, GlassBorder)
-                                    ),
-                                    contentPadding = PaddingValues(14.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    FrostedGlassCard(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .widthIn(max = 600.dp)
+                                            .clickable { tryEnterGroup(room) }
+                                            .testTag("group_card_${room.id}"),
+                                        shape = RoundedCornerShape(14.dp),
+                                        borderBrush = if (isLiveHere) LuxuryGradientBrush else Brush.linearGradient(
+                                            listOf(GlassBorder, GlassBorder)
+                                        ),
+                                        contentPadding = PaddingValues(13.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(46.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (isLiveHere) YoutubeRed.copy(alpha = 0.14f)
-                                                    else ObsidianElevated
-                                                )
-                                                .border(1.dp, if (isLiveHere) YoutubeRed else GlassBorder, CircleShape),
-                                            contentAlignment = Alignment.Center
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = if (isLiveHere) Icons.Filled.GraphicEq else Icons.Outlined.Forum,
-                                                contentDescription = null,
-                                                tint = YoutubeRed,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isLiveHere) YoutubeRed.copy(alpha = 0.14f)
+                                                        else ObsidianElevated
+                                                    )
+                                                    .border(
+                                                        width = 1.dp,
+                                                        color = if (isLiveHere) YoutubeRed else GlassBorder,
+                                                        shape = CircleShape
+                                                    ),
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                Text(
-                                                    text = room.name,
-                                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                    color = IvoryText,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                Icon(
+                                                    imageVector = when {
+                                                        isLiveHere -> Icons.Filled.GraphicEq
+                                                        room.isPasswordProtected -> Icons.Outlined.Lock
+                                                        else -> Icons.Outlined.Forum
+                                                    },
+                                                    contentDescription = null,
+                                                    tint = if (isLiveHere || room.isPasswordProtected) YoutubeRed else IvoryText,
+                                                    modifier = Modifier.size(21.dp)
                                                 )
-                                                if (isLiveHere) {
+                                            }
+
+                                            Spacer(Modifier.width(12.dp))
+
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = room.name,
+                                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                        color = IvoryText,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
                                                     Surface(
-                                                        color = EmeraldSuccess.copy(alpha = 0.16f),
-                                                        shape = RoundedCornerShape(8.dp)
+                                                        color = if (room.isPasswordProtected) {
+                                                            YoutubeRed.copy(alpha = 0.14f)
+                                                        } else {
+                                                            EmeraldSuccess.copy(alpha = 0.14f)
+                                                        },
+                                                        shape = RoundedCornerShape(6.dp)
                                                     ) {
                                                         Text(
-                                                            text = "LIVE",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = EmeraldSuccess,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            text = if (room.isPasswordProtected) "Locked" else "Open",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                            color = if (room.isPasswordProtected) YoutubeRed else EmeraldSuccess,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                                         )
                                                     }
+                                                    if (isLiveHere) {
+                                                        Surface(
+                                                            color = EmeraldSuccess.copy(alpha = 0.16f),
+                                                            shape = RoundedCornerShape(6.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "LIVE",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                                color = EmeraldSuccess,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    }
                                                 }
-                                            }
-                                            Text(
-                                                text = room.topic,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MutedSilver,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                                if (room.lastMessagePreview.isNotBlank()) {
-                                                Spacer(Modifier.height(2.dp))
                                                 Text(
-                                                    text = room.lastMessagePreview,
-                                                    style = MaterialTheme.typography.bodySmall,
+                                                    text = room.topic,
+                                                    style = MaterialTheme.typography.labelSmall,
                                                     color = MutedSilver,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                            }
-                                        }
-                                        val isGroupOwner = room.creatorId == currentUserId || room.creatorId.isBlank()
-                                        if (isGroupOwner) {
-                                            var menuExpanded by remember { mutableStateOf(false) }
-                                            Box {
-                                                IconButton(
-                                                    onClick = { menuExpanded = true },
-                                                    modifier = Modifier
-                                                        .size(34.dp)
-                                                        .testTag("group_menu_${room.id}")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.MoreVert,
-                                                        contentDescription = "Group options",
-                                                        tint = MutedSilver,
-                                                        modifier = Modifier.size(18.dp)
+                                                if (room.lastMessagePreview.isNotBlank()) {
+                                                    Spacer(Modifier.height(2.dp))
+                                                    Text(
+                                                        text = room.lastMessagePreview,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MutedSilver,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
-                                                DropdownMenu(
-                                                    expanded = menuExpanded,
-                                                    onDismissRequest = { menuExpanded = false },
-                                                    containerColor = ObsidianSurface
+                                            }
+
+                                            Spacer(Modifier.width(8.dp))
+
+                                            Surface(
+                                                color = if (isLiveHere) EmeraldSuccess else ObsidianElevated,
+                                                shape = RoundedCornerShape(16.dp),
+                                                border = if (!isLiveHere) BorderStroke(0.8.dp, GlassBorder) else null,
+                                                modifier = Modifier
+                                                    .height(30.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .clickable { tryEnterGroup(room) }
+                                                    .testTag("join_group_card_button_${room.id}")
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.padding(horizontal = 10.dp)
                                                 ) {
-                                                    DropdownMenuItem(
-                                                        text = { Text("Delete group", color = RubyError) },
-                                                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
-                                                        onClick = {
-                                                            menuExpanded = false
-                                                            groupPendingDelete = room
-                                                        },
-                                                        modifier = Modifier.testTag("delete_group_${room.id}")
+                                                    if (isLockedForMe) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Lock,
+                                                            contentDescription = null,
+                                                            tint = IvoryText,
+                                                            modifier = Modifier.size(12.dp)
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                    }
+                                                    Text(
+                                                        text = if (isLiveHere) "Live" else "Join",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = if (isLiveHere) Color.White else IvoryText
                                                     )
+                                                }
+                                            }
+
+                                            if (isGroupOwner) {
+                                                var menuExpanded by remember { mutableStateOf(false) }
+                                                Box {
+                                                    IconButton(
+                                                        onClick = { menuExpanded = true },
+                                                        modifier = Modifier
+                                                            .size(32.dp)
+                                                            .testTag("group_menu_${room.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.MoreVert,
+                                                            contentDescription = "Group options",
+                                                            tint = MutedSilver,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                    DropdownMenu(
+                                                        expanded = menuExpanded,
+                                                        onDismissRequest = { menuExpanded = false },
+                                                        containerColor = ObsidianSurface
+                                                    ) {
+                                                        DropdownMenuItem(
+                                                            text = {
+                                                                Text(
+                                                                    text = if (room.isPasswordProtected) "Change / Remove Password" else "Add Password",
+                                                                    color = IvoryText
+                                                                )
+                                                            },
+                                                            leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null, tint = IvoryText) },
+                                                            onClick = {
+                                                                menuExpanded = false
+                                                                groupPendingPasswordEdit = room
+                                                            }
+                                                        )
+                                                        DropdownMenuItem(
+                                                            text = { Text("Delete group", color = RubyError) },
+                                                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
+                                                            onClick = {
+                                                                menuExpanded = false
+                                                                groupPendingDelete = room
+                                                            },
+                                                            modifier = Modifier.testTag("delete_group_${room.id}")
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -402,15 +517,41 @@ fun GroupLoungeScreen(
             }
         }
     }
-    }
 
     if (showCreateGroupDialog) {
         CreateGroupDialog(
             onDismiss = { showCreateGroupDialog = false },
-            onCreate = { name, topic, onDone ->
-                onCreateGroup(name, topic) { res ->
+            onCreate = { name, topic, password, onDone ->
+                onCreateGroup(name, topic, password) { res ->
                     onDone(res)
                     if (res.isSuccess) showCreateGroupDialog = false
+                }
+            }
+        )
+    }
+
+    val unlockTarget = groupPendingUnlock
+    if (unlockTarget != null) {
+        JoinGroupPasswordDialog(
+            group = unlockTarget,
+            onDismiss = { groupPendingUnlock = null },
+            onUnlocked = {
+                unlockedGroupIds = unlockedGroupIds + unlockTarget.id
+                groupPendingUnlock = null
+                onOpenGroup(unlockTarget)
+            }
+        )
+    }
+
+    val passwordEditTarget = groupPendingPasswordEdit
+    if (passwordEditTarget != null) {
+        ManageGroupPasswordDialog(
+            group = passwordEditTarget,
+            onDismiss = { groupPendingPasswordEdit = null },
+            onSave = { nextPassword, onDone ->
+                onUpdateGroupPassword(passwordEditTarget.id, nextPassword) { res ->
+                    onDone(res)
+                    if (res.isSuccess) groupPendingPasswordEdit = null
                 }
             }
         )
@@ -452,11 +593,13 @@ private fun GroupRoomDetailView(
     isVoiceJoinedHere: Boolean,
     voiceParticipants: List<VoiceParticipant>,
     isVoiceMuted: Boolean,
+    isVoiceCameraOn: Boolean,
     isSpeakerOn: Boolean,
     localSpeakingLevel: Float,
     voiceError: String?,
     isRecordingVoiceNote: Boolean,
     onBack: () -> Unit,
+    onRequestManagePassword: () -> Unit = {},
     onRequestDeleteGroup: () -> Unit = {},
     onClearVoiceError: () -> Unit,
     onSendText: (String, Uri?, String, (Result<Unit>) -> Unit) -> Unit,
@@ -466,6 +609,8 @@ private fun GroupRoomDetailView(
     onCancelVoiceNote: () -> Unit,
     onJoinVoice: () -> Unit,
     onToggleVoiceMute: () -> Unit,
+    onToggleVoiceCamera: () -> Unit,
+    onSetVoiceCameraEnabled: (Boolean) -> Unit,
     onToggleVoiceSpeaker: () -> Unit,
     onLeaveVoice: () -> Unit,
     modifier: Modifier = Modifier
@@ -476,7 +621,8 @@ private fun GroupRoomDetailView(
     var attachedType by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
     var micPermissionError by remember { mutableStateOf<String?>(null) }
-    var pendingMicAction by remember { mutableStateOf<String?>(null) }
+    var pendingPermissionAction by remember { mutableStateOf<String?>(null) }
+    var useFrontCamera by remember { mutableStateOf(true) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -521,14 +667,45 @@ private fun GroupRoomDetailView(
     ) { granted ->
         if (granted) {
             micPermissionError = null
-            when (pendingMicAction) {
+            when (pendingPermissionAction) {
                 "join_voice" -> onJoinVoice()
                 "voice_note" -> onStartVoiceNote()
             }
         } else {
-            micPermissionError = "Microphone permission is required for live voice chat and voice notes."
+            micPermissionError = "Microphone permission is required for live talk and voice notes."
         }
-        pendingMicAction = null
+        pendingPermissionAction = null
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            micPermissionError = null
+            onSetVoiceCameraEnabled(true)
+        } else {
+            micPermissionError = "Camera permission is needed to show your face in the live group."
+        }
+    }
+
+    val videoCallPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val micGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val camGranted = results[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (micGranted) {
+            micPermissionError = null
+            onJoinVoice()
+            if (camGranted) {
+                onSetVoiceCameraEnabled(true)
+            } else {
+                micPermissionError = "Joined voice; allow Camera permission to show your face."
+            }
+        } else {
+            micPermissionError = "Microphone permission is required to join live call."
+        }
     }
 
     val ensureMicPermissionThen: (String, () -> Unit) -> Unit = { actionKey, block ->
@@ -540,8 +717,38 @@ private fun GroupRoomDetailView(
             micPermissionError = null
             block()
         } else {
-            pendingMicAction = actionKey
+            pendingPermissionAction = actionKey
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val joinWithFace: () -> Unit = {
+        val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val camGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (micGranted && camGranted) {
+            micPermissionError = null
+            onJoinVoice()
+            onSetVoiceCameraEnabled(true)
+        } else {
+            val needed = buildList {
+                if (!micGranted) add(Manifest.permission.RECORD_AUDIO)
+                if (!camGranted) add(Manifest.permission.CAMERA)
+            }.toTypedArray()
+            videoCallPermissionsLauncher.launch(needed)
+        }
+    }
+
+    val toggleCameraSafe: () -> Unit = {
+        if (isVoiceCameraOn) {
+            onToggleVoiceCamera()
+        } else {
+            val camGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            if (camGranted) {
+                micPermissionError = null
+                onSetVoiceCameraEnabled(true)
+            } else {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
         }
     }
 
@@ -570,18 +777,30 @@ private fun GroupRoomDetailView(
                 onClick = onBack,
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "Back to groups",
-                size = 40.dp,
+                size = 38.dp,
                 testTag = "group_back_button"
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = group.name,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = IvoryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = group.name,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = IvoryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(
+                        imageVector = if (group.isPasswordProtected) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                        contentDescription = if (group.isPasswordProtected) "Password protected" else "Open group",
+                        tint = if (group.isPasswordProtected) YoutubeRed else EmeraldSuccess,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
                 Text(
                     text = group.topic,
                     style = MaterialTheme.typography.labelSmall,
@@ -595,7 +814,9 @@ private fun GroupRoomDetailView(
                 Box {
                     IconButton(
                         onClick = { detailMenuOpen = true },
-                        modifier = Modifier.size(36.dp).testTag("group_detail_menu_button")
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("group_detail_menu_button")
                     ) {
                         Icon(Icons.Filled.MoreVert, contentDescription = "Group options", tint = IvoryText)
                     }
@@ -604,6 +825,20 @@ private fun GroupRoomDetailView(
                         onDismissRequest = { detailMenuOpen = false },
                         containerColor = ObsidianSurface
                     ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (group.isPasswordProtected) "Change / Remove Password" else "Add Password",
+                                    color = IvoryText
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null, tint = IvoryText) },
+                            onClick = {
+                                detailMenuOpen = false
+                                onRequestManagePassword()
+                            },
+                            modifier = Modifier.testTag("group_detail_password_button")
+                        )
                         DropdownMenuItem(
                             text = { Text("Delete group", color = RubyError) },
                             leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
@@ -618,7 +853,7 @@ private fun GroupRoomDetailView(
             }
         }
 
-        // Compact Live Voice Stage Card
+        // Live Voice & Face Camera Stage Card
         FrostedGlassCard(
             modifier = Modifier
                 .fillMaxWidth()
@@ -635,7 +870,7 @@ private fun GroupRoomDetailView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Icon(
                             imageVector = Icons.Filled.PhoneInTalk,
                             contentDescription = null,
@@ -643,40 +878,145 @@ private fun GroupRoomDetailView(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isVoiceJoinedHere) {
-                                "HD Voice Live • ${voiceParticipants.size} active"
-                            } else {
-                                "HD Group Voice Stage"
-                            },
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = if (isVoiceJoinedHere) EmeraldSuccess else IvoryText
-                        )
+                        Column {
+                            Text(
+                                text = if (isVoiceJoinedHere) {
+                                    "Live Call • ${voiceParticipants.size.coerceAtLeast(1)} active"
+                                } else {
+                                    "Live Group Call"
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = if (isVoiceJoinedHere) EmeraldSuccess else IvoryText
+                            )
+                            Text(
+                                text = if (isVoiceJoinedHere) {
+                                    if (isVoiceCameraOn) "Mic & Camera Live" else "Voice Active • Tap Face to turn on camera"
+                                } else {
+                                    "Tap Join to talk live or turn on your face camera"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSilver,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
+                }
 
-                    if (!isVoiceJoinedHere) {
-                        Surface(
-                            color = YoutubeRed,
-                            shape = RoundedCornerShape(12.dp),
+                if (!isVoiceJoinedHere) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { ensureMicPermissionThen("join_voice", onJoinVoice) },
+                            colors = ButtonDefaults.buttonColors(containerColor = YoutubeRed, contentColor = Color.White),
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                             modifier = Modifier
-                                .height(32.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { ensureMicPermissionThen("join_voice", onJoinVoice) }
+                                .weight(1f)
+                                .height(38.dp)
                                 .testTag("join_voice_room_button")
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            ) {
-                                Icon(Icons.Filled.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Join Voice", style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.Bold)
-                            }
+                            Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Join Voice", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                        }
+
+                        OutlinedButton(
+                            onClick = joinWithFace,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, GlassBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = ObsidianElevated,
+                                contentColor = IvoryText
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .testTag("join_voice_with_face_button")
+                        ) {
+                            Icon(Icons.Outlined.Videocam, contentDescription = null, tint = YoutubeRed, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Join + Face", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
                         }
                     }
                 }
 
                 if (isVoiceJoinedHere) {
+                    val hasCamPermission = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+
+                    AnimatedVisibility(visible = isVoiceCameraOn && hasCamPermission) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(176.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, EmeraldSuccess.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                        ) {
+                            SelfFaceCameraPreview(
+                                useFrontCamera = useFrontCamera,
+                                modifier = Modifier.fillMaxSize()
+                            )
+
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(EmeraldSuccess)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (isVoiceMuted) "You (Muted)" else "You • Live Face",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .clickable { useFrontCamera = !useFrontCamera }
+                                        .testTag("flip_self_camera_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Cameraswitch,
+                                            contentDescription = "Flip camera",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (voiceParticipants.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -689,17 +1029,37 @@ private fun GroupRoomDetailView(
                                     participant.speakingLevel
                                 }
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    AnimatedVoiceOrb(
-                                        avatarUrl = participant.avatarUrl,
-                                        fallbackName = participant.username.ifBlank { participant.fullName },
-                                        speakingLevel = level,
-                                        isMuted = participant.isMuted,
-                                        size = 42.dp
-                                    )
+                                    Box(contentAlignment = Alignment.BottomEnd) {
+                                        AnimatedVoiceOrb(
+                                            avatarUrl = participant.avatarUrl,
+                                            fallbackName = participant.username.ifBlank { participant.fullName },
+                                            speakingLevel = level,
+                                            isMuted = participant.isMuted,
+                                            size = 42.dp
+                                        )
+                                        if (participant.isCameraOn) {
+                                            Surface(
+                                                color = EmeraldSuccess,
+                                                shape = CircleShape,
+                                                modifier = Modifier
+                                                    .padding(4.dp)
+                                                    .size(16.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Videocam,
+                                                        contentDescription = "Camera active",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(10.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     Text(
                                         text = if (participant.uid == currentUserId) "You" else "@${participant.username}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (participant.isMuted) MutedSilver else YoutubeRed,
+                                        color = if (participant.isMuted) MutedSilver else IvoryText,
                                         maxLines = 1
                                     )
                                 }
@@ -709,45 +1069,53 @@ private fun GroupRoomDetailView(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        PremiumGlassIconButton(
-                            onClick = onToggleVoiceMute,
+                        StageControlChip(
                             icon = if (isVoiceMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                            contentDescription = if (isVoiceMuted) "Unmute mic" else "Mute mic",
+                            label = if (isVoiceMuted) "Muted" else "Talk",
                             isActive = !isVoiceMuted,
-                            tint = if (isVoiceMuted) RubyError else YoutubeRed,
-                            size = 38.dp,
-                            testTag = "voice_mute_toggle"
+                            activeColor = EmeraldSuccess,
+                            inactiveColor = RubyError,
+                            onClick = onToggleVoiceMute,
+                            modifier = Modifier.weight(1f).testTag("voice_mute_toggle")
                         )
-                        PremiumGlassIconButton(
-                            onClick = onToggleVoiceSpeaker,
+                        StageControlChip(
+                            icon = if (isVoiceCameraOn) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
+                            label = if (isVoiceCameraOn) "Face On" else "Face",
+                            isActive = isVoiceCameraOn,
+                            activeColor = YoutubeRed,
+                            inactiveColor = MutedSilver,
+                            onClick = toggleCameraSafe,
+                            modifier = Modifier.weight(1f).testTag("voice_camera_toggle")
+                        )
+                        StageControlChip(
                             icon = Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = "Toggle speakerphone",
+                            label = if (isSpeakerOn) "Speaker" else "Ear",
                             isActive = isSpeakerOn,
-                            tint = if (isSpeakerOn) YoutubeRed else MutedSilver,
-                            size = 38.dp,
-                            testTag = "voice_speaker_toggle"
+                            activeColor = IvoryText,
+                            inactiveColor = MutedSilver,
+                            onClick = onToggleVoiceSpeaker,
+                            modifier = Modifier.weight(1f).testTag("voice_speaker_toggle")
                         )
-                        Spacer(Modifier.weight(1f))
                         Surface(
-                            color = RubyError.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, RubyError.copy(alpha = 0.55f)),
+                            color = RubyError.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(0.8.dp, RubyError.copy(alpha = 0.55f)),
                             modifier = Modifier
-                                .height(34.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable(onClick = onLeaveVoice)
                                 .testTag("leave_voice_button")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp)
                             ) {
-                                Icon(Icons.Filled.CallEnd, contentDescription = "Leave voice", tint = RubyError, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Leave", style = MaterialTheme.typography.labelMedium, color = RubyError, fontWeight = FontWeight.Bold)
+                                Icon(Icons.Filled.CallEnd, contentDescription = "Leave call", tint = RubyError, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Leave", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = RubyError)
                             }
                         }
                     }
@@ -787,7 +1155,7 @@ private fun GroupRoomDetailView(
             if (messages.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "No messages yet — send text, photos, GIFs, short videos, or voice notes!",
+                        text = "No messages yet — join the live voice & face call above or send text, photos, GIFs, or voice notes!",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedSilver,
                         modifier = Modifier.padding(24.dp)
@@ -917,19 +1285,25 @@ private fun GroupRoomDetailView(
 
             IconButton(
                 onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                modifier = Modifier.size(34.dp).testTag("lounge_attach_photo_button")
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("lounge_attach_photo_button")
             ) {
                 Icon(Icons.Outlined.Image, contentDescription = "Send photo", tint = MutedSilver, modifier = Modifier.size(20.dp))
             }
             IconButton(
                 onClick = { gifPicker.launch(arrayOf("image/gif")) },
-                modifier = Modifier.size(34.dp).testTag("lounge_attach_gif_button")
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("lounge_attach_gif_button")
             ) {
                 Icon(Icons.Outlined.GifBox, contentDescription = "Send GIF", tint = MutedSilver, modifier = Modifier.size(20.dp))
             }
             IconButton(
                 onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                modifier = Modifier.size(34.dp).testTag("lounge_attach_video_button")
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("lounge_attach_video_button")
             ) {
                 Icon(Icons.Outlined.Videocam, contentDescription = "Send short video", tint = MutedSilver, modifier = Modifier.size(20.dp))
             }
@@ -989,6 +1363,44 @@ private fun GroupRoomDetailView(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StageControlChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    isActive: Boolean,
+    activeColor: Color,
+    inactiveColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tint = if (isActive) activeColor else inactiveColor
+    Surface(
+        color = if (isActive) activeColor.copy(alpha = 0.14f) else ObsidianElevated,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(0.8.dp, if (isActive) activeColor.copy(alpha = 0.45f) else GlassBorder),
+        modifier = modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 6.dp)
+        ) {
+            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -1190,10 +1602,13 @@ private fun VoiceNoteInlinePlayer(
 @Composable
 private fun CreateGroupDialog(
     onDismiss: () -> Unit,
-    onCreate: (name: String, topic: String, onDone: (Result<String>) -> Unit) -> Unit
+    onCreate: (name: String, topic: String, password: String?, onDone: (Result<String>) -> Unit) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var topic by remember { mutableStateOf("") }
+    var usePassword by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var isCreating by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
@@ -1201,7 +1616,7 @@ private fun CreateGroupDialog(
         onDismissRequest = { if (!isCreating) onDismiss() },
         containerColor = ObsidianSurface,
         titleContentColor = IvoryText,
-        title = { Text("Create Voice Group", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
+        title = { Text("Create Group", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 VesperTextField(
@@ -1218,9 +1633,127 @@ private fun CreateGroupDialog(
                     value = topic,
                     onValueChange = { topic = it },
                     label = "Topic / Vibe",
-                    placeholder = "Live Voice & Media Chat",
+                    placeholder = "Live Voice & Face Chat",
                     modifier = Modifier.testTag("create_group_topic_input")
                 )
+
+                Text(
+                    text = "Access Mode",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = IvoryText
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = if (!usePassword) EmeraldSuccess.copy(alpha = 0.14f) else ObsidianElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (!usePassword) EmeraldSuccess else GlassBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                usePassword = false
+                                errorText = null
+                            }
+                            .testTag("create_group_open_mode")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.LockOpen,
+                                contentDescription = null,
+                                tint = if (!usePassword) EmeraldSuccess else MutedSilver,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Open",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (!usePassword) EmeraldSuccess else MutedSilver
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = if (usePassword) YoutubeRed.copy(alpha = 0.14f) else ObsidianElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (usePassword) YoutubeRed else GlassBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                usePassword = true
+                                errorText = null
+                            }
+                            .testTag("create_group_password_mode")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = if (usePassword) YoutubeRed else MutedSilver,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Password",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (usePassword) YoutubeRed else MutedSilver
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = usePassword) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = {
+                            password = it
+                            errorText = null
+                        },
+                        label = { Text("Group Password") },
+                        placeholder = { Text("Set room password", color = MutedSilver.copy(alpha = 0.65f)) },
+                        singleLine = true,
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                                    tint = MutedSilver
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = YoutubeRed,
+                            unfocusedBorderColor = GlassBorder,
+                            focusedLabelColor = YoutubeRed,
+                            unfocusedLabelColor = MutedSilver,
+                            focusedTextColor = IvoryText,
+                            unfocusedTextColor = IvoryText,
+                            focusedContainerColor = ObsidianElevated.copy(alpha = 0.55f),
+                            unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("create_group_password_input")
+                    )
+                }
+
                 if (errorText != null) {
                     Text(
                         text = errorText.orEmpty(),
@@ -1238,9 +1771,13 @@ private fun CreateGroupDialog(
                         errorText = "Enter a group name."
                         return@Button
                     }
+                    if (usePassword && password.trim().length < 2) {
+                        errorText = "Enter a password (at least 2 characters)."
+                        return@Button
+                    }
                     isCreating = true
                     errorText = null
-                    onCreate(name, topic) { res ->
+                    onCreate(name, topic, if (usePassword) password.trim() else null) { res ->
                         isCreating = false
                         res.onFailure { err ->
                             errorText = err.localizedMessage ?: "Failed to create group."
@@ -1263,6 +1800,244 @@ private fun CreateGroupDialog(
         },
         dismissButton = {
             TextButton(enabled = !isCreating, onClick = onDismiss) {
+                Text("Cancel", color = MutedSilver)
+            }
+        }
+    )
+}
+
+@Composable
+private fun JoinGroupPasswordDialog(
+    group: GroupRoom,
+    onDismiss: () -> Unit,
+    onUnlocked: () -> Unit
+) {
+    var draft by remember(group.id) { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianSurface,
+        titleContentColor = IvoryText,
+        icon = {
+            Icon(Icons.Outlined.Lock, contentDescription = null, tint = YoutubeRed, modifier = Modifier.size(26.dp))
+        },
+        title = {
+            Text(
+                text = "Join \"${group.name}\"",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "This group requires a password to join.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedSilver
+                )
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = {
+                        draft = it
+                        errorText = null
+                    },
+                    label = { Text("Enter Password") },
+                    singleLine = true,
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { visible = !visible }) {
+                            Icon(
+                                imageVector = if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (visible) "Hide" else "Show",
+                                tint = MutedSilver
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = YoutubeRed,
+                        unfocusedBorderColor = GlassBorder,
+                        focusedLabelColor = YoutubeRed,
+                        unfocusedLabelColor = MutedSilver,
+                        focusedTextColor = IvoryText,
+                        unfocusedTextColor = IvoryText,
+                        focusedContainerColor = ObsidianElevated.copy(alpha = 0.55f),
+                        unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("join_group_password_input")
+                )
+                if (errorText != null) {
+                    Text(
+                        text = errorText.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RubyError
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (draft.isBlank()) {
+                        errorText = "Enter the group password."
+                    } else if (group.verifyPassword(draft)) {
+                        onUnlocked()
+                    } else {
+                        errorText = "Incorrect password. Please try again."
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = YoutubeRed, contentColor = Color.White),
+                modifier = Modifier.testTag("confirm_join_group_password_button")
+            ) {
+                Text("Unlock & Join", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = MutedSilver)
+            }
+        }
+    )
+}
+
+@Composable
+private fun ManageGroupPasswordDialog(
+    group: GroupRoom,
+    onDismiss: () -> Unit,
+    onSave: (newPassword: String?, onDone: (Result<Unit>) -> Unit) -> Unit
+) {
+    var usePassword by remember(group.id) { mutableStateOf(group.isPasswordProtected) }
+    var draft by remember(group.id) { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        containerColor = ObsidianSurface,
+        titleContentColor = IvoryText,
+        title = {
+            Text(
+                text = "Group Access & Password",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = if (!usePassword) EmeraldSuccess.copy(alpha = 0.14f) else ObsidianElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (!usePassword) EmeraldSuccess else GlassBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                usePassword = false
+                                errorText = null
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Open (No Password)",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (!usePassword) EmeraldSuccess else MutedSilver
+                            )
+                        }
+                    }
+                    Surface(
+                        color = if (usePassword) YoutubeRed.copy(alpha = 0.14f) else ObsidianElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (usePassword) YoutubeRed else GlassBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                usePassword = true
+                                errorText = null
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Password Lock",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (usePassword) YoutubeRed else MutedSilver
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = usePassword) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = {
+                            draft = it
+                            errorText = null
+                        },
+                        label = { Text("New Password") },
+                        placeholder = { Text("Enter new password", color = MutedSilver.copy(alpha = 0.65f)) },
+                        singleLine = true,
+                        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { visible = !visible }) {
+                                Icon(
+                                    imageVector = if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (visible) "Hide" else "Show",
+                                    tint = MutedSilver
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = YoutubeRed,
+                            unfocusedBorderColor = GlassBorder,
+                            focusedLabelColor = YoutubeRed,
+                            unfocusedLabelColor = MutedSilver,
+                            focusedTextColor = IvoryText,
+                            unfocusedTextColor = IvoryText,
+                            focusedContainerColor = ObsidianElevated.copy(alpha = 0.55f),
+                            unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (errorText != null) {
+                    Text(text = errorText.orEmpty(), style = MaterialTheme.typography.bodySmall, color = RubyError)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSaving,
+                onClick = {
+                    if (usePassword && draft.trim().length < 2) {
+                        errorText = "Enter at least 2 characters for the password."
+                        return@Button
+                    }
+                    isSaving = true
+                    onSave(if (usePassword) draft.trim() else null) { res ->
+                        isSaving = false
+                        res.onFailure { err -> errorText = err.localizedMessage ?: "Failed to update password." }
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = YoutubeRed, contentColor = Color.White)
+            ) {
+                Text(if (usePassword) "Save Password" else "Make Open", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !isSaving, onClick = onDismiss) {
                 Text("Cancel", color = MutedSilver)
             }
         }

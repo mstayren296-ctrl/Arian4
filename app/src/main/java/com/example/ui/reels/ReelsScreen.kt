@@ -8,12 +8,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,18 +35,20 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MovieFilter
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbDown
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -56,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -83,6 +88,7 @@ import com.example.data.formatYouTubeCount
 import com.example.data.rememberResolvedMediaModel
 import com.example.ui.components.FloatingHeartBurst
 import com.example.ui.components.LuxuryEmptyStateCard
+import com.example.ui.components.ShortsSkeletonPlaceholder
 import com.example.ui.components.VesperAvatar
 import com.example.ui.components.VesperVideoPlayer
 import com.example.ui.theme.IvoryText
@@ -112,6 +118,9 @@ fun ReelsScreen(
     onDislikeReel: (PostItem) -> Unit = {},
     onOpenComments: (PostItem) -> Unit,
     onDeleteReel: (PostItem) -> Unit = {},
+    onDeleteAllMyPosts: () -> Unit = {},
+    onReportReel: (PostItem) -> Unit = {},
+    onBlockUser: (PostItem) -> Unit = {},
     onOpenUploadReel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -122,10 +131,7 @@ fun ReelsScreen(
     ) {
         when (reelsState) {
             is UiState.Loading -> {
-                CircularProgressIndicator(
-                    color = YoutubeRed,
-                    modifier = Modifier.align(Alignment.Center)
-                )
+                ShortsSkeletonPlaceholder()
             }
             is UiState.Error -> {
                 Text(
@@ -197,7 +203,10 @@ fun ReelsScreen(
                             onToggleLike = { onLikeReel(reel, null) },
                             onDislike = { onDislikeReel(reel) },
                             onOpenComments = { onOpenComments(reel) },
-                            onDelete = { onDeleteReel(reel) }
+                            onDelete = { onDeleteReel(reel) },
+                            onDeleteAllMyPosts = onDeleteAllMyPosts,
+                            onReport = { onReportReel(reel) },
+                            onBlockUser = { onBlockUser(reel) }
                         )
                     }
                 }
@@ -223,7 +232,10 @@ private fun ReelPageItem(
     onToggleLike: () -> Unit,
     onDislike: () -> Unit,
     onOpenComments: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onDeleteAllMyPosts: () -> Unit,
+    onReport: () -> Unit,
+    onBlockUser: () -> Unit
 ) {
     val context = LocalContext.current
     val isLiked = reel.likedBy.contains(currentUserId)
@@ -235,6 +247,7 @@ private fun ReelPageItem(
     var burstTrigger by remember { mutableIntStateOf(0) }
     var topMenuExpanded by remember { mutableStateOf(false) }
     var isSavedLocally by rememberSaveable(reel.resolvedPostId) { mutableStateOf(false) }
+    var lastLikeTapMs by remember(reel.resolvedPostId) { mutableLongStateOf(0L) }
 
     val likeScale by animateFloatAsState(
         targetValue = if (isLiked) 1.2f else 1f,
@@ -270,8 +283,14 @@ private fun ReelPageItem(
                         allowTapToTogglePlayPause = true,
                         showBottomProgressBar = true,
                         onDoubleTapCenter = {
-                            burstTrigger += 1
-                            onDoubleTapLike()
+                            val now = System.currentTimeMillis()
+                            if (now - lastLikeTapMs >= 500L) {
+                                lastLikeTapMs = now
+                                burstTrigger += 1
+                                if (!isLiked) {
+                                    onDoubleTapLike()
+                                }
+                            }
                         },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -309,11 +328,17 @@ private fun ReelPageItem(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(reel.resolvedPostId) {
+                        .pointerInput(reel.resolvedPostId, isLiked) {
                             detectTapGestures(
                                 onDoubleTap = {
-                                    burstTrigger += 1
-                                    onDoubleTapLike()
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastLikeTapMs >= 500L) {
+                                        lastLikeTapMs = now
+                                        burstTrigger += 1
+                                        if (!isLiked) {
+                                            onDoubleTapLike()
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -411,6 +436,28 @@ private fun ReelPageItem(
                             onOpenCreatorChannel()
                         }
                     )
+                    if (!isOwner) {
+                        DropdownMenuItem(
+                            text = { Text("Report Short", color = IvoryText) },
+                            leadingIcon = { Icon(Icons.Outlined.Flag, contentDescription = null, tint = IvoryText) },
+                            onClick = {
+                                topMenuExpanded = false
+                                onReport()
+                            },
+                            modifier = Modifier.testTag("reel_report_button_${reel.resolvedPostId}")
+                        )
+                        if (reel.resolvedAuthorId.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("Block User", color = RubyError) },
+                                leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = RubyError) },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    onBlockUser()
+                                },
+                                modifier = Modifier.testTag("reel_block_button_${reel.resolvedPostId}")
+                            )
+                        }
+                    }
                     if (isOwner) {
                         DropdownMenuItem(
                             text = { Text("Delete Short", color = RubyError) },
@@ -421,21 +468,31 @@ private fun ReelPageItem(
                             },
                             modifier = Modifier.testTag("reel_delete_button_${reel.resolvedPostId}")
                         )
+                        DropdownMenuItem(
+                            text = { Text("Delete all my videos & photos", color = RubyError) },
+                            leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = RubyError) },
+                            onClick = {
+                                topMenuExpanded = false
+                                onDeleteAllMyPosts()
+                            },
+                            modifier = Modifier.testTag("reel_delete_all_my_posts_${reel.resolvedPostId}")
+                        )
                     }
                 }
             }
         }
 
+        val bottomScrimBrush = remember {
+            Brush.verticalGradient(
+                listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+            )
+        }
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(240.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
-                    )
-                )
+                .background(bottomScrimBrush)
         )
 
         FloatingHeartBurst(
@@ -443,18 +500,34 @@ private fun ReelPageItem(
             modifier = Modifier.align(Alignment.Center)
         )
 
-        // YouTube Shorts Right Rail
+        // YouTube Shorts Right Rail (strict 500ms tap debounce + isolated click target)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 18.dp),
+                .padding(end = 10.dp, bottom = 18.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = {}, onDoubleTap = {})
+                },
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .clickable(onClick = onToggleLike)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastLikeTapMs >= 650L) {
+                            lastLikeTapMs = now
+                            onToggleLike()
+                        }
+                    }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("reel_like_button_${reel.resolvedPostId}")
             ) {
                 Icon(
@@ -462,7 +535,7 @@ private fun ReelPageItem(
                     contentDescription = "Like Short",
                     tint = if (isLiked) YoutubeRed else Color.White,
                     modifier = Modifier
-                        .size(26.dp)
+                        .size(27.dp)
                         .scale(likeScale)
                 )
                 Spacer(Modifier.height(3.dp))
@@ -475,15 +548,28 @@ private fun ReelPageItem(
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .clickable(onClick = onDislike)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastLikeTapMs >= 650L) {
+                            lastLikeTapMs = now
+                            onDislike()
+                        }
+                    }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("reel_dislike_button_${reel.resolvedPostId}")
             ) {
                 Icon(
                     imageVector = if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
                     contentDescription = "Dislike Short",
                     tint = if (isDisliked) YoutubeRed else Color.White,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(25.dp)
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
@@ -593,7 +679,7 @@ private fun ReelPageItem(
             }
         }
 
-        // Bottom-Start Creator Attribution & Subscribe Pill
+        // Bottom-Start Creator Attribution & Follow Pill
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -620,9 +706,9 @@ private fun ReelPageItem(
                 )
                 if (!isOwner && reel.resolvedAuthorId.isNotBlank()) {
                     Spacer(Modifier.width(10.dp))
-                    val isSubscribed = followingUserIds.contains(reel.resolvedAuthorId)
+                    val isFollowing = followingUserIds.contains(reel.resolvedAuthorId)
                     Surface(
-                        color = if (isSubscribed) Color.White.copy(alpha = 0.22f) else Color.White,
+                        color = if (isFollowing) Color.White.copy(alpha = 0.22f) else Color.White,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .height(28.dp)
@@ -635,9 +721,9 @@ private fun ReelPageItem(
                             modifier = Modifier.padding(horizontal = 11.dp)
                         ) {
                             Text(
-                                text = if (isSubscribed) "Subscribed" else "Subscribe",
+                                text = if (isFollowing) "Following" else "Follow",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (isSubscribed) Color.White else Color.Black
+                                color = if (isFollowing) Color.White else Color.Black
                             )
                         }
                     }

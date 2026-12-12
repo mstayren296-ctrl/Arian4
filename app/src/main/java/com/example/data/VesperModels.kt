@@ -199,6 +199,14 @@ data class CommentItem(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+fun hashGroupPassword(rawPassword: String): String {
+    val clean = rawPassword.trim()
+    if (clean.isEmpty()) return ""
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(("vesper_group_salt:$clean").toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class GroupRoom(
@@ -209,9 +217,19 @@ data class GroupRoom(
     val creatorUsername: String = "",
     val memberCount: Long = 1L,
     val lastMessagePreview: String = "",
+    val hasPassword: Boolean = false,
+    val passwordHash: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val isPasswordProtected: Boolean
+        get() = hasPassword && passwordHash.isNotBlank()
+
+    fun verifyPassword(entered: String): Boolean {
+        if (!isPasswordProtected) return true
+        return hashGroupPassword(entered) == passwordHash
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -236,7 +254,33 @@ data class VoiceParticipant(
     val username: String = "",
     val avatarUrl: String = "",
     val isMuted: Boolean = false,
+    val isCameraOn: Boolean = false,
     val speakingLevel: Float = 0f
+)
+
+enum class ReportReason(val label: String, val code: String, val description: String) {
+    SPAM("Spam or Misleading", "spam", "Scams, repetitive posts, or misleading clickbait"),
+    COPYRIGHT("Copyright Infringement", "copyright", "Re-uploaded or copyrighted video/audio without permission"),
+    HARMFUL_ILLEGAL("Harmful, Violent, or Illegal", "harmful_illegal", "Violence, dangerous acts, hate, or illegal content"),
+    NSFW_ADULT("Adult / NSFW Content", "nsfw_adult", "Sexually explicit or inappropriate material")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ContentReport(
+    @DocumentId val id: String = "",
+    val targetType: String = "video",
+    val targetId: String = "",
+    val postId: String = "",
+    val targetAuthorId: String = "",
+    val targetAuthorUsername: String = "",
+    val targetTitle: String = "",
+    val reporterUid: String = "",
+    val reporterUsername: String = "",
+    val reason: String = "",
+    val details: String = "",
+    val status: String = "pending",
+    val createdAtMillis: Long = 0L
 )
 
 sealed interface UiState<out T> {
@@ -320,17 +364,23 @@ object FirestoreMappers {
         )
     }
 
-    fun mapToGroupRoom(docId: String, data: Map<String, Any?>): GroupRoom = GroupRoom(
-        id = docId.ifBlank { data.str("id") },
-        name = data.str("name"),
-        topic = data.str("topic"),
-        creatorId = data.str("creatorId", "creator_id"),
-        creatorUsername = data.str("creatorUsername", "creator_username"),
-        memberCount = data.long("memberCount", "member_count", default = 1L).coerceAtLeast(1L),
-        lastMessagePreview = data.str("lastMessagePreview", "last_message_preview"),
-        createdAt = data.timestamp("createdAt", "timestamp"),
-        updatedAt = data.timestamp("updatedAt", "createdAt", "timestamp")
-    )
+    fun mapToGroupRoom(docId: String, data: Map<String, Any?>): GroupRoom {
+        val hash = data.str("passwordHash", "password_hash")
+        val flag = data.bool("hasPassword", "has_password", default = hash.isNotBlank())
+        return GroupRoom(
+            id = docId.ifBlank { data.str("id") },
+            name = data.str("name"),
+            topic = data.str("topic"),
+            creatorId = data.str("creatorId", "creator_id"),
+            creatorUsername = data.str("creatorUsername", "creator_username"),
+            memberCount = data.long("memberCount", "member_count", default = 1L).coerceAtLeast(1L),
+            lastMessagePreview = data.str("lastMessagePreview", "last_message_preview"),
+            hasPassword = flag && hash.isNotBlank(),
+            passwordHash = hash,
+            createdAt = data.timestamp("createdAt", "timestamp"),
+            updatedAt = data.timestamp("updatedAt", "createdAt", "timestamp")
+        )
+    }
 
     fun mapToGroupMessage(docId: String, data: Map<String, Any?>): GroupMessage = GroupMessage(
         id = docId.ifBlank { data.str("id") },

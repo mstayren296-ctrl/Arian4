@@ -34,9 +34,12 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
@@ -54,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -110,6 +114,9 @@ fun WatchVideoScreen(
     onWatchMinuteTick: (Long) -> Unit,
     onViewQualified30s: () -> Unit = {},
     onDeletePost: (PostItem) -> Unit,
+    onDeleteAllMyPosts: () -> Unit = {},
+    onReportPost: (PostItem) -> Unit = {},
+    onBlockUser: (PostItem) -> Unit = {},
     onMinimize: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -120,6 +127,7 @@ fun WatchVideoScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isSavedLocally by remember { mutableStateOf(false) }
     var descriptionExpanded by remember { mutableStateOf(false) }
+    var lastLikeTapMs by remember(post.resolvedPostId) { mutableLongStateOf(0L) }
 
     DisposableEffect(isFullscreen) {
         if (isFullscreen) {
@@ -143,7 +151,7 @@ fun WatchVideoScreen(
     val isLiked = post.likedBy.contains(currentUserId)
     val isDisliked = post.dislikedBy.contains(currentUserId)
     val isOwner = post.resolvedAuthorId == currentUserId
-    val isSubscribed = followingUserIds.contains(post.resolvedAuthorId)
+    val isFollowing = followingUserIds.contains(post.resolvedAuthorId)
     val isPhoto = post.isPhotoPost
 
     Box(
@@ -293,7 +301,7 @@ fun WatchVideoScreen(
                         }
                     }
 
-                    // Channel Row: Avatar + Name + Compact Subscribe Pill
+                    // Channel Row: Avatar + Name + Compact Follow Pill
                     item(key = "watch_channel_row") {
                         Row(
                             modifier = Modifier
@@ -325,7 +333,7 @@ fun WatchVideoScreen(
                             }
                             if (!isOwner && post.resolvedAuthorId.isNotBlank()) {
                                 Surface(
-                                    color = if (isSubscribed) ObsidianElevated else IvoryText,
+                                    color = if (isFollowing) ObsidianElevated else IvoryText,
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .height(30.dp)
@@ -338,9 +346,9 @@ fun WatchVideoScreen(
                                         modifier = Modifier.padding(horizontal = 12.dp)
                                     ) {
                                         Text(
-                                            text = if (isSubscribed) "Subscribed" else "Subscribe",
+                                            text = if (isFollowing) "Following" else "Follow",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (isSubscribed) IvoryText else ObsidianVoid
+                                            color = if (isFollowing) IvoryText else ObsidianVoid
                                         )
                                     }
                                 }
@@ -367,7 +375,13 @@ fun WatchVideoScreen(
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
-                                            .clickable { onToggleLike(post) }
+                                            .clickable {
+                                                val now = System.currentTimeMillis()
+                                                if (now - lastLikeTapMs >= 650L) {
+                                                    lastLikeTapMs = now
+                                                    onToggleLike(post)
+                                                }
+                                            }
                                             .padding(start = 11.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
                                             .testTag("watch_like_button")
                                     ) {
@@ -393,7 +407,13 @@ fun WatchVideoScreen(
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .clickable { onToggleDislike(post) }
+                                            .clickable {
+                                                val now = System.currentTimeMillis()
+                                                if (now - lastLikeTapMs >= 650L) {
+                                                    lastLikeTapMs = now
+                                                    onToggleDislike(post)
+                                                }
+                                            }
                                             .padding(start = 8.dp, end = 11.dp, top = 6.dp, bottom = 6.dp)
                                             .testTag("watch_dislike_button")
                                     ) {
@@ -430,6 +450,24 @@ fun WatchVideoScreen(
                                 testTag = "watch_save_button"
                             )
 
+                            if (!isOwner) {
+                                WatchActionPill(
+                                    icon = Icons.Outlined.Flag,
+                                    label = "Report",
+                                    onClick = { onReportPost(post) },
+                                    testTag = "watch_report_button"
+                                )
+                                if (post.resolvedAuthorId.isNotBlank()) {
+                                    WatchActionPill(
+                                        icon = Icons.Outlined.Block,
+                                        label = "Block",
+                                        tintOverride = RubyError,
+                                        onClick = { onBlockUser(post) },
+                                        testTag = "watch_block_button"
+                                    )
+                                }
+                            }
+
                             if (isOwner) {
                                 WatchActionPill(
                                     icon = Icons.Outlined.DeleteOutline,
@@ -438,6 +476,38 @@ fun WatchVideoScreen(
                                     onClick = { showDeleteConfirm = true },
                                     testTag = "watch_delete_button"
                                 )
+                                var ownerMenuExpanded by remember { mutableStateOf(false) }
+                                Box {
+                                    WatchActionPill(
+                                        icon = Icons.Filled.MoreVert,
+                                        label = "More",
+                                        onClick = { ownerMenuExpanded = true },
+                                        testTag = "watch_owner_more_button"
+                                    )
+                                    DropdownMenu(
+                                        expanded = ownerMenuExpanded,
+                                        onDismissRequest = { ownerMenuExpanded = false },
+                                        containerColor = ObsidianSurface
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Delete this video", color = RubyError) },
+                                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
+                                            onClick = {
+                                                ownerMenuExpanded = false
+                                                showDeleteConfirm = true
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Delete all my videos & photos", color = RubyError) },
+                                            leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = RubyError) },
+                                            onClick = {
+                                                ownerMenuExpanded = false
+                                                onDeleteAllMyPosts()
+                                            },
+                                            modifier = Modifier.testTag("watch_delete_all_my_posts")
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -576,8 +646,11 @@ fun WatchVideoScreen(
                         items(relatedPosts.take(10), key = { "rel_${it.resolvedPostId}" }) { rel ->
                             RelatedVideoFullCard(
                                 post = rel,
+                                isOwner = rel.resolvedAuthorId == currentUserId,
                                 onClick = { onSelectRelatedVideo(rel) },
-                                onOpenChannel = { onOpenCreatorChannel(rel) }
+                                onOpenChannel = { onOpenCreatorChannel(rel) },
+                                onReport = { onReportPost(rel) },
+                                onBlockUser = { onBlockUser(rel) }
                             )
                         }
                     }
@@ -657,8 +730,11 @@ private fun WatchActionPill(
 @Composable
 private fun RelatedVideoFullCard(
     post: PostItem,
+    isOwner: Boolean,
     onClick: () -> Unit,
-    onOpenChannel: () -> Unit
+    onOpenChannel: () -> Unit,
+    onReport: () -> Unit,
+    onBlockUser: () -> Unit
 ) {
     val thumbModel = rememberResolvedMediaModel(
         post.resolvedThumbRef.ifBlank { post.resolvedMediaRef },
@@ -760,6 +836,26 @@ private fun RelatedVideoFullCard(
                             onOpenChannel()
                         }
                     )
+                    if (!isOwner) {
+                        DropdownMenuItem(
+                            text = { Text("Report Content", color = IvoryText) },
+                            leadingIcon = { Icon(Icons.Outlined.Flag, contentDescription = null, tint = IvoryText) },
+                            onClick = {
+                                menuOpen = false
+                                onReport()
+                            }
+                        )
+                        if (post.resolvedAuthorId.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("Block User", color = RubyError) },
+                                leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = RubyError) },
+                                onClick = {
+                                    menuOpen = false
+                                    onBlockUser()
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }

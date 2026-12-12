@@ -22,8 +22,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,9 +29,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Share
@@ -42,6 +43,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,10 +79,12 @@ import com.example.data.PostItem
 import com.example.data.UiState
 import com.example.data.formatYouTubeCount
 import com.example.data.rememberResolvedMediaModel
+import com.example.ui.components.FeedSkeletonList
 import com.example.ui.components.FloatingHeartBurst
 import com.example.ui.components.FrostedGlassCard
 import com.example.ui.components.LuxuryEmptyStateCard
 import com.example.ui.components.VesperAvatar
+import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianElevated
@@ -116,6 +121,9 @@ fun FeedScreen(
     onLikePost: (PostItem, Boolean?) -> Unit,
     onOpenComments: (PostItem) -> Unit,
     onDeletePost: (PostItem) -> Unit,
+    onDeleteAllMyPosts: () -> Unit = {},
+    onReportPost: (PostItem) -> Unit = {},
+    onBlockUser: (PostItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -127,10 +135,7 @@ fun FeedScreen(
         loadedPosts.filter { it.isVisibleTo(currentUserId) }
     }
 
-    // Strict Separation: Banners ONLY in Banner Slider; Regular 16:9 Videos ONLY in Home Feed.
-    val bannerPosts = remember(visiblePosts) {
-        visiblePosts.filter { it.isBannerPost }
-    }
+    // Strict Separation: Regular 16:9 Videos ONLY in Home Feed (Banners/Photos belong strictly on Channel Posts).
     val longFormVideos = remember(visiblePosts, selectedFilter) {
         val base = visiblePosts.filter { it.isLongVideo }
         if (selectedFilter == "All") {
@@ -143,7 +148,7 @@ fun FeedScreen(
         longFormVideos.take(visibleVideoCount)
     }
 
-    val headerOffset = 1 + if (bannerPosts.isNotEmpty()) 1 else 0
+    val headerOffset = 1
     val focusedPostIndex by remember(headerOffset, pagedVideos.size) {
         derivedStateOf {
             val layout = listState.layoutInfo
@@ -184,7 +189,7 @@ fun FeedScreen(
     }
 
     PullToRefreshBox(
-        isRefreshing = isRefreshing,
+        isRefreshing = isRefreshing && postsState !is UiState.Loading,
         onRefresh = onRefreshFeed,
         modifier = modifier
             .fillMaxSize()
@@ -196,67 +201,54 @@ fun FeedScreen(
             contentPadding = PaddingValues(top = 6.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "feed_filter_chips") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FEED_FILTERS.forEach { filter ->
-                        val active = selectedFilter == filter
-                        Surface(
-                            color = if (active) IvoryText else ObsidianElevated,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { selectedFilter = filter }
-                                .testTag("feed_filter_${filter.lowercase()}")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp)
+            item(key = "feed_filter_chips", contentType = "filter_chips") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FEED_FILTERS.forEach { filter ->
+                            val active = selectedFilter == filter
+                            Surface(
+                                color = if (active) IvoryText else ObsidianElevated,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { selectedFilter = filter }
+                                    .testTag("feed_filter_${filter.lowercase()}")
                             ) {
-                                Text(
-                                    text = filter,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = if (active) ObsidianVoid else IvoryText
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                ) {
+                                    Text(
+                                        text = filter,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (active) ObsidianVoid else IvoryText
+                                    )
+                                }
                             }
                         }
                     }
-                }
-            }
-
-            if (bannerPosts.isNotEmpty()) {
-                item(key = "feed_banner_carousel") {
-                    HomeBannerCarousel(
-                        banners = bannerPosts,
-                        currentUserId = currentUserId,
-                        onOpenCreatorChannel = onOpenCreatorChannel,
-                        onDeleteBanner = onDeletePost
-                    )
+                    HorizontalDivider(color = GlassBorderSubtle, thickness = 0.6.dp)
                 }
             }
 
             when (postsState) {
                 is UiState.Loading -> {
-                    item(key = "feed_loading") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 64.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(color = YoutubeRed)
-                        }
+                    item(key = "feed_loading", contentType = "loading") {
+                        FeedSkeletonList(count = 4)
                     }
                 }
                 is UiState.Error -> {
-                    item(key = "feed_error") {
+                    item(key = "feed_error", contentType = "error") {
                         FrostedGlassCard(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -287,8 +279,8 @@ fun FeedScreen(
                     }
                 }
                 is UiState.Success -> {
-                    if (pagedVideos.isEmpty() && bannerPosts.isEmpty()) {
-                        item(key = "feed_empty") {
+                    if (pagedVideos.isEmpty()) {
+                        item(key = "feed_empty", contentType = "empty") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -306,28 +298,11 @@ fun FeedScreen(
                                 )
                             }
                         }
-                    } else if (pagedVideos.isEmpty()) {
-                        item(key = "feed_videos_empty") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 20.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                LuxuryEmptyStateCard(
-                                    title = "No videos yet",
-                                    subtitle = "Upload a 16:9 video to appear in the Home feed.",
-                                    icon = Icons.Outlined.MovieCreation,
-                                    ctaText = "Upload Video",
-                                    onCtaClick = onOpenUploadForPost,
-                                    modifier = Modifier.widthIn(max = 520.dp)
-                                )
-                            }
-                        }
                     } else {
                         itemsIndexed(
                             items = pagedVideos,
-                            key = { _, post -> post.resolvedPostId.ifBlank { post.resolvedMediaRef } }
+                            key = { _, post -> post.resolvedPostId.ifBlank { post.resolvedMediaRef } },
+                            contentType = { _, _ -> "video_card" }
                         ) { index, post ->
                             YouTubeFeedVideoCard(
                                 post = post,
@@ -340,9 +315,16 @@ fun FeedScreen(
                                 onToggleLike = { onLikePost(post, null) },
                                 onOpenComments = { onOpenComments(post) },
                                 onDelete = { onDeletePost(post) },
+                                onDeleteAllMyPosts = onDeleteAllMyPosts,
+                                onReport = { onReportPost(post) },
+                                onBlockUser = { onBlockUser(post) },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("feed_post_card_$index")
+                            )
+                            HorizontalDivider(
+                                color = GlassBorderSubtle,
+                                thickness = 0.6.dp
                             )
                         }
 
@@ -370,167 +352,6 @@ fun FeedScreen(
 }
 
 @Composable
-private fun HomeBannerCarousel(
-    banners: List<PostItem>,
-    currentUserId: String,
-    onOpenCreatorChannel: (PostItem) -> Unit,
-    onDeleteBanner: (PostItem) -> Unit
-) {
-    val context = LocalContext.current
-    val pagerState = rememberPagerState(pageCount = { banners.size })
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("home_banner_carousel")
-    ) {
-        HorizontalPager(
-            state = pagerState,
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            pageSpacing = 10.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) { page ->
-            val banner = banners[page]
-            val isOwner = banner.resolvedAuthorId == currentUserId
-            val bannerModel = rememberResolvedMediaModel(
-                banner.resolvedMediaRef.ifBlank { banner.resolvedThumbRef },
-                defaultExt = "jpg"
-            )
-            var menuOpen by remember { mutableStateOf(false) }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF151519))
-                    .clickable { onOpenCreatorChannel(banner) }
-            ) {
-                if (bannerModel != null) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(bannerModel)
-                            .crossfade(true)
-                            .size(900, 506)
-                            .build(),
-                        contentDescription = banner.resolvedTitle.ifBlank { "Featured Banner" },
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(86.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.84f))
-                            )
-                        )
-                )
-
-                Surface(
-                    color = YoutubeRed,
-                    shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                ) {
-                    Text(
-                        text = "BANNER",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
-                }
-
-                if (isOwner) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                    ) {
-                        IconButton(
-                            onClick = { menuOpen = true },
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.52f))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "Banner options",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = menuOpen,
-                            onDismissRequest = { menuOpen = false },
-                            containerColor = ObsidianSurface
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Delete Banner", color = RubyError) },
-                                leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
-                                onClick = {
-                                    menuOpen = false
-                                    onDeleteBanner(banner)
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    if (banner.resolvedTitle.isNotBlank()) {
-                        Text(
-                            text = banner.resolvedTitle,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = "@${banner.username.ifBlank { banner.userFullName }}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.85f),
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-
-        if (banners.size > 1) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                banners.indices.forEach { idx ->
-                    val selected = pagerState.currentPage == idx
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 3.dp)
-                            .size(width = if (selected) 16.dp else 6.dp, height = 6.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) YoutubeRed else MutedSilver.copy(alpha = 0.4f))
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun YouTubeFeedVideoCard(
     post: PostItem,
     currentUserId: String,
@@ -542,15 +363,24 @@ private fun YouTubeFeedVideoCard(
     onToggleLike: () -> Unit,
     onOpenComments: () -> Unit,
     onDelete: () -> Unit,
+    onDeleteAllMyPosts: () -> Unit,
+    onReport: () -> Unit,
+    onBlockUser: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val isLiked = post.likedBy.contains(currentUserId)
     val isOwner = post.resolvedAuthorId == currentUserId
-    val isSubscribed = followingUserIds.contains(post.resolvedAuthorId)
+    val isFollowing = followingUserIds.contains(post.resolvedAuthorId)
     val thumbRef = post.resolvedThumbRef.ifBlank { post.resolvedMediaRef }
     var burstTrigger by remember { mutableIntStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
+    var lastLikeTapMs by remember(post.resolvedPostId) { mutableLongStateOf(0L) }
+    val thumbPlaceholderBrush = remember {
+        Brush.verticalGradient(
+            listOf(Color(0xFF1F1F24), Color(0xFF0E0E10))
+        )
+    }
 
     // Home Feed renders ONLY crisp 16:9 thumbnails + duration badge (Zero auto-play players -> no double audio bug)
     Column(
@@ -568,8 +398,12 @@ private fun YouTubeFeedVideoCard(
                     detectTapGestures(
                         onTap = { onOpenWatch() },
                         onDoubleTap = {
-                            burstTrigger += 1
-                            onDoubleTapLike()
+                            val now = System.currentTimeMillis()
+                            if (now - lastLikeTapMs >= 650L) {
+                                lastLikeTapMs = now
+                                burstTrigger += 1
+                                onDoubleTapLike()
+                            }
                         }
                     )
                 }
@@ -578,18 +412,14 @@ private fun YouTubeFeedVideoCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xFF1F1F24), Color(0xFF0E0E10))
-                        )
-                    ),
+                    .background(thumbPlaceholderBrush),
                 contentAlignment = Alignment.Center
             ) {
                 if (posterModel != null) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(posterModel)
-                            .crossfade(true)
+                            .crossfade(false)
                             .size(720, 405)
                             .build(),
                         contentDescription = post.resolvedTitle.ifBlank { "Video thumbnail" },
@@ -664,8 +494,9 @@ private fun YouTubeFeedVideoCard(
                 Spacer(Modifier.height(3.dp))
                 val ageLabel = formatRelativeAge((post.createdAt ?: post.timestamp)?.toDate()?.time)
                 val metricPart = "${formatYouTubeCount(post.viewsCount)} views"
+                val categorySuffix = post.category.takeIf { it.isNotBlank() }?.let { "  •  $it" }.orEmpty()
                 Text(
-                    text = "${post.userFullName.ifBlank { post.username }}  •  $metricPart  •  $ageLabel",
+                    text = "${post.userFullName.ifBlank { post.username }}  •  $metricPart  •  $ageLabel$categorySuffix",
                     style = MaterialTheme.typography.bodySmall,
                     color = MutedSilver,
                     maxLines = 1,
@@ -705,7 +536,11 @@ private fun YouTubeFeedVideoCard(
                         },
                         onClick = {
                             menuExpanded = false
-                            onToggleLike()
+                            val now = System.currentTimeMillis()
+                            if (now - lastLikeTapMs >= 650L) {
+                                lastLikeTapMs = now
+                                onToggleLike()
+                            }
                         },
                         modifier = Modifier.testTag("like_button_${post.resolvedPostId}")
                     )
@@ -743,7 +578,7 @@ private fun YouTubeFeedVideoCard(
                     )
                     if (!isOwner && post.resolvedAuthorId.isNotBlank()) {
                         DropdownMenuItem(
-                            text = { Text(if (isSubscribed) "Unsubscribe" else "Subscribe", color = IvoryText) },
+                            text = { Text(if (isFollowing) "Unfollow" else "Follow", color = IvoryText) },
                             leadingIcon = { Icon(Icons.Outlined.Subscriptions, contentDescription = null, tint = IvoryText) },
                             onClick = {
                                 menuExpanded = false
@@ -751,6 +586,28 @@ private fun YouTubeFeedVideoCard(
                             },
                             modifier = Modifier.testTag("post_subscribe_button_${post.resolvedPostId}")
                         )
+                    }
+                    if (!isOwner) {
+                        DropdownMenuItem(
+                            text = { Text("Report Content", color = IvoryText) },
+                            leadingIcon = { Icon(Icons.Outlined.Flag, contentDescription = null, tint = IvoryText) },
+                            onClick = {
+                                menuExpanded = false
+                                onReport()
+                            },
+                            modifier = Modifier.testTag("feed_report_post_${post.resolvedPostId}")
+                        )
+                        if (post.resolvedAuthorId.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("Block User", color = RubyError) },
+                                leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = RubyError) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onBlockUser()
+                                },
+                                modifier = Modifier.testTag("feed_block_user_${post.resolvedPostId}")
+                            )
+                        }
                     }
                     if (isOwner) {
                         DropdownMenuItem(
@@ -761,6 +618,15 @@ private fun YouTubeFeedVideoCard(
                                 onDelete()
                             },
                             modifier = Modifier.testTag("feed_delete_post_${post.resolvedPostId}")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete all my videos & photos", color = RubyError) },
+                            leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = RubyError) },
+                            onClick = {
+                                menuExpanded = false
+                                onDeleteAllMyPosts()
+                            },
+                            modifier = Modifier.testTag("feed_delete_all_my_posts_${post.resolvedPostId}")
                         )
                     }
                 }

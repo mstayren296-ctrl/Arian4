@@ -89,6 +89,8 @@ import com.example.media.VideoInspectResult
 import com.example.ui.UploadStatus
 import com.example.ui.UploadTargetType
 import com.example.ui.components.ShimmeringLuxuryButton
+import com.example.ui.components.TermsAcceptanceCheckbox
+import com.example.ui.components.TermsAndGuidelinesDialog
 import com.example.ui.components.VesperTextField
 import com.example.ui.components.VesperVideoPlayer
 import com.example.ui.theme.GlassBorder
@@ -159,6 +161,8 @@ fun UploadStudioModal(
     var category by remember { mutableStateOf("General") }
     var visibility by remember { mutableStateOf("Public") }
 
+    var hasAgreedToTerms by remember { mutableStateOf(false) }
+    var showTermsDialog by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
     var submittedFrameFile by remember { mutableStateOf<File?>(null) }
 
@@ -285,8 +289,8 @@ fun UploadStudioModal(
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 18.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -364,7 +368,7 @@ fun UploadStudioModal(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(190.dp)
+                    .height(156.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(ObsidianElevated)
                     .border(1.dp, if (selectedUri != null) YoutubeRed.copy(alpha = 0.65f) else GlassBorder, RoundedCornerShape(14.dp))
@@ -787,11 +791,21 @@ fun UploadStudioModal(
                 }
             }
 
+            TermsAcceptanceCheckbox(
+                checked = hasAgreedToTerms,
+                onCheckedChange = {
+                    hasAgreedToTerms = it
+                    if (it) localError = null
+                },
+                onReadTermsClick = { showTermsDialog = true },
+                testTag = "studio_terms_checkbox"
+            )
+
             localError?.let {
                 Surface(
                     color = RubyError.copy(alpha = 0.12f),
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, RubyError.copy(alpha = 0.45f)),
+                    border = BorderStroke(0.8.dp, RubyError.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -815,6 +829,10 @@ fun UploadStudioModal(
                     val uri = selectedUri
                     if (uri == null) {
                         localError = "Please select or record a video or banner image first."
+                        return@ShimmeringLuxuryButton
+                    }
+                    if (!hasAgreedToTerms) {
+                        localError = "Please confirm that your upload follows our Terms & Community Guidelines."
                         return@ShimmeringLuxuryButton
                     }
 
@@ -857,11 +875,17 @@ fun UploadStudioModal(
                     onDismiss()
                 },
                 testTag = "studio_publish_button",
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth(0.76f)
+                    .align(Alignment.CenterHorizontally)
             )
 
             Spacer(Modifier.height(8.dp))
         }
+    }
+
+    if (showTermsDialog) {
+        TermsAndGuidelinesDialog(onDismiss = { showTermsDialog = false })
     }
 }
 

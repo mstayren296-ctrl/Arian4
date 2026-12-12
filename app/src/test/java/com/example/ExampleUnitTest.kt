@@ -417,6 +417,172 @@ class ExampleUnitTest {
         assertEquals("2000", parsed[1].parentCommentId)
         assertEquals("creator", parsed[1].replyToUsername)
     }
+
+    @Test
+    fun feedRecommendationEngine_ranksByRelevanceAndFiltersBlockedOrWrongTypes() {
+        val now = 1_800_000_000_000L
+        val olderEngagedFollowed = PostItem(
+            id = "v_followed",
+            userId = "creator_fav",
+            mediaType = "video",
+            postType = "video",
+            mediaUrl = "https://cdn.example.com/v1.mp4",
+            category = "Tech",
+            viewsCount = 25_000L,
+            likesCount = 1_500L,
+            commentsCount = 120L,
+            createdAt = com.google.firebase.Timestamp(java.util.Date(now - 6 * 3_600_000L))
+        )
+        val coldLowEngagement = PostItem(
+            id = "v_cold",
+            userId = "creator_other",
+            mediaType = "video",
+            postType = "video",
+            mediaUrl = "https://cdn.example.com/v2.mp4",
+            category = "Music",
+            viewsCount = 2L,
+            likesCount = 0L,
+            commentsCount = 0L,
+            createdAt = com.google.firebase.Timestamp(java.util.Date(now - 72 * 3_600_000L))
+        )
+        val blockedCreatorVideo = PostItem(
+            id = "v_blocked",
+            userId = "creator_blocked",
+            mediaType = "video",
+            postType = "video",
+            mediaUrl = "https://cdn.example.com/v3.mp4",
+            viewsCount = 999_999L,
+            createdAt = com.google.firebase.Timestamp(java.util.Date(now - 1_000L))
+        )
+        val shortVideo = PostItem(
+            id = "s_1",
+            userId = "creator_fav",
+            mediaType = "video",
+            postType = "short",
+            isReel = true,
+            mediaUrl = "https://cdn.example.com/s1.mp4",
+            createdAt = com.google.firebase.Timestamp(java.util.Date(now - 1_000L))
+        )
+        val bannerPost = PostItem(
+            id = "b_1",
+            userId = "creator_fav",
+            mediaType = "image",
+            postType = "banner",
+            mediaUrl = "https://cdn.example.com/b1.jpg",
+            createdAt = com.google.firebase.Timestamp(java.util.Date(now - 1_000L))
+        )
+
+        val allItems = listOf(coldLowEngagement, blockedCreatorVideo, shortVideo, bannerPost, olderEngagedFollowed)
+        val rankedLong = com.example.data.FeedRecommendationEngine.rankLongFormVideos(
+            posts = allItems,
+            currentUserId = "viewer_1",
+            followingUserIds = setOf("creator_fav"),
+            blockedUserIds = setOf("creator_blocked"),
+            nowMillis = now
+        )
+        assertEquals(listOf("v_followed", "v_cold"), rankedLong.map { it.id })
+
+        val rankedShorts = com.example.data.FeedRecommendationEngine.rankShortsFeed(
+            posts = allItems,
+            currentUserId = "viewer_1",
+            blockedUserIds = setOf("creator_blocked"),
+            nowMillis = now
+        )
+        assertEquals(listOf("s_1"), rankedShorts.map { it.id })
+    }
+
+    @Test
+    fun likeDebounceGate_preventsRapidTapsAndHoldsOptimisticLock() {
+        val gate = com.example.data.LikeDebounceGate(cooldownMs = 500L)
+        assertTrue(gate.tryAcquire("short_1", nowMs = 1_000L))
+        assertTrue(gate.isOptimisticStateLocked("short_1", nowMs = 1_050L))
+        // Rapid tap while in-flight and within 500ms must be rejected
+        assertFalse(gate.tryAcquire("short_1", nowMs = 1_100L))
+
+        gate.release("short_1", nowMs = 1_200L)
+        // Within 500ms cooldown from initial tap (1000..1499), still blocked
+        assertFalse(gate.tryAcquire("short_1", nowMs = 1_350L))
+        // Still locked briefly to ignore stale Firebase snapshot echo
+        assertTrue(gate.isOptimisticStateLocked("short_1", nowMs = 1_400L))
+
+        // After cooldown (500ms) and after release, a new tap succeeds
+        assertTrue(gate.tryAcquire("short_1", nowMs = 1_600L))
+        // Independent post IDs do not block one another
+        assertTrue(gate.tryAcquire("short_2", nowMs = 1_600L))
+    }
+
+    @Test
+    fun groupRoom_passwordHashingAndVerification_workForOpenAndLockedRooms() {
+        val openRoom = com.example.data.GroupRoom(
+            id = "g_open",
+            name = "Chill Lounge",
+            hasPassword = false,
+            passwordHash = ""
+        )
+        assertFalse(openRoom.isPasswordProtected)
+        assertTrue(openRoom.verifyPassword(""))
+        assertTrue(openRoom.verifyPassword("anything"))
+
+        val hash = com.example.data.hashGroupPassword("secret42")
+        assertTrue(hash.isNotBlank())
+        val lockedRoom = com.example.data.GroupRoom(
+            id = "g_locked",
+            name = "VIP Room",
+            hasPassword = true,
+            passwordHash = hash
+        )
+        assertTrue(lockedRoom.isPasswordProtected)
+        assertTrue(lockedRoom.verifyPassword("secret42"))
+        assertTrue(lockedRoom.verifyPassword("  secret42  "))
+        assertFalse(lockedRoom.verifyPassword("wrong"))
+        assertFalse(lockedRoom.verifyPassword(""))
+    }
+
+    @Test
+    fun homeFeed_excludesChannelLogosBannersAndImages() {
+        val now = 1_800_000_000_000L
+        val regularVideo = PostItem(
+            id = "vid_1",
+            userId = "u1",
+            mediaType = "video",
+            postType = "video",
+            mediaUrl = "https://cdn.example.com/video.mp4",
+            createdAt = com.google.firebase.Timestamp(java.util.Date(now - 5_000L))
+        )
+        val bannerUpload = PostItem(
+            id = "banner_1",
+            userId = "u1",
+            mediaType = "image",
+            postType = "banner",
+            mediaUrl = "https://cdn.example.com/banner.jpg",
+            createdAt = com.google.firebase.Timestamp(java.util.Date(now - 1_000L))
+        )
+        val imageLogoUpload = PostItem(
+            id = "logo_1",
+            userId = "u1",
+            mediaType = "image",
+            postType = "image",
+            mediaUrl = "https://cdn.example.com/logo.png",
+            createdAt = com.google.firebase.Timestamp(java.util.Date(now - 500L))
+        )
+
+        val homeVideos = com.example.data.FeedRecommendationEngine.rankLongFormVideos(
+            posts = listOf(bannerUpload, imageLogoUpload, regularVideo),
+            currentUserId = "viewer_1",
+            nowMillis = now
+        )
+        assertEquals(listOf("vid_1"), homeVideos.map { it.id })
+    }
+
+    @Test
+    fun likeDebounceGate_holdsOptimisticLockForExtendedSnapshotWindow() {
+        val gate = com.example.data.LikeDebounceGate(cooldownMs = 700L)
+        assertTrue(gate.tryAcquire("vid_99", nowMs = 10_000L))
+        gate.release("vid_99", nowMs = 10_200L)
+        // Optimistic lock holds for 2.5s post-release to block stale server snapshot flicker
+        assertTrue(gate.isOptimisticStateLocked("vid_99", nowMs = 12_000L))
+        assertFalse(gate.isOptimisticStateLocked("vid_99", nowMs = 13_000L))
+    }
 }
 
 

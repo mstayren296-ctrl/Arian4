@@ -96,7 +96,13 @@ class VesperRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            get(Source.DEFAULT).await()
+            try {
+                get(Source.CACHE).await()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                get(Source.DEFAULT).await()
+            }
         }
 
     private fun DataSnapshot.toStringAnyMap(): Map<String, Any?>? {
@@ -326,7 +332,13 @@ class VesperRepository(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    db.collection("users").document(uid).get(Source.DEFAULT).await()
+                    try {
+                        db.collection("users").document(uid).get(Source.CACHE).await()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        db.collection("users").document(uid).get(Source.DEFAULT).await()
+                    }
                 }
                 safeToUser(snap)
             }
@@ -1054,7 +1066,13 @@ class VesperRepository(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                db.collection("posts").document(postId).get(Source.DEFAULT).await()
+                try {
+                    db.collection("posts").document(postId).get(Source.CACHE).await()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    db.collection("posts").document(postId).get(Source.DEFAULT).await()
+                }
             }
             safeToPost(snap)
         }
@@ -1086,36 +1104,142 @@ class VesperRepository(
         Result.failure(e)
     }
 
+    suspend fun deleteAllPostsForUser(uid: String): Result<Int> = try {
+        val authUid = requireUid()
+        check(authUid == uid) { "You can only delete your own videos and photos." }
+
+        val targetIds = linkedSetOf<String>()
+
+        runCatching {
+            val rtdbSnap = rtdb.getReference("posts").get().await()
+            rtdbSnap.children.forEach { child ->
+                val id = child.key.orEmpty()
+                val map = child.toStringAnyMap() ?: return@forEach
+                val author = ((map["userId"] as? String)
+                    ?: (map["authorId"] as? String)
+                    ?: (map["author_id"] as? String)).orEmpty()
+                if (id.isNotBlank() && author == uid) {
+                    targetIds.add(id)
+                }
+            }
+            targetIds.chunked(100).forEach { chunk ->
+                val updates = chunk.associateWith<String, Any?> { null }
+                runCatching { rtdb.getReference("posts").updateChildren(updates).await() }
+            }
+        }
+
+        val fsDocRefs = linkedMapOf<String, com.google.firebase.firestore.DocumentReference>()
+        runCatching {
+            listOf("userId", "authorId", "author_id").forEach { field ->
+                val snap = runCatching {
+                    db.collection("posts").whereEqualTo(field, uid).get().await()
+                }.getOrNull()
+                snap?.documents?.forEach { doc ->
+                    targetIds.add(doc.id)
+                    fsDocRefs[doc.id] = doc.reference
+                }
+            }
+            targetIds.forEach { postId ->
+                if (!fsDocRefs.containsKey(postId)) {
+                    fsDocRefs[postId] = db.collection("posts").document(postId)
+                }
+            }
+            fsDocRefs.values.toList().chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { ref -> batch.delete(ref) }
+                runCatching { batch.commit().await() }
+            }
+        }
+
+        val resetUserStats = mapOf<String, Any>(
+            "postsCount" to 0L,
+            "totalViews" to 0L,
+            "watchTimeMinutes" to 0L,
+            "totalLikesReceived" to 0L
+        )
+        runCatching { rtdb.getReference("users").child(uid).updateChildren(resetUserStats).await() }
+        runCatching { db.collection("users").document(uid).set(resetUserStats, SetOptions.merge()).await() }
+
+        Result.success(targetIds.size)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "posts/user/$uid")
+        Result.failure(e)
+    }
+
     suspend fun togglePostLike(
         postId: String,
         shouldLike: Boolean,
         currentlyDisliked: Boolean = false
     ): Result<Unit> = try {
         val uid = requireUid()
-        val rtdbUpdates = mutableMapOf<String, Any?>(
-            "likedBy/$uid" to if (shouldLike) true else null,
-            "likesCount" to ServerValue.increment(if (shouldLike) 1L else -1L)
-        )
-        if (shouldLike && currentlyDisliked) {
-            rtdbUpdates["dislikedBy/$uid"] = null
-            rtdbUpdates["dislikesCount"] = ServerValue.increment(-1L)
-        }
-        val rtdbRes = runCatching {
-            rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await()
-        }
+        val currentPost = runCatching { getPostOnce(postId) }.getOrNull()
 
-        val postRef = db.collection("posts").document(postId)
-        val fsUpdates = mutableMapOf<String, Any>(
-            "likedBy" to if (shouldLike) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid),
-            "likesCount" to FieldValue.increment(if (shouldLike) 1L else -1L)
-        )
-        if (shouldLike && currentlyDisliked) {
-            fsUpdates["dislikedBy"] = FieldValue.arrayRemove(uid)
-            fsUpdates["dislikesCount"] = FieldValue.increment(-1L)
-        }
-        val fsRes = runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() }
-        if (rtdbRes.isFailure && fsRes.isFailure) {
-            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+        if (currentPost != null) {
+            val baseLiked = currentPost.likedBy.filter { it.isNotBlank() }.toMutableSet()
+            val baseDisliked = currentPost.dislikedBy.filter { it.isNotBlank() }.toMutableSet()
+
+            if (shouldLike) {
+                baseLiked.add(uid)
+                baseDisliked.remove(uid)
+            } else {
+                baseLiked.remove(uid)
+            }
+
+            val exactLikesCount = baseLiked.size.toLong()
+            val exactDislikesCount = baseDisliked.size.toLong()
+
+            val rtdbUpdates = mutableMapOf<String, Any?>(
+                "likedBy/$uid" to if (shouldLike) true else null,
+                "likesCount" to exactLikesCount
+            )
+            if (shouldLike || currentlyDisliked) {
+                rtdbUpdates["dislikedBy/$uid"] = if (baseDisliked.contains(uid)) true else null
+                rtdbUpdates["dislikesCount"] = exactDislikesCount
+            }
+            val rtdbRes = runCatching {
+                rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await()
+            }
+
+            val postRef = db.collection("posts").document(postId)
+            val fsUpdates = mutableMapOf<String, Any>(
+                "likedBy" to baseLiked.toList(),
+                "likesCount" to exactLikesCount,
+                "dislikedBy" to baseDisliked.toList(),
+                "dislikesCount" to exactDislikesCount
+            )
+            val fsRes = runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() }
+            if (rtdbRes.isFailure && fsRes.isFailure) {
+                throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+            }
+        } else {
+            val deltaLike = if (shouldLike) 1L else -1L
+            val rtdbUpdates = mutableMapOf<String, Any?>(
+                "likedBy/$uid" to if (shouldLike) true else null,
+                "likesCount" to ServerValue.increment(deltaLike)
+            )
+            if (shouldLike && currentlyDisliked) {
+                rtdbUpdates["dislikedBy/$uid"] = null
+                rtdbUpdates["dislikesCount"] = ServerValue.increment(-1L)
+            }
+            val rtdbRes = runCatching {
+                rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await()
+            }
+
+            val postRef = db.collection("posts").document(postId)
+            val fsUpdates = mutableMapOf<String, Any>(
+                "likedBy" to if (shouldLike) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid),
+                "likesCount" to FieldValue.increment(deltaLike)
+            )
+            if (shouldLike && currentlyDisliked) {
+                fsUpdates["dislikedBy"] = FieldValue.arrayRemove(uid)
+                fsUpdates["dislikesCount"] = FieldValue.increment(-1L)
+            }
+            val fsRes = runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() }
+            if (rtdbRes.isFailure && fsRes.isFailure) {
+                throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+            }
         }
         Result.success(Unit)
     } catch (e: CancellationException) {
@@ -1131,30 +1255,72 @@ class VesperRepository(
         currentlyLiked: Boolean = false
     ): Result<Unit> = try {
         val uid = requireUid()
-        val rtdbUpdates = mutableMapOf<String, Any?>(
-            "dislikedBy/$uid" to if (shouldDislike) true else null,
-            "dislikesCount" to ServerValue.increment(if (shouldDislike) 1L else -1L)
-        )
-        if (shouldDislike && currentlyLiked) {
-            rtdbUpdates["likedBy/$uid"] = null
-            rtdbUpdates["likesCount"] = ServerValue.increment(-1L)
-        }
-        val rtdbRes = runCatching {
-            rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await()
-        }
+        val currentPost = runCatching { getPostOnce(postId) }.getOrNull()
 
-        val postRef = db.collection("posts").document(postId)
-        val fsUpdates = mutableMapOf<String, Any>(
-            "dislikedBy" to if (shouldDislike) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid),
-            "dislikesCount" to FieldValue.increment(if (shouldDislike) 1L else -1L)
-        )
-        if (shouldDislike && currentlyLiked) {
-            fsUpdates["likedBy"] = FieldValue.arrayRemove(uid)
-            fsUpdates["likesCount"] = FieldValue.increment(-1L)
-        }
-        val fsRes = runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() }
-        if (rtdbRes.isFailure && fsRes.isFailure) {
-            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+        if (currentPost != null) {
+            val baseDisliked = currentPost.dislikedBy.filter { it.isNotBlank() }.toMutableSet()
+            val baseLiked = currentPost.likedBy.filter { it.isNotBlank() }.toMutableSet()
+
+            if (shouldDislike) {
+                baseDisliked.add(uid)
+                baseLiked.remove(uid)
+            } else {
+                baseDisliked.remove(uid)
+            }
+
+            val exactLikesCount = baseLiked.size.toLong()
+            val exactDislikesCount = baseDisliked.size.toLong()
+
+            val rtdbUpdates = mutableMapOf<String, Any?>(
+                "dislikedBy/$uid" to if (shouldDislike) true else null,
+                "dislikesCount" to exactDislikesCount
+            )
+            if (shouldDislike || currentlyLiked) {
+                rtdbUpdates["likedBy/$uid"] = if (baseLiked.contains(uid)) true else null
+                rtdbUpdates["likesCount"] = exactLikesCount
+            }
+            val rtdbRes = runCatching {
+                rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await()
+            }
+
+            val postRef = db.collection("posts").document(postId)
+            val fsUpdates = mutableMapOf<String, Any>(
+                "dislikedBy" to baseDisliked.toList(),
+                "dislikesCount" to exactDislikesCount,
+                "likedBy" to baseLiked.toList(),
+                "likesCount" to exactLikesCount
+            )
+            val fsRes = runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() }
+            if (rtdbRes.isFailure && fsRes.isFailure) {
+                throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+            }
+        } else {
+            val deltaDislike = if (shouldDislike) 1L else -1L
+            val rtdbUpdates = mutableMapOf<String, Any?>(
+                "dislikedBy/$uid" to if (shouldDislike) true else null,
+                "dislikesCount" to ServerValue.increment(deltaDislike)
+            )
+            if (shouldDislike && currentlyLiked) {
+                rtdbUpdates["likedBy/$uid"] = null
+                rtdbUpdates["likesCount"] = ServerValue.increment(-1L)
+            }
+            val rtdbRes = runCatching {
+                rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await()
+            }
+
+            val postRef = db.collection("posts").document(postId)
+            val fsUpdates = mutableMapOf<String, Any>(
+                "dislikedBy" to if (shouldDislike) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid),
+                "dislikesCount" to FieldValue.increment(deltaDislike)
+            )
+            if (shouldDislike && currentlyLiked) {
+                fsUpdates["likedBy"] = FieldValue.arrayRemove(uid)
+                fsUpdates["likesCount"] = FieldValue.increment(-1L)
+            }
+            val fsRes = runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() }
+            if (rtdbRes.isFailure && fsRes.isFailure) {
+                throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+            }
         }
         Result.success(Unit)
     } catch (e: CancellationException) {
@@ -1218,11 +1384,15 @@ class VesperRepository(
         user: UserProfile,
         name: String,
         topic: String,
+        password: String? = null,
         preallocatedId: String? = null
     ): Result<String> = try {
         val uid = requireUid()
         val cleanName = name.trim()
         require(cleanName.isNotBlank()) { "Group name is required." }
+        val cleanPass = password?.trim().orEmpty()
+        val hasPass = cleanPass.isNotEmpty()
+        val passHash = if (hasPass) hashGroupPassword(cleanPass) else ""
         val groupId = preallocatedId?.takeIf { it.isNotBlank() } ?: newGroupId()
         val nowMs = System.currentTimeMillis()
         val rtdbPayload = hashMapOf<String, Any>(
@@ -1233,6 +1403,8 @@ class VesperRepository(
             "creatorUsername" to user.username.ifBlank { "member" },
             "memberCount" to 1L,
             "lastMessagePreview" to "Group created by @${user.username.ifBlank { "member" }}",
+            "hasPassword" to hasPass,
+            "passwordHash" to passHash,
             "createdAt" to nowMs,
             "updatedAt" to nowMs
         )
@@ -1245,6 +1417,8 @@ class VesperRepository(
             "creatorUsername" to user.username.ifBlank { "member" },
             "memberCount" to 1L,
             "lastMessagePreview" to "Group created by @${user.username.ifBlank { "member" }}",
+            "hasPassword" to hasPass,
+            "passwordHash" to passHash,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -1257,6 +1431,50 @@ class VesperRepository(
         throw e
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.CREATE, "groups")
+        Result.failure(e)
+    }
+
+    suspend fun updateGroupPassword(
+        groupId: String,
+        newPassword: String?
+    ): Result<Unit> = try {
+        val uid = requireUid()
+        val rtdbGroupRef = rtdb.getReference("groups").child(groupId)
+        val rtdbSnap = runCatching { rtdbGroupRef.get().await() }.getOrNull()
+        val groupRef = db.collection("groups").document(groupId)
+        val fsSnap = runCatching { groupRef.get().await() }.getOrNull()
+        val creatorId = (rtdbSnap?.toStringAnyMap()?.get("creatorId") as? String)
+            ?: fsSnap?.getString("creatorId").orEmpty()
+        check(creatorId == uid || creatorId.isBlank()) { "Only the group creator can change group password." }
+
+        val cleanPass = newPassword?.trim().orEmpty()
+        val hasPass = cleanPass.isNotEmpty()
+        val passHash = if (hasPass) hashGroupPassword(cleanPass) else ""
+        val nowMs = System.currentTimeMillis()
+        val rtdbUpdates = mapOf<String, Any>(
+            "hasPassword" to hasPass,
+            "passwordHash" to passHash,
+            "updatedAt" to nowMs
+        )
+        val rtdbRes = runCatching { rtdbGroupRef.updateChildren(rtdbUpdates).await() }
+        val fsRes = runCatching {
+            groupRef.set(
+                mapOf(
+                    "hasPassword" to hasPass,
+                    "passwordHash" to passHash,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            ).await()
+        }
+        if (rtdbRes.isFailure && fsRes.isFailure) {
+            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "groups/$groupId")
         Result.failure(e)
     }
 
@@ -1546,6 +1764,125 @@ class VesperRepository(
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.DELETE, "posts/wipe")
         Result.failure(e)
+    }
+
+    suspend fun submitContentReport(report: ContentReport): Result<Unit> = try {
+        val uid = requireUid()
+        val cleanReason = report.reason.trim().take(80)
+        require(cleanReason.isNotBlank()) { "Please select a report reason." }
+        val cleanDetails = report.details.trim().take(500)
+        val reportId = rtdb.getReference("reports").push().key?.takeIf { it.isNotBlank() }
+            ?: db.collection("reports").document().id
+        val nowMs = System.currentTimeMillis()
+
+        val rtdbPayload = hashMapOf<String, Any>(
+            "id" to reportId,
+            "targetType" to report.targetType.trim().ifBlank { "video" },
+            "targetId" to report.targetId.trim(),
+            "postId" to report.postId.trim(),
+            "targetAuthorId" to report.targetAuthorId.trim(),
+            "targetAuthorUsername" to report.targetAuthorUsername.trim(),
+            "targetTitle" to report.targetTitle.trim().take(200),
+            "reporterUid" to uid,
+            "reporterUsername" to report.reporterUsername.trim(),
+            "reason" to cleanReason,
+            "details" to cleanDetails,
+            "status" to "pending",
+            "createdAtMillis" to nowMs
+        )
+        val rtdbRes = runCatching {
+            rtdb.getReference("reports").child(reportId).setValue(rtdbPayload).await()
+        }
+
+        val fsPayload = HashMap<String, Any>(rtdbPayload).apply {
+            put("createdAt", FieldValue.serverTimestamp())
+        }
+        val fsRes = runCatching {
+            db.collection("reports").document(reportId).set(fsPayload).await()
+        }
+
+        if (rtdbRes.isFailure && fsRes.isFailure) {
+            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.CREATE, "reports")
+        Result.failure(e)
+    }
+
+    suspend fun blockUser(currentUid: String, targetUid: String): Result<Unit> = try {
+        val uid = requireUid()
+        check(uid == currentUid) { "Unauthorized block request." }
+        val cleanTarget = targetUid.trim()
+        require(cleanTarget.isNotBlank() && cleanTarget != uid) { "Invalid user to block." }
+
+        val rtdbRes = runCatching {
+            rtdb.getReference("users").child(uid).child("blockedUsers").child(cleanTarget).setValue(true).await()
+        }
+        val fsRes = runCatching {
+            db.collection("users").document(uid).set(
+                mapOf("blockedUsers" to FieldValue.arrayUnion(cleanTarget)),
+                SetOptions.merge()
+            ).await()
+        }
+        if (rtdbRes.isFailure && fsRes.isFailure) {
+            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "users/$currentUid/blockedUsers")
+        Result.failure(e)
+    }
+
+    suspend fun unblockUser(currentUid: String, targetUid: String): Result<Unit> = try {
+        val uid = requireUid()
+        check(uid == currentUid) { "Unauthorized unblock request." }
+        val cleanTarget = targetUid.trim()
+        if (cleanTarget.isBlank()) return Result.success(Unit)
+
+        runCatching {
+            rtdb.getReference("users").child(uid).child("blockedUsers").child(cleanTarget).removeValue().await()
+        }
+        runCatching {
+            db.collection("users").document(uid).set(
+                mapOf("blockedUsers" to FieldValue.arrayRemove(cleanTarget)),
+                SetOptions.merge()
+            ).await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "users/$currentUid/blockedUsers")
+        Result.failure(e)
+    }
+
+    fun observeBlockedUserIds(uid: String): Flow<Set<String>> = callbackFlow {
+        if (uid.isBlank()) {
+            trySend(emptySet())
+            awaitClose {}
+            return@callbackFlow
+        }
+        val ref = rtdb.getReference("users").child(uid).child("blockedUsers")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val blocked = snapshot.children.mapNotNull { child ->
+                    val enabled = (child.value as? Boolean) ?: true
+                    if (enabled) child.key?.takeIf { it.isNotBlank() } else null
+                }.toSet()
+                trySend(blocked)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                // Non-fatal
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
     }
 
     companion object {

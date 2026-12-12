@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,21 +33,25 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,11 +98,14 @@ import com.example.data.PostItem
 import com.example.data.UserProfile
 import com.example.data.formatYouTubeCount
 import com.example.data.rememberResolvedMediaModel
+import com.example.ui.components.BlockedUsersDialog
 import com.example.ui.components.PremiumGlassIconButton
 import com.example.ui.components.ShortsSortOrder
+import com.example.ui.components.TermsAndGuidelinesDialog
 import com.example.ui.components.VesperAvatar
 import com.example.ui.components.VesperTextField
 import com.example.ui.components.VesperVideoPlayer
+import com.example.ui.components.YouTubeCommunityPostCard
 import com.example.ui.components.YouTubeEmptyChannelState
 import com.example.ui.components.YouTubeShortGridTile
 import com.example.ui.components.YouTubeSubChipsRow
@@ -105,6 +113,7 @@ import com.example.ui.components.YouTubeVideoRow
 import com.example.ui.permissions.evaluateVesperPermissions
 import com.example.ui.search.FollowUsersSheetDialog
 import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianElevated
@@ -115,8 +124,9 @@ import com.example.ui.theme.YoutubeRed
 
 private enum class ProfileTab(val label: String) {
     HOME("Home"),
+    SHORTS("Shorts"),
     VIDEOS("Videos"),
-    SHORTS("Shorts")
+    POSTS("Posts")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -130,9 +140,7 @@ fun ProfileScreen(
     isDarkMode: Boolean = false,
     isRefreshing: Boolean = false,
     isWipingData: Boolean = false,
-    googleWebClientId: String = "",
     onToggleDarkMode: (Boolean) -> Unit = {},
-    onSaveGoogleWebClientId: (String) -> Unit = {},
     onUpdateProfile: (
         fullName: String,
         username: String,
@@ -153,6 +161,9 @@ fun ProfileScreen(
     onDislikePost: (PostItem) -> Unit = {},
     onOpenComments: (PostItem) -> Unit = {},
     onDeletePost: (String) -> Unit,
+    onDeleteAllMyPosts: () -> Unit = {},
+    blockedUserIds: Set<String> = emptySet(),
+    onUnblockUser: (String) -> Unit = {},
     onWipeAllUsersVideos: () -> Unit = {},
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
@@ -160,9 +171,13 @@ fun ProfileScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var showEditDialog by remember { mutableStateOf(false) }
+    var showChannelOverflowMenu by remember { mutableStateOf(false) }
+    var showAnalyticsDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showWipeConfirmDialog by remember { mutableStateOf(false) }
-    var showGoogleClientDialog by remember { mutableStateOf(false) }
+    var showBlockedUsersDialog by remember { mutableStateOf(false) }
+    var showTermsDialog by remember { mutableStateOf(false) }
+    var detailsExpanded by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(ProfileTab.HOME) }
     var previewPost by remember { mutableStateOf<PostItem?>(null) }
     var permRefreshTick by remember { mutableIntStateOf(0) }
@@ -225,34 +240,36 @@ fun ProfileScreen(
             .background(ObsidianVoid)
     ) {
         PullToRefreshBox(
-            isRefreshing = isRefreshing,
+            isRefreshing = isRefreshing && userPosts.isNotEmpty(),
             onRefresh = onRefreshProfile,
             modifier = Modifier.fillMaxSize()
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Professional YouTube Channel Header: Rounded Banner on top -> 80dp Avatar -> Name & @handle -> Stats -> Bio -> Sleek Action Pills
+                // Full-width edge-to-edge YouTube Channel Banner + expanded profile section
                 item(key = "profile_card") {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 680.dp)
-                            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp)
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         val bannerModel = rememberResolvedMediaModel(resolvedBanner, defaultExt = "jpg")
+                        val bannerFallbackBrush = remember {
+                            Brush.linearGradient(
+                                listOf(Color(0xFF1E1E24), Color(0xFF420D18), Color(0xFF141418))
+                            )
+                        }
+                        val bannerScrimBrush = remember {
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f))
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(132.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(Color(0xFF1E1E24), Color(0xFF420D18), Color(0xFF141418))
-                                    )
-                                )
+                                .height(176.dp)
+                                .background(bannerFallbackBrush)
                                 .clickable { showEditDialog = true }
                                 .testTag("profile_channel_banner")
                         ) {
@@ -272,228 +289,274 @@ fun ProfileScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.Image,
                                         contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.72f),
-                                        modifier = Modifier.size(16.dp)
+                                        tint = Color.White.copy(alpha = 0.78f),
+                                        modifier = Modifier.size(18.dp)
                                     )
                                     Text(
                                         text = "Add channel banner",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White.copy(alpha = 0.8f)
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White.copy(alpha = 0.85f)
                                     )
                                 }
                             }
 
-                            // Top-right Settings Icon directly overlaid on banner
-                            Surface(
-                                color = Color.Black.copy(alpha = 0.56f),
-                                shape = CircleShape,
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(76.dp)
+                                    .align(Alignment.BottomCenter)
+                                    .background(bannerScrimBrush)
+                            )
+
+                            // Top-right 3-dot Channel Menu (Creator Analytics, Settings, Safety, Delete All)
+                            Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(10.dp)
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .clickable { showSettingsDialog = true }
-                                    .testTag("profile_overflow_menu_button")
+                                    .padding(12.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Settings,
-                                        contentDescription = "Channel Settings",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.56f),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .clickable { showChannelOverflowMenu = true }
+                                        .testTag("profile_overflow_menu_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.MoreVert,
+                                            contentDescription = "Channel options",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showChannelOverflowMenu,
+                                    onDismissRequest = { showChannelOverflowMenu = false },
+                                    containerColor = ObsidianSurface
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Creator Analytics", color = IvoryText) },
+                                        leadingIcon = { Icon(Icons.Outlined.Analytics, contentDescription = null, tint = YoutubeRed) },
+                                        onClick = {
+                                            showChannelOverflowMenu = false
+                                            showAnalyticsDialog = true
+                                        },
+                                        modifier = Modifier.testTag("profile_menu_analytics")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Channel Settings", color = IvoryText) },
+                                        leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null, tint = IvoryText) },
+                                        onClick = {
+                                            showChannelOverflowMenu = false
+                                            showSettingsDialog = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Blocked Users (${blockedUserIds.size})", color = IvoryText) },
+                                        leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = IvoryText) },
+                                        onClick = {
+                                            showChannelOverflowMenu = false
+                                            showBlockedUsersDialog = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Terms & Community Guidelines", color = IvoryText) },
+                                        leadingIcon = { Icon(Icons.Outlined.Gavel, contentDescription = null, tint = IvoryText) },
+                                        onClick = {
+                                            showChannelOverflowMenu = false
+                                            showTermsDialog = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete all my videos & photos", color = RubyError) },
+                                        leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = RubyError) },
+                                        onClick = {
+                                            showChannelOverflowMenu = false
+                                            onDeleteAllMyPosts()
+                                        },
+                                        modifier = Modifier.testTag("profile_menu_delete_all_posts")
                                     )
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(14.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            VesperAvatar(
-                                avatarUrl = resolvedAvatar,
-                                fallbackName = resolvedName,
-                                size = 80.dp
-                            )
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = resolvedName,
-                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = IvoryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = "@$resolvedUsername  •  $totalVideoUploads ${if (totalVideoUploads == 1) "video" else "videos"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MutedSilver,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text(
-                                        text = "${formatYouTubeCount(followersTotal)} subscribers",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = IvoryText,
-                                        modifier = Modifier
-                                            .clickable {
-                                                followModalTitle = "Subscribers"
-                                                followModalIds = userProfile?.followers.orEmpty()
-                                            }
-                                            .testTag("profile_followers_stat")
-                                    )
-                                    Text(
-                                        text = "${formatYouTubeCount(followingTotal)} following",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MutedSilver,
-                                        modifier = Modifier
-                                            .clickable {
-                                                followModalTitle = "Following"
-                                                followModalIds = userProfile?.following.orEmpty()
-                                            }
-                                            .testTag("profile_following_stat")
-                                    )
-                                }
-                            }
-                        }
-
-                        val bioText = userProfile?.bio.orEmpty()
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = bioText.ifBlank { "Welcome to @$resolvedUsername's official channel." },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MutedSilver,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        Spacer(Modifier.height(12.dp))
-
-                        // Sleek 36dp Channel Action Pills: Edit channel | Upload | Settings
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                color = ObsidianElevated,
-                                shape = RoundedCornerShape(18.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable { showEditDialog = true }
-                                    .testTag("edit_profile_button")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Edit, contentDescription = null, tint = IvoryText, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Edit channel", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = IvoryText)
-                                }
-                            }
-                            Surface(
-                                color = IvoryText,
-                                shape = RoundedCornerShape(18.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable(onClick = onOpenUpload)
-                                    .testTag("profile_upload_video_button")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Videocam, contentDescription = null, tint = ObsidianVoid, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Upload", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = ObsidianVoid)
-                                }
-                            }
-                            Surface(
-                                color = ObsidianElevated,
-                                shape = RoundedCornerShape(18.dp),
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable { showSettingsDialog = true }
-                                    .testTag("profile_settings_button")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = IvoryText, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(12.dp))
-
-                        // Compact Creator Analytics Strip
-                        Surface(
-                            color = ObsidianSurface,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(0.8.dp, GlassBorder),
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("creator_analytics_card")
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Analytics,
-                                        contentDescription = null,
-                                        tint = YoutubeRed,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                VesperAvatar(
+                                    avatarUrl = resolvedAvatar,
+                                    fallbackName = resolvedName,
+                                    size = 84.dp
+                                )
+                                Spacer(Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Creator Analytics",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = IvoryText
+                                        text = resolvedName,
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = IvoryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = "@$resolvedUsername  •  $totalVideoUploads ${if (totalVideoUploads == 1) "video" else "videos"}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MutedSilver,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(5.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                        Text(
+                                            text = "${formatYouTubeCount(followersTotal)} followers",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = IvoryText,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    followModalTitle = "Followers"
+                                                    followModalIds = userProfile?.followers.orEmpty()
+                                                }
+                                                .testTag("profile_followers_stat")
+                                        )
+                                        Text(
+                                            text = "${formatYouTubeCount(followingTotal)} following",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MutedSilver,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    followModalTitle = "Following"
+                                                    followModalIds = userProfile?.following.orEmpty()
+                                                }
+                                                .testTag("profile_following_stat")
+                                        )
+                                    }
                                 }
-                                Spacer(Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                            }
+
+                            // Spacious, YouTube-style expandable Channel Details card
+                            val bioText = userProfile?.bio.orEmpty().trim()
+                            Spacer(Modifier.height(14.dp))
+                            Surface(
+                                color = ObsidianElevated,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(0.7.dp, GlassBorderSubtle),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { detailsExpanded = !detailsExpanded }
+                                    .animateContentSize()
+                                    .testTag("profile_channel_details_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    AnalyticsStatColumn("Views", formatYouTubeCount(totalViewsAgg))
-                                    AnalyticsStatColumn("Watch time", "${formatYouTubeCount(totalWatchMinutesAgg)}m")
-                                    AnalyticsStatColumn("Likes", formatYouTubeCount(totalLikesAgg))
-                                    AnalyticsStatColumn("Comments", formatYouTubeCount(totalCommentsAgg))
-                                    AnalyticsStatColumn("Subscribers", formatYouTubeCount(followersTotal))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "About this channel",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = IvoryText
+                                        )
+                                        Icon(
+                                            imageVector = if (detailsExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                            contentDescription = if (detailsExpanded) "Collapse details" else "Expand details",
+                                            tint = MutedSilver,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = bioText.ifBlank {
+                                            "Welcome to @$resolvedUsername's official channel. Share your story, upload schedule, and links in Edit channel."
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (bioText.isNotBlank()) IvoryText.copy(alpha = 0.88f) else MutedSilver,
+                                        maxLines = if (detailsExpanded) Int.MAX_VALUE else 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (detailsExpanded) {
+                                        HorizontalDivider(color = GlassBorderSubtle, thickness = 0.6.dp)
+                                        Text(
+                                            text = "@$resolvedUsername  •  ${formatYouTubeCount(totalViewsAgg)} views  •  ${longVideoPosts.size} videos  •  ${shortsPosts.size} Shorts",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MutedSilver
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(12.dp))
+
+                            // Clean, minimal 2-pill Channel Row (Edit channel + sleek Create pill)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = ObsidianElevated,
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .clickable { showEditDialog = true }
+                                        .testTag("edit_profile_button")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Edit, contentDescription = null, tint = IvoryText, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Edit channel", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = IvoryText)
+                                    }
+                                }
+                                Surface(
+                                    color = IvoryText,
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .clickable(onClick = onOpenUpload)
+                                        .testTag("profile_upload_video_button")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Add, contentDescription = null, tint = ObsidianVoid, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Create", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = ObsidianVoid)
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Clean YouTube Underline Tabs: Home | Videos | Shorts
+                // Full-width YouTube Underline Tabs: Home | Shorts | Videos | Posts
                 item(key = "profile_tabs") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 680.dp)
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp),
+                                .padding(horizontal = 6.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
                             ProfileTab.entries.forEach { tab ->
@@ -503,7 +566,7 @@ fun ProfileScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clickable { selectedTab = tab }
-                                        .padding(top = 8.dp)
+                                        .padding(top = 10.dp)
                                         .testTag("profile_tab_${tab.name.lowercase()}")
                                 ) {
                                     Text(
@@ -514,17 +577,17 @@ fun ProfileScreen(
                                         color = if (selected) IvoryText else MutedSilver,
                                         maxLines = 1
                                     )
-                                    Spacer(Modifier.height(8.dp))
+                                    Spacer(Modifier.height(9.dp))
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth(0.7f)
+                                            .fillMaxWidth(0.72f)
                                             .height(2.5.dp)
                                             .background(if (selected) IvoryText else Color.Transparent)
                                     )
                                 }
                             }
                         }
-                        HorizontalDivider(color = GlassBorder, thickness = 0.8.dp)
+                        HorizontalDivider(color = GlassBorderSubtle, thickness = 0.7.dp)
                     }
                 }
 
@@ -535,8 +598,7 @@ fun ProfileScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .widthIn(max = 680.dp)
-                                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
+                                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(Icons.Outlined.History, contentDescription = null, tint = IvoryText, modifier = Modifier.size(18.dp))
@@ -550,9 +612,7 @@ fun ProfileScreen(
                             }
                             item(key = "profile_watch_history_carousel") {
                                 LazyRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .widthIn(max = 680.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -570,8 +630,7 @@ fun ProfileScreen(
                             item(key = "empty_channel_home") {
                                 YouTubeEmptyChannelState(
                                     message = "Upload a video, Short, or banner to get started",
-                                    onUploadClick = onOpenUpload,
-                                    modifier = Modifier.widthIn(max = 680.dp)
+                                    onUploadClick = onOpenUpload
                                 )
                             }
                         } else {
@@ -583,15 +642,12 @@ fun ProfileScreen(
                                         color = IvoryText,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .widthIn(max = 680.dp)
                                             .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
                                     )
                                 }
                                 item(key = "profile_home_shorts_shelf") {
                                     LazyRow(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .widthIn(max = 680.dp),
+                                        modifier = Modifier.fillMaxWidth(),
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
@@ -600,7 +656,8 @@ fun ProfileScreen(
                                                 post = post,
                                                 onClick = { onOpenShort(post) },
                                                 onDelete = { onDeletePost(post.resolvedPostId) },
-                                                modifier = Modifier.width(122.dp)
+                                                onDeleteAllMyPosts = onDeleteAllMyPosts,
+                                                modifier = Modifier.width(126.dp)
                                             )
                                         }
                                     }
@@ -615,7 +672,6 @@ fun ProfileScreen(
                                         color = IvoryText,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .widthIn(max = 680.dp)
                                             .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)
                                     )
                                 }
@@ -624,7 +680,8 @@ fun ProfileScreen(
                                         post = post,
                                         onClick = { onOpenWatchPost(post) },
                                         onDelete = { onDeletePost(post.resolvedPostId) },
-                                        modifier = Modifier.widthIn(max = 680.dp)
+                                        onDeleteAllMyPosts = onDeleteAllMyPosts,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                             }
@@ -632,12 +689,11 @@ fun ProfileScreen(
                             if (bannerPosts.isNotEmpty()) {
                                 item(key = "profile_home_banners_header") {
                                     Text(
-                                        text = "Home Banners",
+                                        text = "Posts",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                         color = IvoryText,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .widthIn(max = 680.dp)
                                             .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)
                                     )
                                 }
@@ -646,8 +702,49 @@ fun ProfileScreen(
                                         post = post,
                                         onPreview = { previewPost = post },
                                         onDelete = { onDeletePost(post.resolvedPostId) },
-                                        modifier = Modifier.widthIn(max = 680.dp)
+                                        onDeleteAllMyPosts = onDeleteAllMyPosts,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    ProfileTab.SHORTS -> {
+                        if (shortsPosts.isEmpty()) {
+                            item(key = "empty_shorts_tab") {
+                                YouTubeEmptyChannelState(
+                                    message = "No Shorts yet. Create vertical 9:16 videos.",
+                                    onUploadClick = onOpenUpload
+                                )
+                            }
+                        } else {
+                            item(key = "shorts_sort_subchips") {
+                                YouTubeSubChipsRow(
+                                    selectedSort = shortsSortOrder,
+                                    onSelectSort = { shortsSortOrder = it }
+                                )
+                            }
+                            val rows = sortedShorts.chunked(3)
+                            items(rows, key = { row -> "shorts_grid_" + row.joinToString("_") { it.resolvedPostId } }) { rowItems ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    rowItems.forEach { post ->
+                                        YouTubeShortGridTile(
+                                            post = post,
+                                            onClick = { onOpenShort(post) },
+                                            onDelete = { onDeletePost(post.resolvedPostId) },
+                                            onDeleteAllMyPosts = onDeleteAllMyPosts,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    repeat(3 - rowItems.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
@@ -658,8 +755,7 @@ fun ProfileScreen(
                             item(key = "empty_videos_tab") {
                                 YouTubeEmptyChannelState(
                                     message = "No videos yet. Upload 16:9 widescreen videos.",
-                                    onUploadClick = onOpenUpload,
-                                    modifier = Modifier.widthIn(max = 680.dp)
+                                    onUploadClick = onOpenUpload
                                 )
                             }
                         } else {
@@ -668,50 +764,34 @@ fun ProfileScreen(
                                     post = post,
                                     onClick = { onOpenWatchPost(post) },
                                     onDelete = { onDeletePost(post.resolvedPostId) },
-                                    modifier = Modifier.widthIn(max = 680.dp)
+                                    onDeleteAllMyPosts = onDeleteAllMyPosts,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
                     }
 
-                    ProfileTab.SHORTS -> {
-                        if (shortsPosts.isEmpty()) {
-                            item(key = "empty_shorts_tab") {
+                    ProfileTab.POSTS -> {
+                        if (bannerPosts.isEmpty()) {
+                            item(key = "empty_posts_tab") {
                                 YouTubeEmptyChannelState(
-                                    message = "No Shorts yet. Create vertical 9:16 videos.",
-                                    onUploadClick = onOpenUpload,
-                                    modifier = Modifier.widthIn(max = 680.dp)
+                                    message = "No community posts or banners yet.",
+                                    onUploadClick = onOpenUpload
                                 )
                             }
                         } else {
-                            item(key = "shorts_sort_subchips") {
-                                YouTubeSubChipsRow(
-                                    selectedSort = shortsSortOrder,
-                                    onSelectSort = { shortsSortOrder = it },
-                                    modifier = Modifier.widthIn(max = 680.dp)
+                            items(bannerPosts, key = { "post_tab_${it.resolvedPostId}" }) { post ->
+                                YouTubeCommunityPostCard(
+                                    post = post,
+                                    currentUserId = currentUserId,
+                                    onLikePost = { onLikePost(post) },
+                                    onDislikePost = { onDislikePost(post) },
+                                    onOpenComments = { onOpenComments(post) },
+                                    onOpenChannel = {},
+                                    onDeletePost = { onDeletePost(post.resolvedPostId) },
+                                    onDeleteAllMyPosts = onDeleteAllMyPosts
                                 )
-                            }
-                            val rows = sortedShorts.chunked(3)
-                            items(rows, key = { row -> "shorts_grid_" + row.joinToString("_") { it.resolvedPostId } }) { rowItems ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .widthIn(max = 680.dp)
-                                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    rowItems.forEach { post ->
-                                        YouTubeShortGridTile(
-                                            post = post,
-                                            onClick = { onOpenShort(post) },
-                                            onDelete = { onDeletePost(post.resolvedPostId) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    repeat(3 - rowItems.size) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                }
+                                HorizontalDivider(color = GlassBorderSubtle, thickness = 0.6.dp)
                             }
                         }
                     }
@@ -737,15 +817,20 @@ fun ProfileScreen(
             isDarkMode = isDarkMode,
             grantedPermCount = grantedPermCount,
             totalPermCount = permSpecs.size,
+            blockedUsersCount = blockedUserIds.size,
             isWipingData = isWipingData,
             onToggleDarkMode = onToggleDarkMode,
             onOpenPermissions = {
                 showSettingsDialog = false
                 onOpenPermissions()
             },
-            onOpenGoogleClient = {
+            onOpenBlockedUsers = {
                 showSettingsDialog = false
-                showGoogleClientDialog = true
+                showBlockedUsersDialog = true
+            },
+            onOpenTerms = {
+                showSettingsDialog = false
+                showTermsDialog = true
             },
             onRequestWipeAllUsersVideos = {
                 showSettingsDialog = false
@@ -757,6 +842,19 @@ fun ProfileScreen(
             },
             onDismiss = { showSettingsDialog = false }
         )
+    }
+
+    if (showBlockedUsersDialog) {
+        BlockedUsersDialog(
+            blockedUserIds = blockedUserIds,
+            onFetchUsers = onFetchUsers,
+            onUnblock = onUnblockUser,
+            onDismiss = { showBlockedUsersDialog = false }
+        )
+    }
+
+    if (showTermsDialog) {
+        TermsAndGuidelinesDialog(onDismiss = { showTermsDialog = false })
     }
 
     if (showWipeConfirmDialog) {
@@ -817,17 +915,6 @@ fun ProfileScreen(
         )
     }
 
-    if (showGoogleClientDialog) {
-        GoogleClientIdSetupDialog(
-            initialValue = googleWebClientId,
-            onDismiss = { showGoogleClientDialog = false },
-            onSave = { clientId ->
-                onSaveGoogleWebClientId(clientId)
-                showGoogleClientDialog = false
-            }
-        )
-    }
-
     val activeFollowTitle = followModalTitle
     if (activeFollowTitle != null) {
         FollowUsersSheetDialog(
@@ -846,6 +933,121 @@ fun ProfileScreen(
             onDismiss = { followModalTitle = null }
         )
     }
+
+    if (showAnalyticsDialog) {
+        CreatorAnalyticsDialog(
+            channelName = resolvedName,
+            totalViews = totalViewsAgg,
+            totalWatchMinutes = totalWatchMinutesAgg,
+            totalLikes = totalLikesAgg,
+            totalComments = totalCommentsAgg,
+            followersCount = followersTotal,
+            videosCount = longVideoPosts.size,
+            shortsCount = shortsPosts.size,
+            postsCount = bannerPosts.size,
+            onDismiss = { showAnalyticsDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun CreatorAnalyticsDialog(
+    channelName: String,
+    totalViews: Long,
+    totalWatchMinutes: Long,
+    totalLikes: Long,
+    totalComments: Long,
+    followersCount: Long,
+    videosCount: Int,
+    shortsCount: Int,
+    postsCount: Int,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianSurface,
+        titleContentColor = IvoryText,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Analytics,
+                    contentDescription = null,
+                    tint = YoutubeRed,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column {
+                    Text(
+                        text = "Creator Analytics",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = channelName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedSilver
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.testTag("creator_analytics_dialog")
+            ) {
+                Surface(
+                    color = ObsidianElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(0.8.dp, GlassBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            AnalyticsStatColumn("Views", formatYouTubeCount(totalViews))
+                            AnalyticsStatColumn("Watch time", "${formatYouTubeCount(totalWatchMinutes)}m")
+                            AnalyticsStatColumn("Followers", formatYouTubeCount(followersCount))
+                        }
+                        HorizontalDivider(color = GlassBorderSubtle, thickness = 0.6.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            AnalyticsStatColumn("Likes", formatYouTubeCount(totalLikes))
+                            AnalyticsStatColumn("Comments", formatYouTubeCount(totalComments))
+                        }
+                    }
+                }
+                Surface(
+                    color = ObsidianElevated,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        AnalyticsStatColumn("Videos", videosCount.toString())
+                        AnalyticsStatColumn("Shorts", shortsCount.toString())
+                        AnalyticsStatColumn("Posts", postsCount.toString())
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = IvoryText, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    )
 }
 
 @Composable
@@ -853,7 +1055,7 @@ private fun AnalyticsStatColumn(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = value,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             color = IvoryText
         )
         Text(
@@ -937,9 +1139,11 @@ private fun ChannelBannerItemCard(
     post: PostItem,
     onPreview: () -> Unit,
     onDelete: () -> Unit,
+    onDeleteAllMyPosts: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val thumbModel = rememberResolvedMediaModel(post.resolvedMediaRef.ifBlank { post.resolvedThumbRef }, defaultExt = "jpg")
+    var menuOpen by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -962,18 +1166,44 @@ private fun ChannelBannerItemCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            Surface(
-                color = Color.Black.copy(alpha = 0.65f),
-                shape = CircleShape,
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(8.dp)
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onDelete)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete banner", tint = Color.White, modifier = Modifier.size(16.dp))
+                Surface(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable { menuOpen = true }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Banner options", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    containerColor = ObsidianSurface
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Delete", color = RubyError) },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
+                        onClick = {
+                            menuOpen = false
+                            onDelete()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete all my videos & photos", color = RubyError) },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = RubyError) },
+                        onClick = {
+                            menuOpen = false
+                            onDeleteAllMyPosts()
+                        }
+                    )
                 }
             }
         }
@@ -995,10 +1225,12 @@ private fun ChannelSettingsDialog(
     isDarkMode: Boolean,
     grantedPermCount: Int,
     totalPermCount: Int,
+    blockedUsersCount: Int,
     isWipingData: Boolean,
     onToggleDarkMode: (Boolean) -> Unit,
     onOpenPermissions: () -> Unit,
-    onOpenGoogleClient: () -> Unit,
+    onOpenBlockedUsers: () -> Unit,
+    onOpenTerms: () -> Unit,
     onRequestWipeAllUsersVideos: () -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
@@ -1014,7 +1246,7 @@ private fun ChannelSettingsDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1035,7 +1267,7 @@ private fun ChannelSettingsDialog(
                         colors = SwitchDefaults.colors(checkedTrackColor = YoutubeRed)
                     )
                 }
-                HorizontalDivider(color = GlassBorder)
+                HorizontalDivider(color = GlassBorderSubtle)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1052,15 +1284,27 @@ private fun ChannelSettingsDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenGoogleClient)
+                        .clickable(onClick = onOpenBlockedUsers)
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Outlined.AccountCircle, contentDescription = null, tint = IvoryText, modifier = Modifier.size(20.dp))
-                    Text("Google Sign-In ID", style = MaterialTheme.typography.bodyMedium, color = IvoryText)
+                    Icon(Icons.Outlined.Block, contentDescription = null, tint = IvoryText, modifier = Modifier.size(20.dp))
+                    Text("Blocked Users ($blockedUsersCount)", style = MaterialTheme.typography.bodyMedium, color = IvoryText)
                 }
-                HorizontalDivider(color = GlassBorder)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenTerms)
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.Gavel, contentDescription = null, tint = IvoryText, modifier = Modifier.size(20.dp))
+                    Text("Terms & Community Guidelines", style = MaterialTheme.typography.bodyMedium, color = IvoryText)
+                }
+                HorizontalDivider(color = GlassBorderSubtle)
                 Surface(
                     color = RubyError.copy(alpha = 0.14f),
                     shape = RoundedCornerShape(12.dp),
@@ -1106,55 +1350,6 @@ private fun ChannelSettingsDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("Close", color = IvoryText)
-            }
-        }
-    )
-}
-
-@Composable
-private fun GoogleClientIdSetupDialog(
-    initialValue: String,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
-) {
-    var draft by remember(initialValue) { mutableStateOf(initialValue) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = ObsidianSurface,
-        titleContentColor = IvoryText,
-        title = {
-            Text(
-                text = "Google Sign-In",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Optional Firebase Web Client ID used for Google Sign-In.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MutedSilver
-                )
-                VesperTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    label = "Web Client ID",
-                    placeholder = "xxxx.apps.googleusercontent.com"
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(draft.trim()) },
-                colors = ButtonDefaults.buttonColors(containerColor = IvoryText, contentColor = ObsidianVoid),
-                modifier = Modifier.height(34.dp)
-            ) {
-                Text("Save", fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = MutedSilver)
             }
         }
     )

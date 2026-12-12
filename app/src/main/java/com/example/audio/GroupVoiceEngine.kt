@@ -54,6 +54,9 @@ class GroupVoiceEngine(context: Context) {
     private val _isMuted = MutableStateFlow(false)
     val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
 
+    private val _isCameraOn = MutableStateFlow(false)
+    val isCameraOn: StateFlow<Boolean> = _isCameraOn.asStateFlow()
+
     private val _isSpeakerOn = MutableStateFlow(true)
     val isSpeakerOn: StateFlow<Boolean> = _isSpeakerOn.asStateFlow()
 
@@ -130,6 +133,7 @@ class GroupVoiceEngine(context: Context) {
                         username = child.child("username").getValue(String::class.java).orEmpty(),
                         avatarUrl = child.child("avatarUrl").getValue(String::class.java).orEmpty(),
                         isMuted = child.child("isMuted").getValue(Boolean::class.java) ?: false,
+                        isCameraOn = child.child("isCameraOn").getValue(Boolean::class.java) ?: false,
                         speakingLevel = (child.child("speakingLevel").getValue(Double::class.java) ?: 0.0).toFloat()
                     )
                 }
@@ -178,6 +182,16 @@ class GroupVoiceEngine(context: Context) {
         pushMemberPresence(speakingLevel = 0f)
     }
 
+    fun setCameraEnabled(enabled: Boolean) {
+        if (_isCameraOn.value == enabled) return
+        _isCameraOn.value = enabled
+        pushMemberPresence(speakingLevel = _localSpeakingLevel.value)
+    }
+
+    fun toggleCamera() {
+        setCameraEnabled(!_isCameraOn.value)
+    }
+
     fun toggleSpeakerphone() {
         val next = !_isSpeakerOn.value
         _isSpeakerOn.value = next
@@ -188,6 +202,7 @@ class GroupVoiceEngine(context: Context) {
         captureJob?.cancel()
         captureJob = null
         _localSpeakingLevel.value = 0f
+        _isCameraOn.value = false
 
         membersListener?.let { listener -> membersRef?.removeEventListener(listener) }
         audioListener?.let { listener -> audioRef?.removeEventListener(listener) }
@@ -379,6 +394,7 @@ class GroupVoiceEngine(context: Context) {
                 "username" to currentUser.username.ifBlank { "member" },
                 "avatarUrl" to currentUser.resolvedAvatarRef,
                 "isMuted" to _isMuted.value,
+                "isCameraOn" to _isCameraOn.value,
                 "speakingLevel" to speakingLevel.toDouble()
             )
         ).addOnFailureListener { err ->

@@ -8,9 +8,15 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.PersistentCacheSettings
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 object FirebaseBootstrap {
     private const val API_KEY = "AIzaSyDCwxBa7PcFVNDW9y4ZLh4RP_mOOCzvwnQ"
@@ -19,6 +25,9 @@ object FirebaseBootstrap {
     private const val DATABASE_URL = "https://social-b467d-default-rtdb.firebaseio.com"
     private const val STORAGE_BUCKET = "social-b467d.firebasestorage.app"
     private const val MESSAGING_SENDER_ID = "1099409620500"
+
+    @Volatile
+    private var persistenceConfigured = false
 
     @Synchronized
     fun ensureInitialized(context: Context) {
@@ -33,6 +42,19 @@ object FirebaseBootstrap {
                 .setGcmSenderId(MESSAGING_SENDER_ID)
                 .build()
             FirebaseApp.initializeApp(appContext, options)
+        }
+        if (!persistenceConfigured) {
+            runCatching {
+                FirebaseDatabase.getInstance(DATABASE_URL).setPersistenceEnabled(true)
+            }
+            runCatching {
+                val firestore = FirebaseFirestore.getInstance()
+                val settings = FirebaseFirestoreSettings.Builder()
+                    .setLocalCacheSettings(PersistentCacheSettings.newBuilder().build())
+                    .build()
+                firestore.firestoreSettings = settings
+            }
+            persistenceConfigured = true
         }
     }
 
@@ -53,6 +75,44 @@ enum class OperationType(val value: String) {
     LIST("list"),
     GET("get"),
     WRITE("write"),
+}
+
+fun isOfflineThrowable(throwable: Throwable?): Boolean {
+    if (throwable == null) return false
+    return generateSequence(throwable) { it.cause }.any { err ->
+        val fsOffline = (err as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.UNAVAILABLE
+        val msg = err.message.orEmpty().lowercase()
+        fsOffline ||
+            err is UnknownHostException ||
+            err is ConnectException ||
+            err is SocketTimeoutException ||
+            (err is IOException && (msg.contains("network") || msg.contains("timeout") || msg.contains("host"))) ||
+            msg.contains("client is offline") ||
+            msg.contains("failed to get document because the client is offline") ||
+            msg.contains("unable to resolve host") ||
+            msg.contains("failed to resolve name") ||
+            msg.contains("network error") ||
+            msg.contains("offline") ||
+            msg.contains("unavailable")
+    }
+}
+
+fun friendlyNetworkMessage(
+    throwable: Throwable?,
+    fallback: String = "Something went wrong. Please try again."
+): String {
+    if (throwable == null) return fallback
+    if (isOfflineThrowable(throwable)) {
+        return "You're offline. Check your connection and tap Retry."
+    }
+    val raw = throwable.localizedMessage?.trim().orEmpty()
+    if (raw.isBlank() ||
+        raw.contains("FirebaseFirestoreException", ignoreCase = true) ||
+        raw.contains("PERMISSION_DENIED", ignoreCase = true)
+    ) {
+        return fallback
+    }
+    return raw
 }
 
 fun handleFirestoreError(exception: Throwable, operationType: OperationType, path: String?): String {

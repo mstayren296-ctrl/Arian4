@@ -6,9 +6,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.GroupVoiceEngine
 import com.example.data.CommentItem
+import com.example.data.ContentReport
+import com.example.data.FeedRecommendationEngine
 import com.example.data.GroupMessage
 import com.example.data.GroupRoom
+import com.example.data.LikeDebounceGate
 import com.example.data.PostItem
+import com.example.data.ReportReason
 import com.example.data.TelegramConfigResolver
 import com.example.data.TelegramMediaCache
 import com.example.data.TelegramStorageService
@@ -17,10 +21,13 @@ import com.example.data.UserProfile
 import com.example.data.VesperRepository
 import com.example.data.VesperSettingsStore
 import com.example.data.VoiceParticipant
+import com.example.data.friendlyNetworkMessage
+import com.example.data.isOfflineThrowable
 import com.example.media.VideoCompressionEngine
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +39,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -63,9 +71,6 @@ class VesperViewModel(
     val currentUserId: String
 ) : ViewModel() {
 
-    val googleWebClientId: StateFlow<String> = settingsStore.googleWebClientIdFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
-
     val hasPromptedPermissions: StateFlow<Boolean> = settingsStore.hasPromptedPermissionsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
 
@@ -87,8 +92,7 @@ class VesperViewModel(
         .catch { emit(emptySet()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
-    private val _postsState = MutableStateFlow<UiState<List<PostItem>>>(UiState.Loading)
-    val postsState: StateFlow<UiState<List<PostItem>>> = _postsState.asStateFlow()
+    private val _rawPostsState = MutableStateFlow<UiState<List<PostItem>>>(UiState.Loading)
 
     private val _isRefreshingFeed = MutableStateFlow(false)
     val isRefreshingFeed: StateFlow<Boolean> = _isRefreshingFeed.asStateFlow()
@@ -99,9 +103,23 @@ class VesperViewModel(
     private val _hasMorePosts = MutableStateFlow(true)
     val hasMorePosts: StateFlow<Boolean> = _hasMorePosts.asStateFlow()
 
+    private val _isOfflineMode = MutableStateFlow(false)
+    val isOfflineMode: StateFlow<Boolean> = _isOfflineMode.asStateFlow()
+
+    val blockedUserIds: StateFlow<Set<String>> = combine(
+        settingsStore.blockedUserIdsFlow,
+        repository.observeBlockedUserIds(currentUserId)
+    ) { localBlocked, remoteBlocked ->
+        localBlocked + remoteBlocked
+    }.catch { emit(emptySet()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
     private var lastPostCursor: DocumentSnapshot? = null
     private var isFetchingPosts = false
     private val qualifiedViewPostIds = mutableSetOf<String>()
+    private val likeDebounceGate = LikeDebounceGate(cooldownMs = 700L)
+    private val optimisticLikeSnapshot = mutableMapOf<String, PostItem>()
+    private val sessionUploadedIds = mutableSetOf<String>()
 
     private val _activeWatchPost = MutableStateFlow<PostItem?>(null)
     val activeWatchPost: StateFlow<PostItem?> = _activeWatchPost.asStateFlow()
@@ -129,6 +147,43 @@ class VesperViewModel(
     }.catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val postsState: StateFlow<UiState<List<PostItem>>> = combine(
+        _rawPostsState,
+        watchHistoryPostIds,
+        followingUserIds,
+        blockedUserIds
+    ) { rawState, historyIds, followingIds, blockedIds ->
+        when (rawState) {
+            is UiState.Loading -> UiState.Loading
+            is UiState.Error -> rawState
+            is UiState.Success -> {
+                val visible = rawState.data.map { preserveOptimisticLikeState(it) }.filter { post ->
+                    post.isVisibleTo(currentUserId) && !blockedIds.contains(post.resolvedAuthorId)
+                }
+                val banners = visible.filter { it.isBannerPost }
+                val rankedVideos = FeedRecommendationEngine.rankLongFormVideos(
+                    posts = visible,
+                    currentUserId = currentUserId,
+                    watchHistoryIds = historyIds,
+                    followingUserIds = followingIds,
+                    blockedUserIds = blockedIds
+                )
+                val rankedShorts = FeedRecommendationEngine.rankShortsFeed(
+                    posts = visible,
+                    currentUserId = currentUserId,
+                    watchHistoryIds = historyIds,
+                    followingUserIds = followingIds,
+                    blockedUserIds = blockedIds
+                )
+                val pinnedNewVideos = visible.filter { sessionUploadedIds.contains(it.resolvedPostId) && it.isLongVideo }
+                val combined = (pinnedNewVideos + rankedVideos + rankedShorts + banners)
+                    .distinctBy { it.resolvedPostId }
+                UiState.Success(combined)
+            }
+        }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
     private val _targetShortPostId = MutableStateFlow<String?>(null)
     val targetShortPostId: StateFlow<String?> = _targetShortPostId.asStateFlow()
 
@@ -150,6 +205,7 @@ class VesperViewModel(
                         ?.filter { it.resolvedAuthorId == creator.resolvedUid }
                         .orEmpty()
                     val combined = (directPosts + feedByCreator)
+                        .map { preserveOptimisticLikeState(it) }
                         .distinctBy { it.resolvedPostId }
                         .filter { it.isVisibleTo(currentUserId) }
                         .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
@@ -196,19 +252,22 @@ class VesperViewModel(
             repository.observeFeedPosts(limit = 80)
                 .catch { err ->
                     val msg = unwrapOrThrowCancellation(err, "feedPosts")
-                    if (_postsState.value !is UiState.Success) {
-                        _postsState.value = UiState.Error(msg)
+                    if (isOfflineThrowable(err)) {
+                        _isOfflineMode.value = true
+                    }
+                    if (_rawPostsState.value !is UiState.Success) {
+                        _rawPostsState.value = UiState.Error(msg)
                     }
                 }
                 .collect { livePosts ->
-                    val existing = (_postsState.value as? UiState.Success)?.data.orEmpty()
+                    val existing = (_rawPostsState.value as? UiState.Success)?.data.orEmpty()
                     val merged = if (existing.size > livePosts.size && livePosts.isNotEmpty()) {
                         val liveIds = livePosts.map { it.resolvedPostId }.toHashSet()
                         livePosts + existing.filterNot { liveIds.contains(it.resolvedPostId) }
                     } else {
                         livePosts
-                    }
-                    _postsState.value = UiState.Success(merged)
+                    }.map { preserveOptimisticLikeState(it) }
+                    _rawPostsState.value = UiState.Success(merged)
                     syncActiveWatchPostFromList(merged)
                 }
         }
@@ -217,12 +276,16 @@ class VesperViewModel(
     }
 
     val userPostsState: StateFlow<UiState<List<PostItem>>> = repository.observeUserPosts(currentUserId)
+        .map { list -> list.map { preserveOptimisticLikeState(it) } }
         .toUiState("userPosts")
 
     val reelsState: StateFlow<UiState<List<PostItem>>> = combine(
-        postsState,
-        _pendingShortPost
-    ) { state, pending ->
+        _rawPostsState,
+        _pendingShortPost,
+        watchHistoryPostIds,
+        followingUserIds,
+        blockedUserIds
+    ) { state, pending, historyIds, followingIds, blockedIds ->
         when (state) {
             is UiState.Loading -> UiState.Loading
             is UiState.Error -> state
@@ -233,14 +296,24 @@ class VesperViewModel(
                 } else {
                     state.data
                 }
-                // Strict separation: Shorts tab ONLY shows vertical 9:16 Shorts, never 16:9 videos or banners
-                val shorts = base.filter {
-                    it.isShortVideo || (targetId.isNotBlank() && it.resolvedPostId == targetId && it.isShortVideo)
+                val combined = base.map { preserveOptimisticLikeState(it) }
+                val rankedShorts = FeedRecommendationEngine.rankShortsFeed(
+                    posts = combined,
+                    currentUserId = currentUserId,
+                    watchHistoryIds = historyIds,
+                    followingUserIds = followingIds,
+                    blockedUserIds = blockedIds
+                )
+                val pinnedPending = if (pending != null && pending.isShortVideo && !blockedIds.contains(pending.resolvedAuthorId)) {
+                    (listOf(preserveOptimisticLikeState(pending)) + rankedShorts).distinctBy { it.resolvedPostId }
+                } else {
+                    rankedShorts
                 }
-                UiState.Success(shorts)
+                UiState.Success(pinnedPending)
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     // Groups & Live Voice Lounge
     val groupsState: StateFlow<UiState<List<GroupRoom>>> = repository.observeGroups()
@@ -267,6 +340,7 @@ class VesperViewModel(
     val activeVoiceGroupId: StateFlow<String?> = voiceEngine.activeGroupId
     val voiceParticipants: StateFlow<List<VoiceParticipant>> = voiceEngine.participants
     val isVoiceMuted: StateFlow<Boolean> = voiceEngine.isMuted
+    val isVoiceCameraOn: StateFlow<Boolean> = voiceEngine.isCameraOn
     val isSpeakerOn: StateFlow<Boolean> = voiceEngine.isSpeakerOn
     val localSpeakingLevel: StateFlow<Float> = voiceEngine.localSpeakingLevel
     val voiceError: StateFlow<String?> = voiceEngine.voiceError
@@ -280,8 +354,16 @@ class VesperViewModel(
     private val _activeCommentPostId = MutableStateFlow<String?>(null)
     val activeCommentPostId: StateFlow<String?> = _activeCommentPostId.asStateFlow()
 
-    private val _commentsState = MutableStateFlow<UiState<List<CommentItem>>>(UiState.Success(emptyList()))
-    val commentsState: StateFlow<UiState<List<CommentItem>>> = _commentsState.asStateFlow()
+    private val _rawCommentsState = MutableStateFlow<UiState<List<CommentItem>>>(UiState.Success(emptyList()))
+    val commentsState: StateFlow<UiState<List<CommentItem>>> = combine(
+        _rawCommentsState,
+        blockedUserIds
+    ) { state, blockedIds ->
+        when (state) {
+            is UiState.Success -> UiState.Success(state.data.filterNot { blockedIds.contains(it.userId) })
+            else -> state
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(emptyList()))
 
     private val _uploadStatus = MutableStateFlow<UploadStatus>(UploadStatus.Idle)
     val uploadStatus: StateFlow<UploadStatus> = _uploadStatus.asStateFlow()
@@ -303,30 +385,34 @@ class VesperViewModel(
         viewModelScope.launch {
             isFetchingPosts = true
             _isRefreshingFeed.value = true
-            if (_postsState.value !is UiState.Success) {
-                _postsState.value = UiState.Loading
+            if (_rawPostsState.value !is UiState.Success) {
+                _rawPostsState.value = UiState.Loading
             }
             val result = repository.fetchPostsPage(
                 pageSize = VesperRepository.FEED_PAGE_SIZE,
                 startAfterDoc = null
             )
             result.onSuccess { page ->
+                _isOfflineMode.value = false
                 lastPostCursor = page.lastVisibleSnapshot
                 _hasMorePosts.value = page.hasMore
-                val existing = (_postsState.value as? UiState.Success)?.data.orEmpty()
+                val existing = (_rawPostsState.value as? UiState.Success)?.data.orEmpty()
                 val combined = (page.posts + existing)
                     .distinctBy { it.resolvedPostId }
                     .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
-                _postsState.value = UiState.Success(combined)
+                    .map { preserveOptimisticLikeState(it) }
+                _rawPostsState.value = UiState.Success(combined)
                 syncActiveWatchPostFromList(combined)
                 prebufferUpcomingVideos(combined, 0)
             }.onFailure { err ->
-                if (_postsState.value !is UiState.Success) {
-                    _postsState.value = UiState.Error(
-                        err.localizedMessage ?: "Unable to sync feed posts."
-                    )
-                } else {
-                    _actionMessage.value = err.localizedMessage ?: "Failed to refresh feed."
+                if (isOfflineThrowable(err)) {
+                    _isOfflineMode.value = true
+                }
+                val friendly = friendlyNetworkMessage(err, "Unable to sync feed posts.")
+                if (_rawPostsState.value !is UiState.Success) {
+                    _rawPostsState.value = UiState.Error(friendly)
+                } else if (!isOfflineThrowable(err)) {
+                    _actionMessage.value = friendly
                 }
             }
             _isRefreshingFeed.value = false
@@ -337,7 +423,7 @@ class VesperViewModel(
     fun loadMorePosts() {
         if (isFetchingPosts || !_hasMorePosts.value) return
         val cursor = lastPostCursor ?: return
-        val currentList = (_postsState.value as? UiState.Success)?.data ?: return
+        val currentList = (_rawPostsState.value as? UiState.Success)?.data ?: return
 
         viewModelScope.launch {
             isFetchingPosts = true
@@ -347,12 +433,18 @@ class VesperViewModel(
                 startAfterDoc = cursor
             )
             result.onSuccess { page ->
+                _isOfflineMode.value = false
                 lastPostCursor = page.lastVisibleSnapshot ?: lastPostCursor
                 _hasMorePosts.value = page.hasMore
-                val merged = (currentList + page.posts).distinctBy { it.resolvedPostId }
-                _postsState.value = UiState.Success(merged)
+                val merged = (currentList + page.posts)
+                    .distinctBy { it.resolvedPostId }
+                    .map { preserveOptimisticLikeState(it) }
+                _rawPostsState.value = UiState.Success(merged)
             }.onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: "Unable to load more posts."
+                if (isOfflineThrowable(err)) {
+                    _isOfflineMode.value = true
+                }
+                _actionMessage.value = friendlyNetworkMessage(err, "Unable to load more videos.")
             }
             _isLoadingMorePosts.value = false
             isFetchingPosts = false
@@ -430,13 +522,13 @@ class VesperViewModel(
         if (markInitial) {
             settingsStore.setInitialWipeV2Done(true)
         }
-        _postsState.value = UiState.Success(emptyList())
-        _commentsState.value = UiState.Success(emptyList())
+        _rawPostsState.value = UiState.Success(emptyList())
+        _rawCommentsState.value = UiState.Success(emptyList())
         if (announce) {
             _actionMessage.value = if (wipeResult.isSuccess) {
                 "All users' videos, shorts, banners, and caches cleared."
             } else {
-                wipeResult.exceptionOrNull()?.localizedMessage ?: "Reset completed locally; cloud cleanup encountered an error."
+                friendlyNetworkMessage(wipeResult.exceptionOrNull(), "Reset completed locally; cloud cleanup encountered an error.")
             }
         }
         _isWipingData.value = false
@@ -474,9 +566,9 @@ class VesperViewModel(
         val postId = post.resolvedPostId
         if (postId.isBlank()) return
         _pendingShortPost.value = post
-        val current = (_postsState.value as? UiState.Success)?.data
+        val current = (_rawPostsState.value as? UiState.Success)?.data
         if (current != null && current.none { it.resolvedPostId == postId }) {
-            _postsState.value = UiState.Success(listOf(post) + current)
+            _rawPostsState.value = UiState.Success(listOf(post) + current)
         }
         _targetShortPostId.value = postId
     }
@@ -545,13 +637,13 @@ class VesperViewModel(
         if (loadedPost != null) {
             loadCommentsForPost(loadedPost)
         } else {
-            _commentsState.value = UiState.Loading
+            _rawCommentsState.value = UiState.Loading
             viewModelScope.launch {
                 val post = repository.getPostOnce(postId)
                 if (post != null) {
                     loadCommentsForPost(post)
                 } else {
-                    _commentsState.value = UiState.Success(emptyList())
+                    _rawCommentsState.value = UiState.Success(emptyList())
                 }
             }
         }
@@ -561,7 +653,7 @@ class VesperViewModel(
         if (postId.isBlank()) return null
         (_activeWatchPost.value)?.takeIf { it.resolvedPostId == postId }?.let { return it }
         (_minimizedWatchPost.value)?.takeIf { it.resolvedPostId == postId }?.let { return it }
-        (_postsState.value as? UiState.Success)?.data
+        (_rawPostsState.value as? UiState.Success)?.data
             ?.firstOrNull { it.resolvedPostId == postId }?.let { return it }
         (userPostsState.value as? UiState.Success)?.data
             ?.firstOrNull { it.resolvedPostId == postId }?.let { return it }
@@ -572,20 +664,20 @@ class VesperViewModel(
 
     private fun loadCommentsForPost(post: PostItem) {
         val postId = post.resolvedPostId
-        _commentsState.value = UiState.Loading
+        _rawCommentsState.value = UiState.Loading
         viewModelScope.launch {
             val msgId = post.telegramCommentMessageId
             if (msgId <= 0L) {
-                _commentsState.value = UiState.Success(emptyList())
+                _rawCommentsState.value = UiState.Success(emptyList())
                 return@launch
             }
             telegramStorage.fetchComments(msgId, postId)
                 .onSuccess { list ->
-                    _commentsState.value = UiState.Success(list)
+                    _rawCommentsState.value = UiState.Success(list)
                 }
                 .onFailure { err ->
-                    _commentsState.value = UiState.Error(
-                        err.localizedMessage ?: "Unable to load comments."
+                    _rawCommentsState.value = UiState.Error(
+                        friendlyNetworkMessage(err, "Unable to load comments.")
                     )
                 }
         }
@@ -593,13 +685,6 @@ class VesperViewModel(
 
     fun closeComments() {
         _activeCommentPostId.value = null
-    }
-
-    fun saveGoogleWebClientId(webClientId: String) {
-        viewModelScope.launch {
-            settingsStore.saveGoogleWebClientId(webClientId)
-            _actionMessage.value = "Google Sign-In updated."
-        }
     }
 
     fun markPermissionsPrompted() {
@@ -610,9 +695,9 @@ class VesperViewModel(
 
     fun deletePost(postId: String) {
         if (postId.isBlank()) return
-        val current = (_postsState.value as? UiState.Success)?.data
+        val current = (_rawPostsState.value as? UiState.Success)?.data
         if (current != null) {
-            _postsState.value = UiState.Success(current.filterNot { it.resolvedPostId == postId })
+            _rawPostsState.value = UiState.Success(current.filterNot { it.resolvedPostId == postId })
         }
         if (_activeWatchPost.value?.resolvedPostId == postId) {
             _activeWatchPost.value = null
@@ -627,7 +712,41 @@ class VesperViewModel(
                     _actionMessage.value = "Deleted from your channel."
                 }
                 .onFailure { err ->
-                    _actionMessage.value = err.localizedMessage ?: "Failed to delete post."
+                    _actionMessage.value = friendlyNetworkMessage(err, "Failed to delete post.")
+                    refreshFeed()
+                }
+        }
+    }
+
+    fun deleteAllMyPosts() {
+        val current = (_rawPostsState.value as? UiState.Success)?.data
+        if (current != null) {
+            _rawPostsState.value = UiState.Success(current.filterNot { it.resolvedAuthorId == currentUserId })
+        }
+        if (_activeWatchPost.value?.resolvedAuthorId == currentUserId) {
+            com.example.ui.components.ActivePlayerCoordinator.stopAllExcept()
+            _activeWatchPost.value = null
+        }
+        if (_minimizedWatchPost.value?.resolvedAuthorId == currentUserId) {
+            com.example.ui.components.ActivePlayerCoordinator.stopAllExcept()
+            _minimizedWatchPost.value = null
+        }
+        if (_pendingShortPost.value?.resolvedAuthorId == currentUserId) {
+            _pendingShortPost.value = null
+        }
+
+        viewModelScope.launch {
+            repository.deleteAllPostsForUser(currentUserId)
+                .onSuccess { deletedCount ->
+                    _actionMessage.value = if (deletedCount > 0) {
+                        "Deleted all $deletedCount of your videos, Shorts & photos."
+                    } else {
+                        "All your videos, Shorts & photos have been cleared."
+                    }
+                    refreshFeed()
+                }
+                .onFailure { err ->
+                    _actionMessage.value = friendlyNetworkMessage(err, "Failed to delete all your posts.")
                     refreshFeed()
                 }
         }
@@ -636,10 +755,12 @@ class VesperViewModel(
     fun toggleLike(post: PostItem, forceLike: Boolean? = null) {
         val postId = post.resolvedPostId
         if (postId.isBlank()) return
-        val currentlyLiked = post.likedBy.contains(currentUserId)
-        val currentlyDisliked = post.dislikedBy.contains(currentUserId)
+        val latestPost = findLoadedPost(postId) ?: post
+        val currentlyLiked = latestPost.likedBy.contains(currentUserId)
+        val currentlyDisliked = latestPost.dislikedBy.contains(currentUserId)
         val shouldLike = forceLike ?: !currentlyLiked
         if (shouldLike == currentlyLiked) return
+        if (!likeDebounceGate.tryAcquire(postId)) return
 
         updatePostInLoadedFeed(postId) { item ->
             val updatedLikes = if (shouldLike) {
@@ -652,17 +773,23 @@ class VesperViewModel(
             } else {
                 item.dislikedBy
             }
-            item.copy(
+            val next = item.copy(
                 likedBy = updatedLikes,
                 likesCount = updatedLikes.size.toLong(),
                 dislikedBy = updatedDislikes,
                 dislikesCount = updatedDislikes.size.toLong()
             )
+            optimisticLikeSnapshot[postId] = next
+            next
         }
 
         viewModelScope.launch {
-            repository.togglePostLike(postId, shouldLike, currentlyDisliked).onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: "Failed to update like."
+            try {
+                repository.togglePostLike(postId, shouldLike, currentlyDisliked).onFailure { err ->
+                    _actionMessage.value = friendlyNetworkMessage(err, "Failed to update like.")
+                }
+            } finally {
+                likeDebounceGate.release(postId)
             }
         }
     }
@@ -670,9 +797,11 @@ class VesperViewModel(
     fun toggleDislike(post: PostItem) {
         val postId = post.resolvedPostId
         if (postId.isBlank()) return
-        val currentlyDisliked = post.dislikedBy.contains(currentUserId)
-        val currentlyLiked = post.likedBy.contains(currentUserId)
+        val latestPost = findLoadedPost(postId) ?: post
+        val currentlyDisliked = latestPost.dislikedBy.contains(currentUserId)
+        val currentlyLiked = latestPost.likedBy.contains(currentUserId)
         val shouldDislike = !currentlyDisliked
+        if (!likeDebounceGate.tryAcquire(postId)) return
 
         updatePostInLoadedFeed(postId) { item ->
             val updatedDislikes = if (shouldDislike) {
@@ -685,17 +814,23 @@ class VesperViewModel(
             } else {
                 item.likedBy
             }
-            item.copy(
+            val next = item.copy(
                 likedBy = updatedLikes,
                 likesCount = updatedLikes.size.toLong(),
                 dislikedBy = updatedDislikes,
                 dislikesCount = updatedDislikes.size.toLong()
             )
+            optimisticLikeSnapshot[postId] = next
+            next
         }
 
         viewModelScope.launch {
-            repository.togglePostDislike(postId, shouldDislike, currentlyLiked).onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: "Failed to update dislike."
+            try {
+                repository.togglePostDislike(postId, shouldDislike, currentlyLiked).onFailure { err ->
+                    _actionMessage.value = friendlyNetworkMessage(err, "Failed to update dislike.")
+                }
+            } finally {
+                likeDebounceGate.release(postId)
             }
         }
     }
@@ -721,7 +856,7 @@ class VesperViewModel(
                     }
                 }
                 .onFailure { err ->
-                    _actionMessage.value = err.localizedMessage ?: "Unable to update subscription."
+                    _actionMessage.value = err.localizedMessage ?: "Unable to update follow status."
                 }
         }
     }
@@ -791,8 +926,8 @@ class VesperViewModel(
             replyToUsername = replyToUsername,
             createdAtMillis = System.currentTimeMillis()
         )
-        val currentComments = (_commentsState.value as? UiState.Success)?.data.orEmpty()
-        _commentsState.value = UiState.Success(currentComments + optimisticComment)
+        val currentComments = (_rawCommentsState.value as? UiState.Success)?.data.orEmpty()
+        _rawCommentsState.value = UiState.Success(currentComments + optimisticComment)
         updatePostInLoadedFeed(postId) {
             it.copy(commentsCount = it.commentsCount + 1)
         }
@@ -817,7 +952,7 @@ class VesperViewModel(
                         uploadedMediaRef = uploaded.storageRef
                         if (resolvedType.isBlank()) resolvedType = uploaded.resourceType
                     }.onFailure { err ->
-                        _actionMessage.value = err.localizedMessage ?: "Attachment upload failed."
+                        _actionMessage.value = friendlyNetworkMessage(err, "Attachment upload failed.")
                     }
                 }
 
@@ -849,7 +984,7 @@ class VesperViewModel(
                     )
                     appendRes.onSuccess { updatedList ->
                         if (_activeCommentPostId.value == postId || _activeWatchPost.value?.resolvedPostId == postId) {
-                            _commentsState.value = UiState.Success(updatedList)
+                            _rawCommentsState.value = UiState.Success(updatedList)
                         }
                         repository.incrementPostCommentCount(postId, exactCount = updatedList.size.toLong())
                         updatePostInLoadedFeed(postId) {
@@ -868,12 +1003,12 @@ class VesperViewModel(
 
     fun deleteComment(postId: String, comment: CommentItem) {
         if (postId.isBlank()) return
-        val currentComments = (_commentsState.value as? UiState.Success)?.data.orEmpty()
+        val currentComments = (_rawCommentsState.value as? UiState.Success)?.data.orEmpty()
         val updatedLocal = currentComments.filterNot {
             (it.id.isNotBlank() && it.id == comment.id) ||
                 (it.createdAtMillis == comment.createdAtMillis && it.userId == comment.userId && it.text == comment.text)
         }
-        _commentsState.value = UiState.Success(updatedLocal)
+        _rawCommentsState.value = UiState.Success(updatedLocal)
         updatePostInLoadedFeed(postId) {
             it.copy(commentsCount = updatedLocal.size.toLong().coerceAtLeast(0L))
         }
@@ -885,7 +1020,7 @@ class VesperViewModel(
                 telegramStorage.deleteComment(msgId, postId, comment)
                     .onSuccess { updatedList ->
                         if (_activeCommentPostId.value == postId || _activeWatchPost.value?.resolvedPostId == postId) {
-                            _commentsState.value = UiState.Success(updatedList)
+                            _rawCommentsState.value = UiState.Success(updatedList)
                         }
                         repository.incrementPostCommentCount(postId, exactCount = updatedList.size.toLong())
                         updatePostInLoadedFeed(postId) {
@@ -894,12 +1029,73 @@ class VesperViewModel(
                         _actionMessage.value = "Comment deleted."
                     }
                     .onFailure { err ->
-                        _actionMessage.value = err.localizedMessage ?: "Failed to delete comment."
+                        _actionMessage.value = friendlyNetworkMessage(err, "Failed to delete comment.")
                     }
             } else {
                 repository.incrementPostCommentCount(postId, exactCount = updatedLocal.size.toLong())
                 _actionMessage.value = "Comment deleted."
             }
+        }
+    }
+
+    fun submitContentReport(
+        targetType: String,
+        targetId: String,
+        postId: String,
+        targetAuthorId: String,
+        targetAuthorUsername: String,
+        targetTitle: String,
+        reason: ReportReason,
+        details: String,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        val profile = currentResolvedProfile()
+        viewModelScope.launch {
+            val report = ContentReport(
+                targetType = targetType,
+                targetId = targetId,
+                postId = postId,
+                targetAuthorId = targetAuthorId,
+                targetAuthorUsername = targetAuthorUsername,
+                targetTitle = targetTitle,
+                reporterUid = currentUserId,
+                reporterUsername = profile.username.ifBlank { profile.fullName },
+                reason = reason.label,
+                details = details.trim()
+            )
+            val res = repository.submitContentReport(report)
+            res.onSuccess {
+                _actionMessage.value = "Report submitted. Thank you for helping keep Vesper safe."
+            }.onFailure { err ->
+                _actionMessage.value = friendlyNetworkMessage(err, "Unable to submit report right now.")
+            }
+            onResult(res)
+        }
+    }
+
+    fun blockUser(targetUserId: String, targetUsername: String) {
+        val cleanId = targetUserId.trim()
+        if (cleanId.isBlank() || cleanId == currentUserId) return
+        viewModelScope.launch {
+            settingsStore.blockUserId(cleanId)
+            repository.blockUser(currentUserId, cleanId)
+            if (_activeWatchPost.value?.resolvedAuthorId == cleanId) {
+                closeWatchPost()
+            }
+            if (_selectedCreatorChannel.value?.resolvedUid == cleanId) {
+                closeCreatorChannel()
+            }
+            _actionMessage.value = "Blocked @${targetUsername.ifBlank { "user" }}. Their content is now hidden."
+        }
+    }
+
+    fun unblockUser(targetUserId: String) {
+        val cleanId = targetUserId.trim()
+        if (cleanId.isBlank()) return
+        viewModelScope.launch {
+            settingsStore.unblockUserId(cleanId)
+            repository.unblockUser(currentUserId, cleanId)
+            _actionMessage.value = "User unblocked."
         }
     }
 
@@ -922,13 +1118,21 @@ class VesperViewModel(
         _selectedGroup.value = null
     }
 
-    fun createGroup(name: String, topic: String, onResult: (Result<String>) -> Unit) {
+    fun createGroup(
+        name: String,
+        topic: String,
+        password: String? = null,
+        onResult: (Result<String>) -> Unit
+    ) {
         val cleanName = name.trim()
         if (cleanName.isBlank()) {
             onResult(Result.failure(IllegalArgumentException("Enter a group name.")))
             return
         }
         val cleanTopic = topic.trim().ifBlank { "Community Lounge & Voice" }
+        val cleanPass = password?.trim().orEmpty()
+        val hasPass = cleanPass.isNotEmpty()
+        val passHash = if (hasPass) com.example.data.hashGroupPassword(cleanPass) else ""
         val profile = currentResolvedProfile()
         val preId = repository.newGroupId()
 
@@ -938,14 +1142,39 @@ class VesperViewModel(
             topic = cleanTopic,
             creatorId = currentUserId,
             creatorUsername = profile.username.ifBlank { "member" },
-            lastMessagePreview = "Group created by @${profile.username.ifBlank { "member" }}"
+            lastMessagePreview = "Group created by @${profile.username.ifBlank { "member" }}",
+            hasPassword = hasPass,
+            passwordHash = passHash
         )
         onResult(Result.success(preId))
 
         viewModelScope.launch {
-            repository.createGroup(profile, cleanName, cleanTopic, preallocatedId = preId)
+            repository.createGroup(profile, cleanName, cleanTopic, password = cleanPass.ifBlank { null }, preallocatedId = preId)
                 .onFailure { err ->
                     _actionMessage.value = err.localizedMessage ?: "Group sync error — please retry."
+                }
+        }
+    }
+
+    fun updateGroupPassword(groupId: String, newPassword: String?, onResult: (Result<Unit>) -> Unit = {}) {
+        if (groupId.isBlank()) return
+        val cleanPass = newPassword?.trim().orEmpty()
+        val hasPass = cleanPass.isNotEmpty()
+        val passHash = if (hasPass) com.example.data.hashGroupPassword(cleanPass) else ""
+        viewModelScope.launch {
+            repository.updateGroupPassword(groupId, cleanPass.ifBlank { null })
+                .onSuccess {
+                    _selectedGroup.value?.let { cur ->
+                        if (cur.id == groupId) {
+                            _selectedGroup.value = cur.copy(hasPassword = hasPass, passwordHash = passHash)
+                        }
+                    }
+                    _actionMessage.value = if (hasPass) "Group password updated." else "Group password removed."
+                    onResult(Result.success(Unit))
+                }
+                .onFailure { err ->
+                    _actionMessage.value = friendlyNetworkMessage(err, "Failed to update group password.")
+                    onResult(Result.failure(err))
                 }
         }
     }
@@ -1071,6 +1300,8 @@ class VesperViewModel(
 
     fun clearVoiceError() = voiceEngine.clearVoiceError()
     fun toggleVoiceMute() = voiceEngine.toggleMute()
+    fun toggleVoiceCamera() = voiceEngine.toggleCamera()
+    fun setVoiceCameraEnabled(enabled: Boolean) = voiceEngine.setCameraEnabled(enabled)
     fun toggleVoiceSpeaker() = voiceEngine.toggleSpeakerphone()
     fun leaveVoiceRoom() = voiceEngine.leaveVoiceRoom()
 
@@ -1201,8 +1432,9 @@ class VesperViewModel(
                         }
                     )
                     publishRes.onSuccess { createdPost ->
-                        val current = (_postsState.value as? UiState.Success)?.data.orEmpty()
-                        _postsState.value = UiState.Success(
+                        sessionUploadedIds.add(createdPost.resolvedPostId)
+                        val current = (_rawPostsState.value as? UiState.Success)?.data.orEmpty()
+                        _rawPostsState.value = UiState.Success(
                             (listOf(createdPost) + current).distinctBy { it.resolvedPostId }
                         )
                         val label = when (targetType) {
@@ -1210,11 +1442,17 @@ class VesperViewModel(
                             UploadTargetType.BANNER -> "Banner"
                             UploadTargetType.LONG_VIDEO -> "Video"
                         }
-                        if (targetType == UploadTargetType.SHORT_VIDEO) {
-                            openShortPost(createdPost)
-                            _uploadRedirectRoute.value = "reels" to createdPost
-                        } else {
-                            _uploadRedirectRoute.value = "feed" to createdPost
+                        when (targetType) {
+                            UploadTargetType.SHORT_VIDEO -> {
+                                openShortPost(createdPost)
+                                _uploadRedirectRoute.value = "reels" to createdPost
+                            }
+                            UploadTargetType.BANNER -> {
+                                _uploadRedirectRoute.value = "profile" to createdPost
+                            }
+                            UploadTargetType.LONG_VIDEO -> {
+                                _uploadRedirectRoute.value = "feed" to createdPost
+                            }
                         }
                         _uploadStatus.value = UploadStatus.Success("$label published!")
                         _actionMessage.value = "$label published live!"
@@ -1317,10 +1555,22 @@ class VesperViewModel(
         }
     }
 
+    private fun preserveOptimisticLikeState(post: PostItem): PostItem {
+        val pid = post.resolvedPostId
+        if (pid.isBlank() || !likeDebounceGate.isOptimisticStateLocked(pid)) return post
+        val snap = optimisticLikeSnapshot[pid] ?: return post
+        return post.copy(
+            likedBy = snap.likedBy,
+            likesCount = snap.likesCount,
+            dislikedBy = snap.dislikedBy,
+            dislikesCount = snap.dislikesCount
+        )
+    }
+
     private fun updatePostInLoadedFeed(postId: String, transform: (PostItem) -> PostItem) {
-        val current = (_postsState.value as? UiState.Success)?.data
+        val current = (_rawPostsState.value as? UiState.Success)?.data
         if (current != null) {
-            _postsState.value = UiState.Success(
+            _rawPostsState.value = UiState.Success(
                 current.map { item -> if (item.resolvedPostId == postId) transform(item) else item }
             )
         }
@@ -1331,6 +1581,10 @@ class VesperViewModel(
         val minimized = _minimizedWatchPost.value
         if (minimized != null && minimized.resolvedPostId == postId) {
             _minimizedWatchPost.value = transform(minimized)
+        }
+        val pendingShort = _pendingShortPost.value
+        if (pendingShort != null && pendingShort.resolvedPostId == postId) {
+            _pendingShortPost.value = transform(pendingShort)
         }
     }
 
@@ -1363,7 +1617,7 @@ class VesperViewModel(
         if (firestoreError == null && error is CancellationException) throw error
         val rootError = firestoreError ?: error
         Log.w(TAG, "Error observing $streamName", rootError)
-        return rootError.localizedMessage ?: "Unable to sync $streamName."
+        return friendlyNetworkMessage(rootError, "Unable to sync $streamName.")
     }
 
     private companion object {
