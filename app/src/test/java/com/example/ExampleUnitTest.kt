@@ -302,5 +302,62 @@ class ExampleUnitTest {
         val minsAgo = com.example.ui.components.formatRelativeAge(System.currentTimeMillis() - 300_000L)
         assertEquals("5m ago", minsAgo)
     }
+
+    @Test
+    fun telegramChannelWebScraper_parsesVideosPhotosAndConvertsToPostItem() {
+        val sampleHtml = """
+            <div class="tgme_widget_message_wrap">
+              <div class="tgme_widget_message js-widget_message" data-post="scoalmediya/101">
+                <div class="tgme_widget_message_text js-message_text">Morning Vlog #short<br/>Hello &amp; Welcome!</div>
+                <video src="https://cdn4.telegram-cdn.org/file/video101.mp4" poster="https://cdn4.telegram-cdn.org/file/poster101.jpg"></video>
+                <time datetime="2026-12-10T10:15:30+00:00"></time>
+              </div>
+            </div>
+            <div class="tgme_widget_message_wrap">
+              <div class="tgme_widget_message js-widget_message" data-post="scoalmediya/102">
+                <div class="tgme_widget_message_text js-message_text">Sunset Photo</div>
+                <a class="tgme_widget_message_photo_wrap" style="background-image:url('https://cdn4.telegram-cdn.org/file/photo102.jpg')"></a>
+                <time datetime="2026-12-11T12:00:00+00:00"></time>
+              </div>
+            </div>
+        """.trimIndent()
+
+        val parsed = com.example.data.TelegramChannelWebScraper.parseTelegramHtml(sampleHtml)
+        assertEquals(2, parsed.size)
+        // Sorted reverse chronologically (102 newer than 101)
+        assertEquals("scoalmediya_102", parsed[0].postId)
+        assertEquals("image", parsed[0].mediaType)
+        assertEquals("https://cdn4.telegram-cdn.org/file/photo102.jpg", parsed[0].mediaUrl)
+        assertEquals("Sunset Photo", parsed[0].caption)
+
+        assertEquals("scoalmediya_101", parsed[1].postId)
+        assertEquals("video", parsed[1].mediaType)
+        assertEquals("https://cdn4.telegram-cdn.org/file/video101.mp4", parsed[1].mediaUrl)
+        assertEquals("https://cdn4.telegram-cdn.org/file/poster101.jpg", parsed[1].thumbnailUrl)
+        assertEquals("Morning Vlog #short\nHello & Welcome!", parsed[1].caption)
+
+        val videoPost = parsed[1].toPostItem()
+        assertEquals("channel_scoalmediya", videoPost.resolvedAuthorId)
+        assertEquals("scoalmediya", videoPost.username)
+        assertTrue(videoPost.isShortVideo)
+        assertEquals("Morning Vlog #short", videoPost.resolvedTitle)
+    }
+
+    @Test
+    fun firestoreMappers_parsesRtdbBooleanMapsAndEpochTimestamps() {
+        val rtdbPostMap = mapOf(
+            "postId" to "rtdb_p1",
+            "userId" to "uid_rtdb",
+            "videoUrl" to "tg://vid_rtdb",
+            "mediaType" to "video",
+            "title" to "RTDB Video",
+            "likedBy" to mapOf("u1" to true, "u2" to false, "u3" to true),
+            "createdAt" to 1765400000000L
+        )
+        val post = com.example.data.FirestoreMappers.mapToPostItem("rtdb_p1", rtdbPostMap)
+        assertEquals(listOf("u1", "u3"), post.likedBy)
+        assertEquals(2L, post.likesCount)
+        assertEquals(1765400000000L, post.createdAt?.toDate()?.time)
+    }
 }
 

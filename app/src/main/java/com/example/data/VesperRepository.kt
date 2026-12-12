@@ -2,6 +2,11 @@ package com.example.data
 
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ServerValue
+import com.google.firebase.database.ValueEventListener
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -12,16 +17,20 @@ import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 class VesperRepository(
     private val db: FirebaseFirestore = FirebaseBootstrap.db,
-    private val auth: FirebaseAuth = FirebaseBootstrap.auth
+    private val auth: FirebaseAuth = FirebaseBootstrap.auth,
+    private val rtdb: FirebaseDatabase = FirebaseBootstrap.rtdb
 ) {
     private fun requireUid(): String =
         auth.currentUser?.uid?.takeIf { it.isNotBlank() }
@@ -90,27 +99,190 @@ class VesperRepository(
             get(Source.DEFAULT).await()
         }
 
-    fun observeUserProfile(uid: String): Flow<UserProfile?> =
-        db.collection("users").document(uid)
-            .snapshots()
-            .map { snapshot -> safeToUser(snapshot) }
+    private fun DataSnapshot.toStringAnyMap(): Map<String, Any?>? {
+        val raw = value as? Map<*, *> ?: return null
+        val out = HashMap<String, Any?>(raw.size)
+        raw.forEach { (k, v) ->
+            val keyStr = k?.toString() ?: return@forEach
+            out[keyStr] = v
+        }
+        return out
+    }
 
-    fun observeAllCreators(limit: Int = 120): Flow<List<UserProfile>> =
-        db.collection("users")
-            .limit(limit.toLong())
-            .snapshots()
-            .map { snapshot ->
-                safeToUsers(snapshot)
+    private fun safeRtdbUser(snap: DataSnapshot): UserProfile? {
+        val map = snap.toStringAnyMap() ?: return null
+        val key = snap.key.orEmpty()
+        return runCatching { FirestoreMappers.mapToUserProfile(key, map) }.getOrNull()
+    }
+
+    private fun safeRtdbPost(snap: DataSnapshot): PostItem? {
+        val map = snap.toStringAnyMap() ?: return null
+        val key = snap.key.orEmpty()
+        return runCatching { FirestoreMappers.mapToPostItem(key, map) }.getOrNull()
+    }
+
+    private fun observeRtdbUsers(): Flow<List<UserProfile>> = callbackFlow {
+        val ref = rtdb.getReference("users")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val list = snapshot.children.mapNotNull { safeRtdbUser(it) }
                     .filter { it.resolvedUid.isNotBlank() }
-                    .sortedByDescending { it.resolvedFollowersCount }
+                trySend(list)
             }
 
-    suspend fun fetchAllCreatorsOnce(limit: Int = 120): Result<List<UserProfile>> = try {
-        val snapshot = db.collection("users")
+            override fun onCancelled(error: DatabaseError) {
+                // Non-fatal; allow fallback streams
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
+    }
+
+    private fun observeRtdbUser(uid: String): Flow<UserProfile?> = callbackFlow {
+        if (uid.isBlank()) {
+            trySend(null)
+            awaitClose {}
+            return@callbackFlow
+        }
+        val ref = rtdb.getReference("users").child(uid)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                trySend(safeRtdbUser(snapshot))
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                // Non-fatal
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
+    }
+
+    private fun observeRtdbPosts(): Flow<List<PostItem>> = callbackFlow {
+        val ref = rtdb.getReference("posts")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val list = snapshot.children.mapNotNull { safeRtdbPost(it) }
+                    .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
+                trySend(list)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                // Non-fatal
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
+    }
+
+    private fun safeRtdbGroup(snap: DataSnapshot): GroupRoom? {
+        val map = snap.toStringAnyMap() ?: return null
+        val key = snap.key.orEmpty()
+        return runCatching { FirestoreMappers.mapToGroupRoom(key, map) }.getOrNull()
+    }
+
+    private fun safeRtdbGroupMessage(snap: DataSnapshot): GroupMessage? {
+        val map = snap.toStringAnyMap() ?: return null
+        val key = snap.key.orEmpty()
+        return runCatching { FirestoreMappers.mapToGroupMessage(key, map) }.getOrNull()
+    }
+
+    private fun observeRtdbGroups(): Flow<List<GroupRoom>> = callbackFlow {
+        val ref = rtdb.getReference("groups")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val list = snapshot.children.mapNotNull { safeRtdbGroup(it) }
+                    .filter { it.id.isNotBlank() && it.name.isNotBlank() }
+                trySend(list)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                // Non-fatal
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
+    }
+
+    private fun observeRtdbGroupMessages(groupId: String): Flow<List<GroupMessage>> = callbackFlow {
+        if (groupId.isBlank()) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
+        val ref = rtdb.getReference("groupMessages").child(groupId)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val list = snapshot.children.mapNotNull { safeRtdbGroupMessage(it) }
+                    .filter { it.id.isNotBlank() }
+                trySend(list)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                // Non-fatal
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
+    }
+
+    private fun observeTelegramChannelFeed(): Flow<List<PostItem>> = flow {
+        emit(emptyList())
+        val posts = TelegramChannelWebScraper.fetchChannelPosts("scoalmediya")
+            .getOrNull()
+            .orEmpty()
+            .map { it.toPostItem() }
+        emit(posts)
+    }.catch { emit(emptyList()) }
+
+    fun observeUserProfile(uid: String): Flow<UserProfile?> {
+        val firestoreFlow = db.collection("users").document(uid)
+            .snapshots()
+            .map<DocumentSnapshot, UserProfile?> { snapshot -> safeToUser(snapshot) }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(null)
+            }
+        return combine(observeRtdbUser(uid), firestoreFlow) { rtdbUser, fsUser ->
+            rtdbUser ?: fsUser
+        }
+    }
+
+    fun observeAllCreators(limit: Int = 120): Flow<List<UserProfile>> {
+        val firestoreFlow = db.collection("users")
             .limit(limit.toLong())
-            .getServerFirst()
-        val list = safeToUsers(snapshot)
+            .snapshots()
+            .map { snapshot -> safeToUsers(snapshot) }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(emptyList())
+            }
+        return combine(observeRtdbUsers(), firestoreFlow) { rtdbList, fsList ->
+            (rtdbList + fsList)
+                .filter { it.resolvedUid.isNotBlank() }
+                .distinctBy { it.resolvedUid }
+                .sortedByDescending { it.resolvedFollowersCount }
+        }
+    }
+
+    suspend fun fetchAllCreatorsOnce(limit: Int = 120): Result<List<UserProfile>> = try {
+        val (rtdbList, fsList) = coroutineScope {
+            val rDef = async {
+                runCatching {
+                    rtdb.getReference("users").get().await().children.mapNotNull { safeRtdbUser(it) }
+                }.getOrDefault(emptyList())
+            }
+            val fDef = async {
+                runCatching {
+                    val snapshot = db.collection("users").limit(limit.toLong()).getServerFirst()
+                    safeToUsers(snapshot)
+                }.getOrDefault(emptyList())
+            }
+            rDef.await() to fDef.await()
+        }
+        val list = (rtdbList + fsList)
             .filter { it.resolvedUid.isNotBlank() }
+            .distinctBy { it.resolvedUid }
             .sortedByDescending { it.resolvedFollowersCount }
         Result.success(list)
     } catch (e: CancellationException) {
@@ -122,14 +294,21 @@ class VesperRepository(
 
     suspend fun getUserProfileOnce(uid: String): UserProfile? =
         try {
-            val snap = try {
-                db.collection("users").document(uid).get(Source.SERVER).await()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                db.collection("users").document(uid).get(Source.DEFAULT).await()
+            val rtdbUser = runCatching {
+                safeRtdbUser(rtdb.getReference("users").child(uid).get().await())
+            }.getOrNull()
+            if (rtdbUser != null) {
+                rtdbUser
+            } else {
+                val snap = try {
+                    db.collection("users").document(uid).get(Source.SERVER).await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    db.collection("users").document(uid).get(Source.DEFAULT).await()
+                }
+                safeToUser(snap)
             }
-            safeToUser(snap)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -158,12 +337,22 @@ class VesperRepository(
         }
         val docRef = db.collection("users").document(uid)
         val existingSnap = runCatching { docRef.get().await() }.getOrNull()
-        val payload = if (existingSnap != null && existingSnap.exists()) {
+        val existingRtdb = runCatching { rtdb.getReference("users").child(uid).get().await() }.getOrNull()
+        val rtdbMap = existingRtdb?.toStringAnyMap()
+        val resolvedExistingName = existingSnap?.getString("fullName")
+            ?: (rtdbMap?.get("fullName") as? String)
+            ?: "Vesper Member"
+        val resolvedExistingEmail = existingSnap?.getString("email")
+            ?: (rtdbMap?.get("email") as? String)
+            ?: ""
+
+        val isExisting = (existingSnap != null && existingSnap.exists()) || (existingRtdb != null && existingRtdb.exists())
+        val fsPayload = if (isExisting) {
             hashMapOf<String, Any>(
                 "uid" to uid,
-                "fullName" to fullName.trim().ifBlank { existingSnap.getString("fullName") ?: "Vesper Member" },
+                "fullName" to fullName.trim().ifBlank { resolvedExistingName },
                 "username" to cleanUsername,
-                "email" to email.trim().ifBlank { existingSnap.getString("email").orEmpty() }
+                "email" to email.trim().ifBlank { resolvedExistingEmail }
             ).apply {
                 if (resolvedPicId.isNotBlank()) put("profile_pic_file_id", resolvedPicId)
                 if (avatarUrl.isNotBlank()) put("avatarUrl", avatarUrl.trim())
@@ -186,7 +375,18 @@ class VesperRepository(
                 "createdAt" to FieldValue.serverTimestamp()
             )
         }
-        docRef.set(payload, SetOptions.merge()).await()
+        val rtdbUpdates = HashMap<String, Any>(fsPayload).apply {
+            if (!isExisting) put("createdAt", System.currentTimeMillis())
+        }
+        val rtdbResult = runCatching {
+            rtdb.getReference("users").child(uid).updateChildren(rtdbUpdates).await()
+        }
+        val fsResult = runCatching {
+            docRef.set(fsPayload, SetOptions.merge()).await()
+        }
+        if (rtdbResult.isFailure && fsResult.isFailure) {
+            throw (rtdbResult.exceptionOrNull() ?: fsResult.exceptionOrNull()!!)
+        }
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -203,14 +403,17 @@ class VesperRepository(
     ) {
         try {
             val docRef = db.collection("users").document(uid)
-            val snap = docRef.get().await()
-            if (!snap.exists()) {
+            val rtdbRef = rtdb.getReference("users").child(uid)
+            val rtdbSnap = runCatching { rtdbRef.get().await() }.getOrNull()
+            val fsSnap = runCatching { docRef.get().await() }.getOrNull()
+            val existsAnywhere = (rtdbSnap != null && rtdbSnap.exists()) || (fsSnap != null && fsSnap.exists())
+            if (!existsAnywhere) {
                 val baseUsername = fallbackEmail.substringBefore("@")
                     .ifBlank { fallbackFullName }
                     .lowercase()
                     .replace(Regex("[^a-z0-9._]"), "")
                     .ifBlank { "member_${uid.take(6)}" }
-                val payload = hashMapOf<String, Any>(
+                val basePayload = hashMapOf<String, Any>(
                     "uid" to uid,
                     "fullName" to fallbackFullName.ifBlank { "Vesper Member" },
                     "username" to baseUsername,
@@ -223,10 +426,14 @@ class VesperRepository(
                     "followersCount" to 0L,
                     "followingCount" to 0L,
                     "watchTimeMinutes" to 0L,
-                    "totalViews" to 0L,
-                    "createdAt" to FieldValue.serverTimestamp()
+                    "totalViews" to 0L
                 )
-                docRef.set(payload, SetOptions.merge()).await()
+                runCatching {
+                    rtdbRef.updateChildren(basePayload + ("createdAt" to System.currentTimeMillis())).await()
+                }
+                runCatching {
+                    docRef.set(basePayload + ("createdAt" to FieldValue.serverTimestamp()), SetOptions.merge()).await()
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -272,7 +479,15 @@ class VesperRepository(
             updates["banner_file_id"] = bannerFileId
             updates["bannerUrl"] = TelegramMediaRefs.toStorageRef(bannerFileId)
         }
-        db.collection("users").document(uid).set(updates, SetOptions.merge()).await()
+        val rtdbRes = runCatching {
+            rtdb.getReference("users").child(uid).updateChildren(updates).await()
+        }
+        val fsRes = runCatching {
+            db.collection("users").document(uid).set(updates, SetOptions.merge()).await()
+        }
+        if (rtdbRes.isFailure && fsRes.isFailure) {
+            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+        }
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -281,10 +496,19 @@ class VesperRepository(
         Result.failure(e)
     }
 
-    fun observeFollowing(uid: String): Flow<List<String>> =
-        db.collection("users").document(uid)
+    fun observeFollowing(uid: String): Flow<List<String>> {
+        val firestoreFlow = db.collection("users").document(uid)
             .snapshots()
-            .map { snapshot -> safeToUser(snapshot)?.following.orEmpty() }
+            .map<DocumentSnapshot, List<String>> { snapshot -> safeToUser(snapshot)?.following.orEmpty() }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(emptyList())
+            }
+        return combine(observeRtdbUser(uid), firestoreFlow) { rtdbUser, fsFollowing ->
+            val rtdbFollowing = rtdbUser?.following.orEmpty()
+            (rtdbFollowing + fsFollowing).distinct()
+        }
+    }
 
     suspend fun toggleFollowUser(currentUid: String, targetUserId: String): Result<Boolean> = try {
         if (currentUid.isBlank() || targetUserId.isBlank() || currentUid == targetUserId) {
@@ -293,42 +517,75 @@ class VesperRepository(
             val userRef = db.collection("users").document(currentUid)
             val targetRef = db.collection("users").document(targetUserId)
 
-            val currentUserSnap = userRef.get().await()
-            val currentFollowing = (currentUserSnap.get("following") as? List<*>)
-                ?.mapNotNull { it?.toString() }.orEmpty()
+            val rtdbUserSnap = runCatching { rtdb.getReference("users").child(currentUid).get().await() }.getOrNull()
+            val rtdbFollowing = rtdbUserSnap?.let { safeRtdbUser(it)?.following }.orEmpty()
+            val fsSnap = runCatching { userRef.get().await() }.getOrNull()
+            val fsFollowing = (fsSnap?.get("following") as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+            val isAlreadyFollowing = rtdbFollowing.contains(targetUserId) || fsFollowing.contains(targetUserId)
 
-            val isAlreadyFollowing = currentFollowing.contains(targetUserId)
             if (isAlreadyFollowing) {
-                userRef.set(
-                    mapOf(
-                        "following" to FieldValue.arrayRemove(targetUserId),
-                        "followingCount" to FieldValue.increment(-1)
-                    ),
-                    SetOptions.merge()
-                ).await()
-                targetRef.set(
-                    mapOf(
-                        "followers" to FieldValue.arrayRemove(currentUid),
-                        "followersCount" to FieldValue.increment(-1)
-                    ),
-                    SetOptions.merge()
-                ).await()
+                val rtdbCurrentUpdates = mapOf<String, Any?>(
+                    "following/$targetUserId" to null,
+                    "followingCount" to ServerValue.increment(-1L)
+                )
+                val rtdbTargetUpdates = mapOf<String, Any?>(
+                    "followers/$currentUid" to null,
+                    "followersCount" to ServerValue.increment(-1L)
+                )
+                val r1 = runCatching { rtdb.getReference("users").child(currentUid).updateChildren(rtdbCurrentUpdates).await() }
+                runCatching { rtdb.getReference("users").child(targetUserId).updateChildren(rtdbTargetUpdates).await() }
+
+                val f1 = runCatching {
+                    userRef.set(
+                        mapOf(
+                            "following" to FieldValue.arrayRemove(targetUserId),
+                            "followingCount" to FieldValue.increment(-1)
+                        ),
+                        SetOptions.merge()
+                    ).await()
+                    targetRef.set(
+                        mapOf(
+                            "followers" to FieldValue.arrayRemove(currentUid),
+                            "followersCount" to FieldValue.increment(-1)
+                        ),
+                        SetOptions.merge()
+                    ).await()
+                }
+                if (r1.isFailure && f1.isFailure) {
+                    throw (r1.exceptionOrNull() ?: f1.exceptionOrNull()!!)
+                }
                 Result.success(false)
             } else {
-                userRef.set(
-                    mapOf(
-                        "following" to FieldValue.arrayUnion(targetUserId),
-                        "followingCount" to FieldValue.increment(1)
-                    ),
-                    SetOptions.merge()
-                ).await()
-                targetRef.set(
-                    mapOf(
-                        "followers" to FieldValue.arrayUnion(currentUid),
-                        "followersCount" to FieldValue.increment(1)
-                    ),
-                    SetOptions.merge()
-                ).await()
+                val rtdbCurrentUpdates = mapOf<String, Any?>(
+                    "following/$targetUserId" to true,
+                    "followingCount" to ServerValue.increment(1L)
+                )
+                val rtdbTargetUpdates = mapOf<String, Any?>(
+                    "followers/$currentUid" to true,
+                    "followersCount" to ServerValue.increment(1L)
+                )
+                val r1 = runCatching { rtdb.getReference("users").child(currentUid).updateChildren(rtdbCurrentUpdates).await() }
+                runCatching { rtdb.getReference("users").child(targetUserId).updateChildren(rtdbTargetUpdates).await() }
+
+                val f1 = runCatching {
+                    userRef.set(
+                        mapOf(
+                            "following" to FieldValue.arrayUnion(targetUserId),
+                            "followingCount" to FieldValue.increment(1)
+                        ),
+                        SetOptions.merge()
+                    ).await()
+                    targetRef.set(
+                        mapOf(
+                            "followers" to FieldValue.arrayUnion(currentUid),
+                            "followersCount" to FieldValue.increment(1)
+                        ),
+                        SetOptions.merge()
+                    ).await()
+                }
+                if (r1.isFailure && f1.isFailure) {
+                    throw (r1.exceptionOrNull() ?: f1.exceptionOrNull()!!)
+                }
                 Result.success(true)
             }
         }
@@ -349,55 +606,34 @@ class VesperRepository(
      * on other accounts, including documents ordered by createdAt, legacy timestamp, or unindexed docs.
      */
     fun observeFeedPosts(limit: Int = 120): Flow<List<PostItem>> {
-        val createdAtFlow = db.collection("posts")
+        val firestoreFlow = db.collection("posts")
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(limit.toLong())
             .snapshots()
-            .map<QuerySnapshot, QueryStreamOutcome<List<PostItem>>> { snapshot ->
-                QueryStreamOutcome.Data(safeToPosts(snapshot))
-            }
+            .map<QuerySnapshot, List<PostItem>> { snapshot -> safeToPosts(snapshot) }
             .catch { err ->
                 if (err is CancellationException) throw err
                 handleFirestoreError(err, OperationType.LIST, "posts/createdAt")
-                emit(QueryStreamOutcome.Failed(err))
+                emit(emptyList())
             }
 
-        val timestampFlow = db.collection("posts")
-            .orderBy("timestamp", Query.Direction.DESCENDING)
+        val unorderedFsFlow = db.collection("posts")
             .limit(limit.toLong())
             .snapshots()
-            .map<QuerySnapshot, QueryStreamOutcome<List<PostItem>>> { snapshot ->
-                QueryStreamOutcome.Data(safeToPosts(snapshot))
-            }
+            .map<QuerySnapshot, List<PostItem>> { snapshot -> safeToPosts(snapshot) }
             .catch { err ->
                 if (err is CancellationException) throw err
-                handleFirestoreError(err, OperationType.LIST, "posts/timestamp")
-                emit(QueryStreamOutcome.Failed(err))
+                emit(emptyList())
             }
 
-        val fallbackUnorderedFlow = db.collection("posts")
-            .limit(limit.toLong())
-            .snapshots()
-            .map<QuerySnapshot, QueryStreamOutcome<List<PostItem>>> { snapshot ->
-                QueryStreamOutcome.Data(safeToPosts(snapshot))
-            }
-            .catch { err ->
-                if (err is CancellationException) throw err
-                handleFirestoreError(err, OperationType.LIST, "posts/unordered")
-                emit(QueryStreamOutcome.Failed(err))
-            }
-
-        return combine(createdAtFlow, timestampFlow, fallbackUnorderedFlow) { byCreatedAt, byTimestamp, byFallback ->
-            val outcomes = listOf(byCreatedAt, byTimestamp, byFallback)
-            val successfulLists = outcomes.filterIsInstance<QueryStreamOutcome.Data<List<PostItem>>>()
-            if (successfulLists.isEmpty()) {
-                val firstErr = outcomes.filterIsInstance<QueryStreamOutcome.Failed>().firstOrNull()?.error
-                    ?: IllegalStateException("Unable to load feed from cloud.")
-                throw firstErr
-            }
+        return combine(
+            observeRtdbPosts(),
+            firestoreFlow,
+            unorderedFsFlow,
+            observeTelegramChannelFeed()
+        ) { rtdbPosts, fsPosts, fsUnordered, tgPosts ->
             val uid = auth.currentUser?.uid.orEmpty()
-            successfulLists
-                .flatMap { it.items }
+            (rtdbPosts + fsPosts + fsUnordered + tgPosts)
                 .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
                 .distinctBy { it.resolvedPostId }
                 .filter { it.isVisibleTo(uid) }
@@ -416,56 +652,40 @@ class VesperRepository(
         if (startAfterDoc != null) {
             query = query.startAfter(startAfterDoc)
         }
-        val (primaryResult, legacyResult, unorderedResult) = coroutineScope {
+        val (primaryResult, rtdbResult, tgResult) = coroutineScope {
             val primaryDeferred = async {
                 runCatching {
                     if (startAfterDoc == null) query.getServerFirst() else query.get().await()
                 }
             }
-            val legacyDeferred = if (startAfterDoc == null) {
+            val rtdbDeferred = if (startAfterDoc == null) {
                 async {
                     runCatching {
-                        db.collection("posts")
-                            .orderBy("timestamp", Query.Direction.DESCENDING)
-                            .limit(pageSize.toLong())
-                            .getServerFirst()
+                        rtdb.getReference("posts").get().await().children.mapNotNull { safeRtdbPost(it) }
                     }
                 }
             } else null
-            val unorderedDeferred = if (startAfterDoc == null) {
+            val tgDeferred = if (startAfterDoc == null) {
                 async {
                     runCatching {
-                        db.collection("posts")
-                            .limit(120L)
-                            .getServerFirst()
+                        TelegramChannelWebScraper.fetchChannelPosts("scoalmediya")
+                            .getOrNull().orEmpty().map { it.toPostItem() }
                     }
                 }
             } else null
             Triple(
                 primaryDeferred.await(),
-                legacyDeferred?.await(),
-                unorderedDeferred?.await()
+                rtdbDeferred?.await(),
+                tgDeferred?.await()
             )
-        }
-        val allFailed = primaryResult.isFailure &&
-            (legacyResult == null || legacyResult.isFailure) &&
-            (unorderedResult == null || unorderedResult.isFailure)
-        if (allFailed) {
-            val rootErr = primaryResult.exceptionOrNull()
-                ?: legacyResult?.exceptionOrNull()
-                ?: unorderedResult?.exceptionOrNull()
-                ?: IllegalStateException("Unable to fetch posts.")
-            if (rootErr is CancellationException) throw rootErr
-            handleFirestoreError(rootErr, OperationType.LIST, "posts")
-            return Result.failure(rootErr)
         }
 
         val primarySnap = primaryResult.getOrNull()
         val primaryPosts = primarySnap?.let { safeToPosts(it) }.orEmpty()
-        val legacyPosts = legacyResult?.getOrNull()?.let { safeToPosts(it) }.orEmpty()
-        val unorderedPosts = unorderedResult?.getOrNull()?.let { safeToPosts(it) }.orEmpty()
+        val rtdbPosts = rtdbResult?.getOrNull().orEmpty()
+        val tgPosts = tgResult?.getOrNull().orEmpty()
 
-        val mergedPosts = (primaryPosts + legacyPosts + unorderedPosts)
+        val mergedPosts = (rtdbPosts + primaryPosts + tgPosts)
             .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
             .distinctBy { it.resolvedPostId }
             .filter { it.isVisibleTo(uid) }
@@ -492,7 +712,6 @@ class VesperRepository(
             .map { snapshot -> safeToPosts(snapshot) }
             .catch { err ->
                 if (err is CancellationException) throw err
-                handleFirestoreError(err, OperationType.LIST, "posts/userId=$userId")
                 emit(emptyList())
             }
 
@@ -502,13 +721,16 @@ class VesperRepository(
             .map { snapshot -> safeToPosts(snapshot) }
             .catch { err ->
                 if (err is CancellationException) throw err
-                handleFirestoreError(err, OperationType.LIST, "posts/author_id=$userId")
                 emit(emptyList())
             }
 
-        return combine(byUserIdFlow, byAuthorIdFlow) { byUser, byAuthor ->
+        val rtdbUserPostsFlow = observeRtdbPosts().map { all ->
+            all.filter { it.resolvedAuthorId == userId }
+        }
+
+        return combine(rtdbUserPostsFlow, byUserIdFlow, byAuthorIdFlow) { rtdbPosts, byUser, byAuthor ->
             val uid = auth.currentUser?.uid.orEmpty()
-            (byUser + byAuthor)
+            (rtdbPosts + byUser + byAuthor)
                 .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
                 .distinctBy { it.resolvedPostId }
                 .filter { it.isVisibleTo(uid) }
@@ -519,7 +741,14 @@ class VesperRepository(
     suspend fun fetchUserPostsOnce(userId: String): Result<List<PostItem>> = try {
         if (userId.isBlank()) return Result.success(emptyList())
         val uid = auth.currentUser?.uid.orEmpty()
-        val (byUserRes, byAuthorRes) = coroutineScope {
+        val (rtdbPosts, byUserRes, byAuthorRes) = coroutineScope {
+            val rDef = async {
+                runCatching {
+                    rtdb.getReference("posts").get().await().children
+                        .mapNotNull { safeRtdbPost(it) }
+                        .filter { it.resolvedAuthorId == userId }
+                }.getOrDefault(emptyList())
+            }
             val d1 = async {
                 runCatching {
                     db.collection("posts").whereEqualTo("userId", userId).getServerFirst()
@@ -530,11 +759,11 @@ class VesperRepository(
                     db.collection("posts").whereEqualTo("author_id", userId).getServerFirst()
                 }
             }
-            d1.await() to d2.await()
+            Triple(rDef.await(), d1.await(), d2.await())
         }
         val byUser = byUserRes.getOrNull()?.let { safeToPosts(it) }.orEmpty()
         val byAuthor = byAuthorRes.getOrNull()?.let { safeToPosts(it) }.orEmpty()
-        val merged = (byUser + byAuthor)
+        val merged = (rtdbPosts + byUser + byAuthor)
             .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
             .distinctBy { it.resolvedPostId }
             .filter { it.isVisibleTo(uid) }
@@ -563,12 +792,51 @@ class VesperRepository(
     ): Result<PostItem> = try {
         val uid = requireUid()
         val docRef = db.collection("posts").document()
+        val postId = rtdb.getReference("posts").push().key?.takeIf { it.isNotBlank() } ?: docRef.id
         val storageRef = TelegramMediaRefs.toStorageRef(telegramMediaFileId)
         val cleanTitle = title.trim()
         val cleanCaption = caption.trim()
+        val nowMs = System.currentTimeMillis()
         val nowTs = Timestamp.now()
-        val payload = hashMapOf<String, Any>(
-            "post_id" to docRef.id,
+
+        val rtdbPayload = hashMapOf<String, Any>(
+            "postId" to postId,
+            "post_id" to postId,
+            "userId" to uid,
+            "author_id" to uid,
+            "username" to user.username.ifBlank { "member" },
+            "userFullName" to user.fullName.ifBlank { "Vesper Member" },
+            "userAvatarUrl" to user.resolvedAvatarRef,
+            "telegram_media_file_id" to telegramMediaFileId,
+            "telegram_thumb_file_id" to telegramThumbFileId,
+            "telegram_comment_message_id" to telegramCommentMessageId,
+            "telegramMessageId" to telegramCommentMessageId,
+            "mediaUrl" to storageRef,
+            "videoUrl" to storageRef,
+            "mediaType" to mediaType,
+            "media_type" to mediaType,
+            "reel" to isReel,
+            "title" to cleanTitle,
+            "caption" to cleanCaption,
+            "category" to category.ifBlank { "General" },
+            "visibility" to visibility.ifBlank { "Public" },
+            "durationSec" to durationSec,
+            "aspectRatio" to aspectRatio,
+            "viewsCount" to 0L,
+            "watchTimeMinutes" to 0L,
+            "likesCount" to 0L,
+            "dislikesCount" to 0L,
+            "commentsCount" to 0L,
+            "timestamp" to nowMs,
+            "createdAt" to nowMs
+        )
+
+        val rtdbResult = runCatching {
+            rtdb.getReference("posts").child(postId).setValue(rtdbPayload).await()
+        }
+
+        val fsPayload = hashMapOf<String, Any>(
+            "post_id" to postId,
             "userId" to uid,
             "author_id" to uid,
             "username" to user.username.ifBlank { "member" },
@@ -597,31 +865,16 @@ class VesperRepository(
             "timestamp" to FieldValue.serverTimestamp(),
             "createdAt" to FieldValue.serverTimestamp()
         )
-        docRef.set(payload).await()
-        runCatching {
-            val rtdbRef = FirebaseBootstrap.rtdb.getReference("posts").push()
-            val rtdbPayload = mapOf<String, Any>(
-                "postId" to docRef.id,
-                "title" to cleanTitle,
-                "caption" to cleanCaption,
-                "userId" to uid,
-                "author_id" to uid,
-                "username" to user.username.ifBlank { "member" },
-                "userFullName" to user.fullName.ifBlank { "Vesper Member" },
-                "userAvatarUrl" to user.resolvedAvatarRef,
-                "telegramMediaFileId" to telegramMediaFileId,
-                "telegramThumbFileId" to telegramThumbFileId,
-                "telegramMessageId" to telegramCommentMessageId,
-                "mediaUrl" to storageRef,
-                "mediaType" to mediaType,
-                "reel" to isReel,
-                "timestamp" to System.currentTimeMillis()
-            )
-            rtdbRef.setValue(rtdbPayload)
+        val fsResult = runCatching {
+            db.collection("posts").document(postId).set(fsPayload).await()
         }
+        if (rtdbResult.isFailure && fsResult.isFailure) {
+            throw (rtdbResult.exceptionOrNull() ?: fsResult.exceptionOrNull()!!)
+        }
+
         val createdPost = PostItem(
-            id = docRef.id,
-            postIdField = docRef.id,
+            id = postId,
+            postIdField = postId,
             userId = uid,
             authorIdField = uid,
             username = user.username.ifBlank { "member" },
@@ -653,9 +906,22 @@ class VesperRepository(
 
     suspend fun attachCommentThreadMessageId(postId: String, messageId: Long): Result<Unit> = try {
         requireUid()
-        db.collection("posts").document(postId)
-            .update("telegram_comment_message_id", messageId)
-            .await()
+        val rtdbRes = runCatching {
+            rtdb.getReference("posts").child(postId).updateChildren(
+                mapOf(
+                    "telegram_comment_message_id" to messageId,
+                    "telegramCommentMessageId" to messageId
+                )
+            ).await()
+        }
+        val fsRes = runCatching {
+            db.collection("posts").document(postId)
+                .update("telegram_comment_message_id", messageId)
+                .await()
+        }
+        if (rtdbRes.isFailure && fsRes.isFailure) {
+            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+        }
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -666,11 +932,20 @@ class VesperRepository(
 
     suspend fun incrementPostCommentCount(postId: String, exactCount: Long? = null): Result<Unit> = try {
         requireUid()
+        val rtdbVal: Any = exactCount ?: ServerValue.increment(1L)
+        val rtdbRes = runCatching {
+            rtdb.getReference("posts").child(postId).updateChildren(mapOf("commentsCount" to rtdbVal)).await()
+        }
         val postRef = db.collection("posts").document(postId)
-        if (exactCount != null) {
-            postRef.update("commentsCount", exactCount).await()
-        } else {
-            postRef.update("commentsCount", FieldValue.increment(1L)).await()
+        val fsRes = runCatching {
+            if (exactCount != null) {
+                postRef.update("commentsCount", exactCount).await()
+            } else {
+                postRef.update("commentsCount", FieldValue.increment(1L)).await()
+            }
+        }
+        if (rtdbRes.isFailure && fsRes.isFailure) {
+            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
         }
         Result.success(Unit)
     } catch (e: CancellationException) {
@@ -688,22 +963,34 @@ class VesperRepository(
     ) {
         if (postId.isBlank()) return
         try {
-            val postUpdates = mutableMapOf<String, Any>()
-            if (incrementViews) postUpdates["viewsCount"] = FieldValue.increment(1L)
+            val rtdbPostUpdates = mutableMapOf<String, Any>()
+            val fsPostUpdates = mutableMapOf<String, Any>()
+            if (incrementViews) {
+                rtdbPostUpdates["viewsCount"] = ServerValue.increment(1L)
+                fsPostUpdates["viewsCount"] = FieldValue.increment(1L)
+            }
             if (watchTimeMinutesDelta > 0L) {
-                postUpdates["watchTimeMinutes"] = FieldValue.increment(watchTimeMinutesDelta)
+                rtdbPostUpdates["watchTimeMinutes"] = ServerValue.increment(watchTimeMinutesDelta)
+                fsPostUpdates["watchTimeMinutes"] = FieldValue.increment(watchTimeMinutesDelta)
             }
-            if (postUpdates.isNotEmpty()) {
-                db.collection("posts").document(postId).set(postUpdates, SetOptions.merge()).await()
+            if (rtdbPostUpdates.isNotEmpty()) {
+                runCatching { rtdb.getReference("posts").child(postId).updateChildren(rtdbPostUpdates).await() }
+                runCatching { db.collection("posts").document(postId).set(fsPostUpdates, SetOptions.merge()).await() }
             }
-            if (authorId.isNotBlank()) {
-                val userUpdates = mutableMapOf<String, Any>()
-                if (incrementViews) userUpdates["totalViews"] = FieldValue.increment(1L)
-                if (watchTimeMinutesDelta > 0L) {
-                    userUpdates["watchTimeMinutes"] = FieldValue.increment(watchTimeMinutesDelta)
+            if (authorId.isNotBlank() && !authorId.startsWith("channel_")) {
+                val rtdbUserUpdates = mutableMapOf<String, Any>()
+                val fsUserUpdates = mutableMapOf<String, Any>()
+                if (incrementViews) {
+                    rtdbUserUpdates["totalViews"] = ServerValue.increment(1L)
+                    fsUserUpdates["totalViews"] = FieldValue.increment(1L)
                 }
-                if (userUpdates.isNotEmpty()) {
-                    db.collection("users").document(authorId).set(userUpdates, SetOptions.merge()).await()
+                if (watchTimeMinutesDelta > 0L) {
+                    rtdbUserUpdates["watchTimeMinutes"] = ServerValue.increment(watchTimeMinutesDelta)
+                    fsUserUpdates["watchTimeMinutes"] = FieldValue.increment(watchTimeMinutesDelta)
+                }
+                if (rtdbUserUpdates.isNotEmpty()) {
+                    runCatching { rtdb.getReference("users").child(authorId).updateChildren(rtdbUserUpdates).await() }
+                    runCatching { db.collection("users").document(authorId).set(fsUserUpdates, SetOptions.merge()).await() }
                 }
             }
         } catch (e: CancellationException) {
@@ -714,14 +1001,21 @@ class VesperRepository(
     }
 
     suspend fun getPostOnce(postId: String): PostItem? = try {
-        val snap = try {
-            db.collection("posts").document(postId).get(Source.SERVER).await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            db.collection("posts").document(postId).get(Source.DEFAULT).await()
+        val rtdbPost = runCatching {
+            safeRtdbPost(rtdb.getReference("posts").child(postId).get().await())
+        }.getOrNull()
+        if (rtdbPost != null) {
+            rtdbPost
+        } else {
+            val snap = try {
+                db.collection("posts").document(postId).get(Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                db.collection("posts").document(postId).get(Source.DEFAULT).await()
+            }
+            safeToPost(snap)
         }
-        safeToPost(snap)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -731,13 +1025,16 @@ class VesperRepository(
 
     suspend fun deletePost(postId: String): Result<Unit> = try {
         val uid = requireUid()
-        val ref = db.collection("posts").document(postId)
-        val snap = ref.get().await()
-        if (snap.exists()) {
-            val ownerId = snap.getString("userId").orEmpty()
-                .ifBlank { snap.getString("author_id").orEmpty() }
-            check(ownerId == uid || ownerId.isBlank()) { "You can only delete your own creations." }
-            ref.delete().await()
+        val rtdbSnap = runCatching { rtdb.getReference("posts").child(postId).get().await() }.getOrNull()
+        val fsRef = db.collection("posts").document(postId)
+        val fsSnap = runCatching { fsRef.get().await() }.getOrNull()
+        val ownerId = (rtdbSnap?.toStringAnyMap()?.get("userId") as? String)
+            ?: (rtdbSnap?.toStringAnyMap()?.get("author_id") as? String)
+            ?: fsSnap?.getString("userId").orEmpty().ifBlank { fsSnap?.getString("author_id").orEmpty() }
+        check(ownerId == uid || ownerId.isBlank()) { "You can only delete your own creations." }
+        runCatching { rtdb.getReference("posts").child(postId).removeValue().await() }
+        if (fsSnap != null && fsSnap.exists()) {
+            runCatching { fsRef.delete().await() }
         }
         Result.success(Unit)
     } catch (e: CancellationException) {
@@ -753,16 +1050,31 @@ class VesperRepository(
         currentlyDisliked: Boolean = false
     ): Result<Unit> = try {
         val uid = requireUid()
+        val rtdbUpdates = mutableMapOf<String, Any?>(
+            "likedBy/$uid" to if (shouldLike) true else null,
+            "likesCount" to ServerValue.increment(if (shouldLike) 1L else -1L)
+        )
+        if (shouldLike && currentlyDisliked) {
+            rtdbUpdates["dislikedBy/$uid"] = null
+            rtdbUpdates["dislikesCount"] = ServerValue.increment(-1L)
+        }
+        val rtdbRes = runCatching {
+            rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await()
+        }
+
         val postRef = db.collection("posts").document(postId)
-        val updates = mutableMapOf<String, Any>(
+        val fsUpdates = mutableMapOf<String, Any>(
             "likedBy" to if (shouldLike) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid),
             "likesCount" to FieldValue.increment(if (shouldLike) 1L else -1L)
         )
         if (shouldLike && currentlyDisliked) {
-            updates["dislikedBy"] = FieldValue.arrayRemove(uid)
-            updates["dislikesCount"] = FieldValue.increment(-1L)
+            fsUpdates["dislikedBy"] = FieldValue.arrayRemove(uid)
+            fsUpdates["dislikesCount"] = FieldValue.increment(-1L)
         }
-        postRef.set(updates, SetOptions.merge()).await()
+        val fsRes = runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() }
+        if (rtdbRes.isFailure && fsRes.isFailure) {
+            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+        }
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -777,16 +1089,31 @@ class VesperRepository(
         currentlyLiked: Boolean = false
     ): Result<Unit> = try {
         val uid = requireUid()
+        val rtdbUpdates = mutableMapOf<String, Any?>(
+            "dislikedBy/$uid" to if (shouldDislike) true else null,
+            "dislikesCount" to ServerValue.increment(if (shouldDislike) 1L else -1L)
+        )
+        if (shouldDislike && currentlyLiked) {
+            rtdbUpdates["likedBy/$uid"] = null
+            rtdbUpdates["likesCount"] = ServerValue.increment(-1L)
+        }
+        val rtdbRes = runCatching {
+            rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await()
+        }
+
         val postRef = db.collection("posts").document(postId)
-        val updates = mutableMapOf<String, Any>(
+        val fsUpdates = mutableMapOf<String, Any>(
             "dislikedBy" to if (shouldDislike) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid),
             "dislikesCount" to FieldValue.increment(if (shouldDislike) 1L else -1L)
         )
         if (shouldDislike && currentlyLiked) {
-            updates["likedBy"] = FieldValue.arrayRemove(uid)
-            updates["likesCount"] = FieldValue.increment(-1L)
+            fsUpdates["likedBy"] = FieldValue.arrayRemove(uid)
+            fsUpdates["likesCount"] = FieldValue.increment(-1L)
         }
-        postRef.set(updates, SetOptions.merge()).await()
+        val fsRes = runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() }
+        if (rtdbRes.isFailure && fsRes.isFailure) {
+            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+        }
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -795,20 +1122,49 @@ class VesperRepository(
         Result.failure(e)
     }
 
-    fun observeGroups(): Flow<List<GroupRoom>> =
-        db.collection("groups")
+    fun observeGroups(): Flow<List<GroupRoom>> {
+        val fsFlow = db.collection("groups")
             .orderBy("updatedAt", Query.Direction.DESCENDING)
             .snapshots()
             .map { snapshot -> safeToGroups(snapshot) }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(emptyList())
+            }
+        return combine(observeRtdbGroups(), fsFlow) { rtdbGroups, fsGroups ->
+            (rtdbGroups + fsGroups)
+                .filter { it.id.isNotBlank() && it.name.isNotBlank() }
+                .distinctBy { it.id }
+                .sortedByDescending { (it.updatedAt ?: it.createdAt)?.toDate()?.time ?: 0L }
+        }
+    }
 
-    fun newGroupId(): String = db.collection("groups").document().id
+    fun newGroupId(): String =
+        rtdb.getReference("groups").push().key?.takeIf { it.isNotBlank() }
+            ?: db.collection("groups").document().id
 
     suspend fun fetchGroupsOnce(): Result<List<GroupRoom>> = try {
-        val snapshot = db.collection("groups")
-            .orderBy("updatedAt", Query.Direction.DESCENDING)
-            .get()
-            .await()
-        Result.success(safeToGroups(snapshot))
+        val (rtdbList, fsList) = coroutineScope {
+            val rDef = async {
+                runCatching {
+                    rtdb.getReference("groups").get().await().children.mapNotNull { safeRtdbGroup(it) }
+                }.getOrDefault(emptyList())
+            }
+            val fDef = async {
+                runCatching {
+                    val snapshot = db.collection("groups")
+                        .orderBy("updatedAt", Query.Direction.DESCENDING)
+                        .getServerFirst()
+                    safeToGroups(snapshot)
+                }.getOrDefault(emptyList())
+            }
+            rDef.await() to fDef.await()
+        }
+        val merged = (rtdbList + fsList)
+            .filter { it.id.isNotBlank() && it.name.isNotBlank() }
+            .distinctBy { it.id }
+            .sortedByDescending { (it.updatedAt ?: it.createdAt)?.toDate()?.time ?: 0L }
+        Result.success(merged)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -825,12 +1181,22 @@ class VesperRepository(
         val uid = requireUid()
         val cleanName = name.trim()
         require(cleanName.isNotBlank()) { "Group name is required." }
-        val ref = if (!preallocatedId.isNullOrBlank()) {
-            db.collection("groups").document(preallocatedId)
-        } else {
-            db.collection("groups").document()
-        }
-        val payload = hashMapOf<String, Any>(
+        val groupId = preallocatedId?.takeIf { it.isNotBlank() } ?: newGroupId()
+        val nowMs = System.currentTimeMillis()
+        val rtdbPayload = hashMapOf<String, Any>(
+            "id" to groupId,
+            "name" to cleanName,
+            "topic" to topic.trim().ifBlank { "Community Lounge & Voice" },
+            "creatorId" to uid,
+            "creatorUsername" to user.username.ifBlank { "member" },
+            "memberCount" to 1L,
+            "lastMessagePreview" to "Group created by @${user.username.ifBlank { "member" }}",
+            "createdAt" to nowMs,
+            "updatedAt" to nowMs
+        )
+        val rtdbRes = runCatching { rtdb.getReference("groups").child(groupId).setValue(rtdbPayload).await() }
+
+        val fsPayload = hashMapOf<String, Any>(
             "name" to cleanName,
             "topic" to topic.trim().ifBlank { "Community Lounge & Voice" },
             "creatorId" to uid,
@@ -840,8 +1206,11 @@ class VesperRepository(
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        ref.set(payload).await()
-        Result.success(ref.id)
+        val fsRes = runCatching { db.collection("groups").document(groupId).set(fsPayload).await() }
+        if (rtdbRes.isFailure && fsRes.isFailure) {
+            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+        }
+        Result.success(groupId)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -849,12 +1218,23 @@ class VesperRepository(
         Result.failure(e)
     }
 
-    fun observeGroupMessages(groupId: String): Flow<List<GroupMessage>> =
-        db.collection("groups").document(groupId)
+    fun observeGroupMessages(groupId: String): Flow<List<GroupMessage>> {
+        val fsFlow = db.collection("groups").document(groupId)
             .collection("messages")
             .orderBy("createdAt", Query.Direction.ASCENDING)
             .snapshots()
             .map { snapshot -> safeToGroupMessages(snapshot) }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(emptyList())
+            }
+        return combine(observeRtdbGroupMessages(groupId), fsFlow) { rtdbMsgs, fsMsgs ->
+            (rtdbMsgs + fsMsgs)
+                .filter { it.id.isNotBlank() }
+                .distinctBy { it.id }
+                .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+        }
+    }
 
     suspend fun sendGroupMessage(
         groupId: String,
@@ -871,37 +1251,72 @@ class VesperRepository(
             "Enter a message, pick media, or record a voice note."
         }
         val groupRef = db.collection("groups").document(groupId)
-        val msgRef = groupRef.collection("messages").document()
-        val batch = db.batch()
-        batch.set(
-            msgRef,
-            hashMapOf<String, Any>(
-                "groupId" to groupId,
-                "senderId" to uid,
-                "senderName" to user.fullName.ifBlank { user.username },
-                "senderUsername" to user.username.ifBlank { "member" },
-                "senderAvatarUrl" to user.resolvedAvatarRef,
-                "text" to cleanText,
-                "mediaUrl" to mediaUrl,
-                "mediaType" to mediaType,
-                "audioUrl" to audioUrl,
-                "audioDurationSec" to audioDurationSec,
-                "createdAt" to FieldValue.serverTimestamp()
-            )
-        )
+        val msgId = rtdb.getReference("groupMessages").child(groupId).push().key
+            ?.takeIf { it.isNotBlank() }
+            ?: groupRef.collection("messages").document().id
+        val msgRef = groupRef.collection("messages").document(msgId)
+        val nowMs = System.currentTimeMillis()
         val preview = when {
             audioUrl.isNotBlank() -> "@${user.username.ifBlank { "member" }} sent a voice note (${audioDurationSec}s)"
             mediaUrl.isNotBlank() -> "@${user.username.ifBlank { "member" }} sent a ${mediaType.ifBlank { "media" }}"
             else -> "@${user.username.ifBlank { "member" }}: $cleanText"
         }
-        batch.update(
-            groupRef,
-            mapOf(
-                "lastMessagePreview" to preview,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
+
+        val rtdbMsgPayload = hashMapOf<String, Any>(
+            "id" to msgId,
+            "groupId" to groupId,
+            "senderId" to uid,
+            "senderName" to user.fullName.ifBlank { user.username },
+            "senderUsername" to user.username.ifBlank { "member" },
+            "senderAvatarUrl" to user.resolvedAvatarRef,
+            "text" to cleanText,
+            "mediaUrl" to mediaUrl,
+            "mediaType" to mediaType,
+            "audioUrl" to audioUrl,
+            "audioDurationSec" to audioDurationSec,
+            "createdAt" to nowMs
         )
-        batch.commit().await()
+        val rtdbRes = runCatching {
+            rtdb.getReference("groupMessages").child(groupId).child(msgId).setValue(rtdbMsgPayload).await()
+            rtdb.getReference("groups").child(groupId).updateChildren(
+                mapOf(
+                    "lastMessagePreview" to preview,
+                    "updatedAt" to nowMs
+                )
+            ).await()
+        }
+
+        val fsRes = runCatching {
+            val batch = db.batch()
+            batch.set(
+                msgRef,
+                hashMapOf<String, Any>(
+                    "groupId" to groupId,
+                    "senderId" to uid,
+                    "senderName" to user.fullName.ifBlank { user.username },
+                    "senderUsername" to user.username.ifBlank { "member" },
+                    "senderAvatarUrl" to user.resolvedAvatarRef,
+                    "text" to cleanText,
+                    "mediaUrl" to mediaUrl,
+                    "mediaType" to mediaType,
+                    "audioUrl" to audioUrl,
+                    "audioDurationSec" to audioDurationSec,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                groupRef,
+                mapOf(
+                    "lastMessagePreview" to preview,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            )
+            batch.commit().await()
+        }
+        if (rtdbRes.isFailure && fsRes.isFailure) {
+            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+        }
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -915,17 +1330,35 @@ class VesperRepository(
         messageId: String
     ): Result<Unit> = try {
         val uid = requireUid()
+        val rtdbMsgRef = rtdb.getReference("groupMessages").child(groupId).child(messageId)
+        val rtdbGroupRef = rtdb.getReference("groups").child(groupId)
+        val rtdbMsgSnap = runCatching { rtdbMsgRef.get().await() }.getOrNull()
+        val rtdbGroupSnap = runCatching { rtdbGroupRef.get().await() }.getOrNull()
+
         val groupRef = db.collection("groups").document(groupId)
         val msgRef = groupRef.collection("messages").document(messageId)
-        val msgSnap = msgRef.get().await()
-        if (msgSnap.exists()) {
-            val senderId = msgSnap.getString("senderId").orEmpty()
-            val groupSnap = groupRef.get().await()
-            val creatorId = groupSnap.getString("creatorId").orEmpty()
-            check(senderId == uid || creatorId == uid || senderId.isBlank()) {
-                "You can only delete your own messages."
-            }
-            msgRef.delete().await()
+        val msgSnap = runCatching { msgRef.get().await() }.getOrNull()
+        val groupSnap = runCatching { groupRef.get().await() }.getOrNull()
+
+        val senderId = (rtdbMsgSnap?.toStringAnyMap()?.get("senderId") as? String)
+            ?: msgSnap?.getString("senderId").orEmpty()
+        val creatorId = (rtdbGroupSnap?.toStringAnyMap()?.get("creatorId") as? String)
+            ?: groupSnap?.getString("creatorId").orEmpty()
+
+        check(senderId == uid || creatorId == uid || senderId.isBlank()) {
+            "You can only delete your own messages."
+        }
+        runCatching { rtdbMsgRef.removeValue().await() }
+        runCatching {
+            rtdbGroupRef.updateChildren(
+                mapOf(
+                    "lastMessagePreview" to "Message deleted",
+                    "updatedAt" to System.currentTimeMillis()
+                )
+            ).await()
+        }
+        if (msgSnap != null && msgSnap.exists()) {
+            runCatching { msgRef.delete().await() }
             runCatching {
                 groupRef.set(
                     mapOf(
@@ -946,11 +1379,16 @@ class VesperRepository(
 
     suspend fun deleteGroup(groupId: String): Result<Unit> = try {
         val uid = requireUid()
+        val rtdbGroupRef = rtdb.getReference("groups").child(groupId)
+        val rtdbSnap = runCatching { rtdbGroupRef.get().await() }.getOrNull()
         val groupRef = db.collection("groups").document(groupId)
-        val snap = groupRef.get().await()
-        if (snap.exists()) {
-            val creatorId = snap.getString("creatorId").orEmpty()
-            check(creatorId == uid || creatorId.isBlank()) { "You can only delete groups you created." }
+        val fsSnap = runCatching { groupRef.get().await() }.getOrNull()
+        val creatorId = (rtdbSnap?.toStringAnyMap()?.get("creatorId") as? String)
+            ?: fsSnap?.getString("creatorId").orEmpty()
+        check(creatorId == uid || creatorId.isBlank()) { "You can only delete groups you created." }
+        runCatching { rtdb.getReference("groupMessages").child(groupId).removeValue().await() }
+        runCatching { rtdbGroupRef.removeValue().await() }
+        if (fsSnap != null && fsSnap.exists()) {
             runCatching {
                 val msgSnaps = groupRef.collection("messages").limit(200).get().await()
                 if (!msgSnaps.isEmpty) {
@@ -959,7 +1397,7 @@ class VesperRepository(
                     batch.commit().await()
                 }
             }
-            groupRef.delete().await()
+            runCatching { groupRef.delete().await() }
         }
         Result.success(Unit)
     } catch (e: CancellationException) {

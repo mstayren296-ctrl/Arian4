@@ -393,6 +393,16 @@ object FirestoreMappers {
             if (v is List<*>) {
                 return v.mapNotNull { item -> item?.toString()?.takeIf { it.isNotBlank() } }
             }
+            if (v is Map<*, *>) {
+                val collected = v.entries.mapNotNull { (mk, mv) ->
+                    when (mv) {
+                        is Boolean -> if (mv) mk?.toString() else null
+                        is String -> mv.takeIf { it.isNotBlank() }
+                        else -> mk?.toString()
+                    }
+                }.filter { it.isNotBlank() }
+                if (collected.isNotEmpty()) return collected
+            }
         }
         return emptyList()
     }
