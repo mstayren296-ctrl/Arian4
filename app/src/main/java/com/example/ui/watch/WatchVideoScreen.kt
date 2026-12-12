@@ -60,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -94,6 +95,12 @@ fun WatchVideoScreen(
     followingUserIds: Set<String>,
     isMuted: Boolean,
     onToggleMute: () -> Unit,
+    externalPaused: Boolean = false,
+    onPausedChanged: (Boolean) -> Unit = {},
+    initialPositionMs: Long = 0L,
+    onPositionUpdate: (Long) -> Unit = {},
+    seekToRequestMs: Long? = null,
+    onSeekConsumed: () -> Unit = {},
     onToggleLike: (PostItem) -> Unit,
     onToggleDislike: (PostItem) -> Unit,
     onToggleFollow: (String) -> Unit,
@@ -148,6 +155,8 @@ fun WatchVideoScreen(
             VesperVideoPlayer(
                 videoUrl = post.resolvedMediaRef,
                 isActive = true,
+                keepPlayerAlive = true,
+                playerOwnerTag = "watch_${post.resolvedPostId}",
                 isMuted = isMuted,
                 onToggleMute = onToggleMute,
                 showControls = true,
@@ -163,6 +172,12 @@ fun WatchVideoScreen(
                 },
                 ambientModeEnabled = ambientMode,
                 onToggleAmbientMode = { ambientMode = !ambientMode },
+                externalPaused = externalPaused,
+                onPausedChanged = onPausedChanged,
+                initialPositionMs = initialPositionMs,
+                onPositionUpdate = onPositionUpdate,
+                seekToRequestMs = seekToRequestMs,
+                onSeekConsumed = onSeekConsumed,
                 onWatchMinuteTick = onWatchMinuteTick,
                 onViewQualified30s = onViewQualified30s,
                 modifier = Modifier
@@ -177,11 +192,23 @@ fun WatchVideoScreen(
                     .navigationBarsPadding()
                     .imePadding()
             ) {
-                // Edge-to-Edge 16:9 YouTube Player / Media Frame
+                // Edge-to-Edge 16:9 YouTube Player / Media Frame with Ambient Mode glow
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color.Black)
+                        .background(
+                            if (ambientMode && !isPhoto) {
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(0xFF281012),
+                                        Color(0xFF1A0F12),
+                                        ObsidianVoid
+                                    )
+                                )
+                            } else {
+                                Brush.verticalGradient(listOf(Color.Black, Color.Black))
+                            }
+                        )
                 ) {
                     if (isPhoto) {
                         val photoModel = rememberResolvedMediaModel(post.resolvedMediaRef, defaultExt = "jpg")
@@ -194,27 +221,42 @@ fun WatchVideoScreen(
                                 .aspectRatio(16f / 9f)
                         )
                     } else {
-                        VesperVideoPlayer(
-                            videoUrl = post.resolvedMediaRef,
-                            isActive = true,
-                            isMuted = isMuted,
-                            onToggleMute = onToggleMute,
-                            showControls = true,
-                            showFullYouTubeControls = true,
-                            cropToFill = false,
-                            allowBackgroundAudio = true,
-                            captionsText = post.resolvedTitle.ifBlank { post.caption },
-                            isFullscreen = false,
-                            onToggleFullscreen = { isFullscreen = true },
-                            onMinimize = onMinimize,
-                            ambientModeEnabled = ambientMode,
-                            onToggleAmbientMode = { ambientMode = !ambientMode },
-                            onWatchMinuteTick = onWatchMinuteTick,
-                            onViewQualified30s = onViewQualified30s,
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
-                        )
+                                .padding(bottom = if (ambientMode) 10.dp else 0.dp)
+                                .background(Color.Black)
+                        ) {
+                            VesperVideoPlayer(
+                                videoUrl = post.resolvedMediaRef,
+                                isActive = true,
+                                keepPlayerAlive = true,
+                                playerOwnerTag = "watch_${post.resolvedPostId}",
+                                isMuted = isMuted,
+                                onToggleMute = onToggleMute,
+                                showControls = true,
+                                showFullYouTubeControls = true,
+                                cropToFill = false,
+                                allowBackgroundAudio = true,
+                                captionsText = post.resolvedTitle.ifBlank { post.caption },
+                                isFullscreen = false,
+                                onToggleFullscreen = { isFullscreen = true },
+                                onMinimize = onMinimize,
+                                ambientModeEnabled = ambientMode,
+                                onToggleAmbientMode = { ambientMode = !ambientMode },
+                                externalPaused = externalPaused,
+                                onPausedChanged = onPausedChanged,
+                                initialPositionMs = initialPositionMs,
+                                onPositionUpdate = onPositionUpdate,
+                                seekToRequestMs = seekToRequestMs,
+                                onSeekConsumed = onSeekConsumed,
+                                onWatchMinuteTick = onWatchMinuteTick,
+                                onViewQualified30s = onViewQualified30s,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                            )
+                        }
                     }
                 }
 

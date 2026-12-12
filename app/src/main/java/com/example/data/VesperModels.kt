@@ -106,6 +106,9 @@ data class PostItem(
     @field:PropertyName("reel")
     @get:PropertyName("reel")
     val isReel: Boolean = false,
+    @field:PropertyName("post_type")
+    @get:PropertyName("post_type")
+    val postType: String = "",
     val title: String = "",
     val caption: String = "",
     val category: String = "General",
@@ -144,14 +147,28 @@ data class PostItem(
             caption.lineSequence().firstOrNull()?.take(90).orEmpty()
         }
 
+    val resolvedPostType: String
+        get() = when (postType.trim().lowercase()) {
+            "video", "short", "banner" -> postType.trim().lowercase()
+            else -> when {
+                isReel || (resolvedMediaType.equals("video", ignoreCase = true) && aspectRatio < 1f) -> "short"
+                resolvedMediaType.equals("video", ignoreCase = true) -> "video"
+                resolvedMediaType.equals("image", ignoreCase = true) -> "banner"
+                else -> "video"
+            }
+        }
+
+    val isBannerPost: Boolean
+        get() = resolvedPostType == "banner"
+
     val isPhotoPost: Boolean
-        get() = resolvedMediaType.equals("image", ignoreCase = true) && !isReel
+        get() = isBannerPost
 
     val isShortVideo: Boolean
-        get() = isReel || (resolvedMediaType.equals("video", ignoreCase = true) && aspectRatio < 1f)
+        get() = resolvedPostType == "short"
 
     val isLongVideo: Boolean
-        get() = resolvedMediaType.equals("video", ignoreCase = true) && !isShortVideo
+        get() = resolvedPostType == "video"
 
     fun isVisibleTo(currentUid: String): Boolean {
         val cleanVis = visibility.trim()
@@ -176,6 +193,8 @@ data class CommentItem(
     val text: String = "",
     val mediaUrl: String = "",
     val mediaType: String = "",
+    val parentCommentId: String = "",
+    val replyToUsername: String = "",
     val createdAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
@@ -282,6 +301,7 @@ object FirestoreMappers {
             mediaType = mediaType,
             mediaTypeField = mediaTypeField,
             isReel = data.bool("reel", "isReel", "is_reel", "isShort"),
+            postType = data.str("postType", "post_type"),
             title = data.str("title").ifBlank { data.str("caption") },
             caption = data.str("caption", "description"),
             category = data.str("category").ifBlank { "General" },

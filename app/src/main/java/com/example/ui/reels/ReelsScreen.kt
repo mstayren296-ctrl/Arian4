@@ -42,6 +42,8 @@ import androidx.compose.material.icons.outlined.MovieFilter
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.PostItem
 import com.example.data.UiState
@@ -91,6 +94,7 @@ import com.example.ui.theme.YoutubeRed
 fun ReelsScreen(
     reelsState: UiState<List<PostItem>>,
     currentUserId: String,
+    isScreenActive: Boolean = true,
     hasMorePosts: Boolean,
     targetShortPostId: String? = null,
     onTargetShortConsumed: () -> Unit = {},
@@ -105,6 +109,7 @@ fun ReelsScreen(
     onWatchMinuteTick: (PostItem, Long) -> Unit = { _, _ -> },
     onViewQualified30s: (PostItem) -> Unit = {},
     onLikeReel: (PostItem, Boolean?) -> Unit,
+    onDislikeReel: (PostItem) -> Unit = {},
     onOpenComments: (PostItem) -> Unit,
     onDeleteReel: (PostItem) -> Unit = {},
     onOpenUploadReel: () -> Unit,
@@ -175,7 +180,7 @@ fun ReelsScreen(
                             .testTag("reels_vertical_pager")
                     ) { page ->
                         val reel = reels[page]
-                        val isActive = pagerState.currentPage == page
+                        val isActive = isScreenActive && pagerState.currentPage == page
                         ReelPageItem(
                             reel = reel,
                             currentUserId = currentUserId,
@@ -190,6 +195,7 @@ fun ReelsScreen(
                             onToggleMute = onToggleMute,
                             onDoubleTapLike = { onLikeReel(reel, true) },
                             onToggleLike = { onLikeReel(reel, null) },
+                            onDislike = { onDislikeReel(reel) },
                             onOpenComments = { onOpenComments(reel) },
                             onDelete = { onDeleteReel(reel) }
                         )
@@ -215,11 +221,13 @@ private fun ReelPageItem(
     onToggleMute: () -> Unit,
     onDoubleTapLike: () -> Unit,
     onToggleLike: () -> Unit,
+    onDislike: () -> Unit,
     onOpenComments: () -> Unit,
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
     val isLiked = reel.likedBy.contains(currentUserId)
+    val isDisliked = reel.dislikedBy.contains(currentUserId)
     val isOwner = reel.resolvedAuthorId == currentUserId
     val mediaType = reel.resolvedMediaType
     val mediaRef = reel.resolvedMediaRef
@@ -250,6 +258,8 @@ private fun ReelPageItem(
                     VesperVideoPlayer(
                         videoUrl = mediaRef,
                         isActive = true,
+                        keepPlayerAlive = true,
+                        playerOwnerTag = "short_${reel.resolvedPostId}",
                         isMuted = isMuted,
                         onToggleMute = null,
                         showControls = false,
@@ -273,7 +283,11 @@ private fun ReelPageItem(
                     ) {
                         if (posterModel != null) {
                             AsyncImage(
-                                model = posterModel,
+                                model = ImageRequest.Builder(context)
+                                    .data(posterModel)
+                                    .crossfade(true)
+                                    .size(540, 960)
+                                    .build(),
                                 contentDescription = reel.resolvedTitle,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -454,6 +468,26 @@ private fun ReelPageItem(
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text = formatYouTubeCount(reel.likesCount),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = Color.White
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clickable(onClick = onDislike)
+                    .testTag("reel_dislike_button_${reel.resolvedPostId}")
+            ) {
+                Icon(
+                    imageVector = if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
+                    contentDescription = "Dislike Short",
+                    tint = if (isDisliked) YoutubeRed else Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "Dislike",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                     color = Color.White
                 )

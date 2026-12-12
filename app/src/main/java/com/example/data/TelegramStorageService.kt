@@ -41,7 +41,9 @@ data class TelegramCommentRecord(
     val text: String,
     val time: Long,
     val media: String = "",
-    val mediaType: String = ""
+    val mediaType: String = "",
+    val parentId: String = "",
+    val replyTo: String = ""
 )
 
 object TelegramMediaRefs {
@@ -97,6 +99,8 @@ object TelegramCommentCodec {
                 text = rec.text,
                 mediaUrl = rec.media,
                 mediaType = rec.mediaType,
+                parentCommentId = rec.parentId,
+                replyToUsername = rec.replyTo.removePrefix("@"),
                 createdAtMillis = rec.time
             )
         }
@@ -175,6 +179,10 @@ object TelegramCommentCodec {
                 ?: (map["a"] as? String).orEmpty()
             val media = (map["media"] as? String).orEmpty()
             val mediaType = (map["mtype"] as? String).orEmpty()
+            val parentId = (map["p"] as? String)?.ifBlank { null }
+                ?: (map["parentId"] as? String).orEmpty()
+            val replyTo = (map["r"] as? String)?.ifBlank { null }
+                ?: (map["replyTo"] as? String).orEmpty()
             if (text.isNotBlank() || media.isNotBlank()) {
                 out.add(
                     TelegramCommentRecord(
@@ -184,7 +192,9 @@ object TelegramCommentCodec {
                         text = text,
                         time = time,
                         media = media,
-                        mediaType = mediaType
+                        mediaType = mediaType,
+                        parentId = parentId,
+                        replyTo = replyTo
                     )
                 )
             }
@@ -211,6 +221,12 @@ object TelegramCommentCodec {
             }
             if (rec.mediaType.isNotBlank()) {
                 sb.append(",\"mtype\":\"").append(escapeJson(rec.mediaType)).append('"')
+            }
+            if (rec.parentId.isNotBlank()) {
+                sb.append(",\"p\":\"").append(escapeJson(rec.parentId)).append('"')
+            }
+            if (rec.replyTo.isNotBlank()) {
+                sb.append(",\"r\":\"").append(escapeJson(rec.replyTo)).append('"')
             }
             sb.append(",\"time\":").append(rec.time)
             sb.append('}')
@@ -841,7 +857,9 @@ class TelegramStorageService(context: Context) {
         user: UserProfile,
         text: String,
         mediaRef: String = "",
-        mediaType: String = ""
+        mediaType: String = "",
+        parentCommentId: String = "",
+        replyToUsername: String = ""
     ): Result<List<CommentItem>> = withContext(Dispatchers.IO) {
         if (commentMessageId <= 0L) {
             return@withContext Result.failure(IllegalStateException("Comments thread not initialized for this post."))
@@ -861,7 +879,9 @@ class TelegramStorageService(context: Context) {
                     text = text.trim(),
                     time = System.currentTimeMillis(),
                     media = mediaRef,
-                    mediaType = mediaType
+                    mediaType = mediaType,
+                    parentId = parentCommentId.trim(),
+                    replyTo = replyToUsername.trim().removePrefix("@")
                 )
                 val (updatedJson, parsedComments) = TelegramCommentCodec.appendAndSerialize(
                     existingRawText = currentRaw,

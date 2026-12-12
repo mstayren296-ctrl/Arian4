@@ -359,5 +359,64 @@ class ExampleUnitTest {
         assertEquals(2L, post.likesCount)
         assertEquals(1765400000000L, post.createdAt?.toDate()?.time)
     }
+
+    @Test
+    fun postTypeSeparationAndPaginationPageSize_areStrictlyEnforced() {
+        assertEquals(5, com.example.data.VesperRepository.FEED_PAGE_SIZE)
+
+        val videoPost = com.example.data.FirestoreMappers.mapToPostItem(
+            "p_vid",
+            mapOf("postType" to "video", "mediaType" to "video", "isReel" to true)
+        )
+        assertTrue(videoPost.isLongVideo)
+        assertFalse(videoPost.isShortVideo)
+        assertFalse(videoPost.isBannerPost)
+
+        val shortPost = com.example.data.FirestoreMappers.mapToPostItem(
+            "p_short",
+            mapOf("post_type" to "short", "mediaType" to "video", "isReel" to false)
+        )
+        assertTrue(shortPost.isShortVideo)
+        assertFalse(shortPost.isLongVideo)
+        assertFalse(shortPost.isBannerPost)
+
+        val bannerPost = com.example.data.FirestoreMappers.mapToPostItem(
+            "p_banner",
+            mapOf("postType" to "banner", "mediaType" to "image")
+        )
+        assertTrue(bannerPost.isBannerPost)
+        assertFalse(bannerPost.isLongVideo)
+        assertFalse(bannerPost.isShortVideo)
+    }
+
+    @Test
+    fun telegramCommentCodec_preservesNestedReplyFields() {
+        val (parentJson, _) = TelegramCommentCodec.appendAndSerialize(
+            existingRawText = "[]",
+            newComment = TelegramCommentRecord(
+                user = "creator",
+                userId = "u_creator",
+                text = "Check 01:25 for the tip!",
+                time = 2000L
+            )
+        )
+        val (withReplyJson, list) = TelegramCommentCodec.appendAndSerialize(
+            existingRawText = parentJson,
+            newComment = TelegramCommentRecord(
+                user = "viewer",
+                userId = "u_viewer",
+                text = "Thanks for the timestamp!",
+                parentId = "2000",
+                replyTo = "creator",
+                time = 2005L
+            )
+        )
+        assertEquals(2, list.size)
+        val parsed = TelegramCommentCodec.parseComments(withReplyJson, postId = "p_vid")
+        assertEquals("", parsed[0].parentCommentId)
+        assertEquals("2000", parsed[1].parentCommentId)
+        assertEquals("creator", parsed[1].replyToUsername)
+    }
 }
+
 

@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -39,7 +40,7 @@ import java.io.File
 enum class UploadTargetType {
     LONG_VIDEO,
     SHORT_VIDEO,
-    PHOTO_POST
+    BANNER
 }
 
 sealed interface UploadStatus {
@@ -108,6 +109,26 @@ class VesperViewModel(
     private val _minimizedWatchPost = MutableStateFlow<PostItem?>(null)
     val minimizedWatchPost: StateFlow<PostItem?> = _minimizedWatchPost.asStateFlow()
 
+    private val _isWatchPlayerPaused = MutableStateFlow(false)
+    val isWatchPlayerPaused: StateFlow<Boolean> = _isWatchPlayerPaused.asStateFlow()
+
+    private val _seekRequest = MutableStateFlow<Pair<String, Long>?>(null)
+    val seekRequest: StateFlow<Pair<String, Long>?> = _seekRequest.asStateFlow()
+
+    private val _isWipingData = MutableStateFlow(false)
+    val isWipingData: StateFlow<Boolean> = _isWipingData.asStateFlow()
+
+    private val _uploadRedirectRoute = MutableStateFlow<Pair<String, PostItem?>?>(null)
+    val uploadRedirectRoute: StateFlow<Pair<String, PostItem?>?> = _uploadRedirectRoute.asStateFlow()
+
+    val watchHistoryPostIds: StateFlow<List<String>> = combine(
+        repository.observeWatchHistoryIds(currentUserId),
+        settingsStore.watchHistoryIdsFlow
+    ) { remoteIds, localIds ->
+        (localIds + remoteIds).distinct()
+    }.catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     private val _targetShortPostId = MutableStateFlow<String?>(null)
     val targetShortPostId: StateFlow<String?> = _targetShortPostId.asStateFlow()
 
@@ -165,6 +186,13 @@ class VesperViewModel(
         }
 
         viewModelScope.launch {
+            val doneInitialWipe = runCatching {
+                settingsStore.hasDoneInitialWipeV2Flow.firstOrNull()
+            }.getOrNull() ?: false
+            if (!doneInitialWipe) {
+                performFullWipe(markInitial = true, announce = false)
+            }
+
             repository.observeFeedPosts(limit = 80)
                 .catch { err ->
                     val msg = unwrapOrThrowCancellation(err, "feedPosts")
@@ -174,7 +202,7 @@ class VesperViewModel(
                 }
                 .collect { livePosts ->
                     val existing = (_postsState.value as? UiState.Success)?.data.orEmpty()
-                    val merged = if (existing.size > livePosts.size) {
+                    val merged = if (existing.size > livePosts.size && livePosts.isNotEmpty()) {
                         val liveIds = livePosts.map { it.resolvedPostId }.toHashSet()
                         livePosts + existing.filterNot { liveIds.contains(it.resolvedPostId) }
                     } else {
@@ -205,15 +233,11 @@ class VesperViewModel(
                 } else {
                     state.data
                 }
+                // Strict separation: Shorts tab ONLY shows vertical 9:16 Shorts, never 16:9 videos or banners
                 val shorts = base.filter {
-                    it.isShortVideo || (targetId.isNotBlank() && it.resolvedPostId == targetId)
+                    it.isShortVideo || (targetId.isNotBlank() && it.resolvedPostId == targetId && it.isShortVideo)
                 }
-                val fallbackVideos = if (shorts.isEmpty()) {
-                    base.filter { it.resolvedMediaType.equals("video", ignoreCase = true) }
-                } else {
-                    shorts
-                }
-                UiState.Success(fallbackVideos)
+                UiState.Success(shorts)
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
@@ -336,26 +360,86 @@ class VesperViewModel(
     }
 
     fun prebufferUpcomingVideos(posts: List<PostItem>, currentIndex: Int) {
-        if (posts.isEmpty()) return
-        val start = (currentIndex + 1).coerceAtLeast(0)
-        val end = (currentIndex + 3).coerceAtMost(posts.lastIndex)
-        if (start > end) return
-        viewModelScope.launch {
-            for (idx in start..end) {
-                val p = posts[idx]
-                if (p.resolvedMediaType.equals("video", ignoreCase = true) && p.resolvedMediaRef.isNotBlank()) {
-                    mediaCache.prebufferVideo(p.resolvedMediaRef)
-                }
+        val nextIndex = currentIndex + 1
+        if (nextIndex !in posts.indices) return
+        val nextPost = posts[nextIndex]
+        if (nextPost.resolvedMediaType.equals("video", ignoreCase = true) && nextPost.resolvedMediaRef.isNotBlank()) {
+            viewModelScope.launch {
+                // Preload only the first ~3 seconds (~600 KB) of the single next video
+                mediaCache.prebufferVideo(nextPost.resolvedMediaRef, maxBytes = 600_000L)
             }
         }
     }
 
     fun openWatchPost(post: PostItem) {
+        com.example.ui.components.ActivePlayerCoordinator.stopAllExcept("watch_${post.resolvedPostId}")
         _minimizedWatchPost.value = null
+        _isWatchPlayerPaused.value = false
         _activeWatchPost.value = post
         if (post.resolvedPostId.isNotBlank()) {
             loadCommentsForPost(post)
+            viewModelScope.launch {
+                settingsStore.recordWatchHistoryId(post.resolvedPostId)
+                repository.recordWatchHistory(currentUserId, post.resolvedPostId)
+            }
         }
+    }
+
+    fun requestSeekTo(postId: String, positionMs: Long) {
+        if (postId.isBlank()) return
+        _seekRequest.value = postId to positionMs.coerceAtLeast(0L)
+    }
+
+    fun clearSeekRequest() {
+        _seekRequest.value = null
+    }
+
+    fun setWatchPlayerPaused(paused: Boolean) {
+        _isWatchPlayerPaused.value = paused
+    }
+
+    fun toggleWatchMiniPlayerPlayPause() {
+        _isWatchPlayerPaused.value = !_isWatchPlayerPaused.value
+    }
+
+    fun clearUploadRedirect() {
+        _uploadRedirectRoute.value = null
+    }
+
+    fun wipeAllUsersVideosAndData() {
+        if (_isWipingData.value) return
+        viewModelScope.launch {
+            performFullWipe(markInitial = true, announce = true)
+        }
+    }
+
+    private suspend fun performFullWipe(markInitial: Boolean, announce: Boolean) {
+        _isWipingData.value = true
+        com.example.ui.components.ActivePlayerCoordinator.stopAllExcept()
+        _activeWatchPost.value = null
+        _minimizedWatchPost.value = null
+        _pendingShortPost.value = null
+        _targetShortPostId.value = null
+        qualifiedViewPostIds.clear()
+        lastPostCursor = null
+        _hasMorePosts.value = false
+
+        val wipeResult = repository.wipeAllUsersVideosAndData()
+        settingsStore.clearLocalWatchHistory()
+        mediaCache.clearAllCaches()
+        if (markInitial) {
+            settingsStore.setInitialWipeV2Done(true)
+        }
+        _postsState.value = UiState.Success(emptyList())
+        _commentsState.value = UiState.Success(emptyList())
+        if (announce) {
+            _actionMessage.value = if (wipeResult.isSuccess) {
+                "All users' videos, shorts, banners, and caches cleared."
+            } else {
+                wipeResult.exceptionOrNull()?.localizedMessage ?: "Reset completed locally; cloud cleanup encountered an error."
+            }
+        }
+        _isWipingData.value = false
     }
 
     fun recordQualifiedView(post: PostItem) {
@@ -380,6 +464,8 @@ class VesperViewModel(
     }
 
     fun closeWatchPost() {
+        com.example.ui.components.ActivePlayerCoordinator.stopAllExcept()
+        _isWatchPlayerPaused.value = false
         _activeWatchPost.value = null
         _minimizedWatchPost.value = null
     }
@@ -681,6 +767,8 @@ class VesperViewModel(
         text: String,
         mediaUri: Uri? = null,
         mediaTypeHint: String = "",
+        parentCommentId: String = "",
+        replyToUsername: String = "",
         onResult: (Result<Unit>) -> Unit = {}
     ) {
         val profile = currentResolvedProfile()
@@ -699,6 +787,8 @@ class VesperViewModel(
             text = trimmed,
             mediaUrl = mediaUri?.toString().orEmpty(),
             mediaType = mediaTypeHint,
+            parentCommentId = parentCommentId,
+            replyToUsername = replyToUsername,
             createdAtMillis = System.currentTimeMillis()
         )
         val currentComments = (_commentsState.value as? UiState.Success)?.data.orEmpty()
@@ -753,7 +843,9 @@ class VesperViewModel(
                         user = profile,
                         text = trimmed,
                         mediaRef = uploadedMediaRef,
-                        mediaType = resolvedType
+                        mediaType = resolvedType,
+                        parentCommentId = parentCommentId,
+                        replyToUsername = replyToUsername
                     )
                     appendRes.onSuccess { updatedList ->
                         if (_activeCommentPostId.value == postId || _activeWatchPost.value?.resolvedPostId == postId) {
@@ -1054,7 +1146,7 @@ class VesperViewModel(
                     val tag = when (targetType) {
                         UploadTargetType.LONG_VIDEO -> "vesper_video|@${profile.username}|$title"
                         UploadTargetType.SHORT_VIDEO -> "vesper_short|@${profile.username}|$title"
-                        UploadTargetType.PHOTO_POST -> "vesper_post|@${profile.username}|$title"
+                        UploadTargetType.BANNER -> "vesper_banner|@${profile.username}|$title"
                     }
 
                     val uploadResult = telegramStorage.uploadPreparedMedia(
@@ -1076,9 +1168,14 @@ class VesperViewModel(
                     val tgMedia = uploadResult.getOrThrow()
                     _uploadStatus.value = UploadStatus.PublishingToCloud
                     val finalMediaType = when {
-                        targetType == UploadTargetType.PHOTO_POST -> "image"
+                        targetType == UploadTargetType.BANNER -> "image"
                         prepared.isVideo -> "video"
                         else -> tgMedia.resourceType
+                    }
+                    val postTypeTag = when (targetType) {
+                        UploadTargetType.LONG_VIDEO -> "video"
+                        UploadTargetType.SHORT_VIDEO -> "short"
+                        UploadTargetType.BANNER -> "banner"
                     }
 
                     val isShort = targetType == UploadTargetType.SHORT_VIDEO
@@ -1091,6 +1188,7 @@ class VesperViewModel(
                         telegramCommentMessageId = commentMessageId,
                         mediaType = finalMediaType,
                         isReel = isShort,
+                        postType = postTypeTag,
                         title = title.ifBlank { captionOrDescription.take(60) },
                         caption = captionOrDescription,
                         category = category,
@@ -1098,7 +1196,7 @@ class VesperViewModel(
                         durationSec = durationSec,
                         aspectRatio = when {
                             isShort -> 9f / 16f
-                            targetType == UploadTargetType.PHOTO_POST -> 4f / 3f
+                            targetType == UploadTargetType.BANNER -> 16f / 9f
                             else -> aspectRatio
                         }
                     )
@@ -1109,8 +1207,14 @@ class VesperViewModel(
                         )
                         val label = when (targetType) {
                             UploadTargetType.SHORT_VIDEO -> "Short"
-                            UploadTargetType.PHOTO_POST -> "Post"
+                            UploadTargetType.BANNER -> "Banner"
                             UploadTargetType.LONG_VIDEO -> "Video"
+                        }
+                        if (targetType == UploadTargetType.SHORT_VIDEO) {
+                            openShortPost(createdPost)
+                            _uploadRedirectRoute.value = "reels" to createdPost
+                        } else {
+                            _uploadRedirectRoute.value = "feed" to createdPost
                         }
                         _uploadStatus.value = UploadStatus.Success("$label published!")
                         _actionMessage.value = "$label published live!"

@@ -226,6 +226,27 @@ class VesperRepository(
         awaitClose { ref.removeEventListener(listener) }
     }
 
+    private fun observeWipedAtMillis(): Flow<Long> = callbackFlow {
+        val ref = rtdb.getReference("system/wipedAtMillis")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val value = (snapshot.value as? Number)?.toLong() ?: 0L
+                trySend(value)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                trySend(0L)
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
+    }
+
+    private suspend fun getWipedAtMillisOnce(): Long =
+        runCatching {
+            (rtdb.getReference("system/wipedAtMillis").get().await().value as? Number)?.toLong() ?: 0L
+        }.getOrDefault(0L)
+
     private fun observeTelegramChannelFeed(): Flow<List<PostItem>> = flow {
         emit(emptyList())
         val posts = TelegramChannelWebScraper.fetchChannelPosts("scoalmediya")
@@ -630,10 +651,16 @@ class VesperRepository(
             observeRtdbPosts(),
             firestoreFlow,
             unorderedFsFlow,
-            observeTelegramChannelFeed()
-        ) { rtdbPosts, fsPosts, fsUnordered, tgPosts ->
+            observeTelegramChannelFeed(),
+            observeWipedAtMillis()
+        ) { rtdbPosts, fsPosts, fsUnordered, tgPosts, wipedAtMs ->
             val uid = auth.currentUser?.uid.orEmpty()
-            (rtdbPosts + fsPosts + fsUnordered + tgPosts)
+            val freshTgPosts = if (wipedAtMs > 0L) {
+                tgPosts.filter { ((it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L) > wipedAtMs }
+            } else {
+                tgPosts
+            }
+            (rtdbPosts + fsPosts + fsUnordered + freshTgPosts)
                 .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
                 .distinctBy { it.resolvedPostId }
                 .filter { it.isVisibleTo(uid) }
@@ -680,10 +707,16 @@ class VesperRepository(
             )
         }
 
+        val wipedAtMs = if (startAfterDoc == null) getWipedAtMillisOnce() else 0L
         val primarySnap = primaryResult.getOrNull()
         val primaryPosts = primarySnap?.let { safeToPosts(it) }.orEmpty()
         val rtdbPosts = rtdbResult?.getOrNull().orEmpty()
-        val tgPosts = tgResult?.getOrNull().orEmpty()
+        val rawTgPosts = tgResult?.getOrNull().orEmpty()
+        val tgPosts = if (wipedAtMs > 0L) {
+            rawTgPosts.filter { ((it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L) > wipedAtMs }
+        } else {
+            rawTgPosts
+        }
 
         val mergedPosts = (rtdbPosts + primaryPosts + tgPosts)
             .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
@@ -783,6 +816,7 @@ class VesperRepository(
         telegramCommentMessageId: Long,
         mediaType: String,
         isReel: Boolean,
+        postType: String = if (isReel) "short" else if (mediaType.equals("image", ignoreCase = true)) "banner" else "video",
         title: String,
         caption: String,
         category: String = "General",
@@ -796,6 +830,9 @@ class VesperRepository(
         val storageRef = TelegramMediaRefs.toStorageRef(telegramMediaFileId)
         val cleanTitle = title.trim()
         val cleanCaption = caption.trim()
+        val normalizedPostType = postType.trim().lowercase().takeIf {
+            it == "video" || it == "short" || it == "banner"
+        } ?: if (isReel) "short" else "video"
         val nowMs = System.currentTimeMillis()
         val nowTs = Timestamp.now()
 
@@ -816,6 +853,8 @@ class VesperRepository(
             "mediaType" to mediaType,
             "media_type" to mediaType,
             "reel" to isReel,
+            "postType" to normalizedPostType,
+            "post_type" to normalizedPostType,
             "title" to cleanTitle,
             "caption" to cleanCaption,
             "category" to category.ifBlank { "General" },
@@ -849,6 +888,8 @@ class VesperRepository(
             "mediaType" to mediaType,
             "media_type" to mediaType,
             "reel" to isReel,
+            "postType" to normalizedPostType,
+            "post_type" to normalizedPostType,
             "title" to cleanTitle,
             "caption" to cleanCaption,
             "category" to category.ifBlank { "General" },
@@ -887,6 +928,7 @@ class VesperRepository(
             mediaType = mediaType,
             mediaTypeField = mediaType,
             isReel = isReel,
+            postType = normalizedPostType,
             title = cleanTitle,
             caption = cleanCaption,
             category = category.ifBlank { "General" },
@@ -1407,7 +1449,106 @@ class VesperRepository(
         Result.failure(e)
     }
 
+    suspend fun recordWatchHistory(uid: String, postId: String) {
+        if (uid.isBlank() || postId.isBlank()) return
+        runCatching {
+            rtdb.getReference("watchHistory")
+                .child(uid)
+                .child(postId)
+                .setValue(System.currentTimeMillis())
+                .await()
+        }
+    }
+
+    fun observeWatchHistoryIds(uid: String): Flow<List<String>> = callbackFlow {
+        if (uid.isBlank()) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
+        val ref = rtdb.getReference("watchHistory").child(uid)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val ordered = snapshot.children.mapNotNull { child ->
+                    val id = child.key ?: return@mapNotNull null
+                    val ts = (child.value as? Number)?.toLong() ?: 0L
+                    id to ts
+                }.sortedByDescending { it.second }.map { it.first }
+                trySend(ordered)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                // Non-fatal
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
+    }
+
+    /**
+     * Wipes ALL videos, shorts, banners, watch history, and channel video stats across
+     * every user in RTDB and Firestore, and records a cutoff timestamp so historical
+     * Telegram web scraper posts do not repopulate after wiping.
+     */
+    suspend fun wipeAllUsersVideosAndData(): Result<Unit> = try {
+        val nowMs = System.currentTimeMillis()
+        runCatching { rtdb.getReference("system/wipedAtMillis").setValue(nowMs).await() }
+        runCatching { rtdb.getReference("posts").removeValue().await() }
+        runCatching { rtdb.getReference("banners").removeValue().await() }
+        runCatching { rtdb.getReference("watchHistory").removeValue().await() }
+
+        runCatching {
+            val usersSnap = rtdb.getReference("users").get().await()
+            val resetMap = mapOf<String, Any>(
+                "totalViews" to 0L,
+                "watchTimeMinutes" to 0L,
+                "totalLikesReceived" to 0L,
+                "banner_file_id" to "",
+                "bannerUrl" to ""
+            )
+            usersSnap.children.forEach { child ->
+                val childKey = child.key ?: return@forEach
+                runCatching {
+                    rtdb.getReference("users").child(childKey).updateChildren(resetMap).await()
+                }
+            }
+        }
+
+        runCatching {
+            while (true) {
+                val snap = db.collection("posts").limit(350L).get().await()
+                if (snap.isEmpty) break
+                val batch = db.batch()
+                snap.documents.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+        }
+
+        runCatching {
+            val userDocs = db.collection("users").limit(400L).get().await()
+            if (!userDocs.isEmpty) {
+                val batch = db.batch()
+                val fsReset = mapOf<String, Any>(
+                    "totalViews" to 0L,
+                    "watchTimeMinutes" to 0L,
+                    "totalLikesReceived" to 0L,
+                    "banner_file_id" to "",
+                    "bannerUrl" to ""
+                )
+                userDocs.documents.forEach { batch.set(it.reference, fsReset, SetOptions.merge()) }
+                batch.commit().await()
+            }
+        }
+
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "posts/wipe")
+        Result.failure(e)
+    }
+
     companion object {
-        const val FEED_PAGE_SIZE = 40
+        const val FEED_PAGE_SIZE = 5
     }
 }

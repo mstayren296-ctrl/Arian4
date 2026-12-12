@@ -143,6 +143,15 @@ class VesperSettingsStore(context: Context) {
         prefs[KEY_DARK_MODE] ?: false
     }
 
+    val hasDoneInitialWipeV2Flow: Flow<Boolean> = appContext.vesperDataStore.data.map { prefs ->
+        prefs[KEY_INITIAL_WIPE_V2] ?: false
+    }
+
+    val watchHistoryIdsFlow: Flow<List<String>> = appContext.vesperDataStore.data.map { prefs ->
+        val raw = prefs[KEY_WATCH_HISTORY_IDS].orEmpty()
+        if (raw.isBlank()) emptyList() else raw.split(",").filter { it.isNotBlank() }.distinct()
+    }
+
     suspend fun saveGoogleWebClientId(clientId: String) {
         appContext.vesperDataStore.edit { prefs ->
             prefs[KEY_GOOGLE_WEB_CLIENT_ID] = clientId.trim()
@@ -171,11 +180,37 @@ class VesperSettingsStore(context: Context) {
         }
     }
 
+    suspend fun setInitialWipeV2Done(done: Boolean) {
+        appContext.vesperDataStore.edit { prefs ->
+            prefs[KEY_INITIAL_WIPE_V2] = done
+        }
+    }
+
+    suspend fun recordWatchHistoryId(postId: String) {
+        val clean = postId.trim()
+        if (clean.isBlank()) return
+        appContext.vesperDataStore.edit { prefs ->
+            val current = prefs[KEY_WATCH_HISTORY_IDS].orEmpty()
+                .split(",")
+                .filter { it.isNotBlank() }
+            val updated = (listOf(clean) + current.filterNot { it == clean }).take(50)
+            prefs[KEY_WATCH_HISTORY_IDS] = updated.joinToString(",")
+        }
+    }
+
+    suspend fun clearLocalWatchHistory() {
+        appContext.vesperDataStore.edit { prefs ->
+            prefs.remove(KEY_WATCH_HISTORY_IDS)
+        }
+    }
+
     companion object {
         private val KEY_GOOGLE_WEB_CLIENT_ID = stringPreferencesKey("google_web_client_id")
         private val KEY_TELEGRAM_BOT_TOKEN = stringPreferencesKey("telegram_bot_token")
         private val KEY_TELEGRAM_CHANNEL_ID = stringPreferencesKey("telegram_channel_id")
         private val KEY_PROMPTED_PERMISSIONS = booleanPreferencesKey("has_prompted_permissions")
         private val KEY_DARK_MODE = booleanPreferencesKey("dark_mode_enabled")
+        private val KEY_INITIAL_WIPE_V2 = booleanPreferencesKey("initial_wipe_v2_done")
+        private val KEY_WATCH_HISTORY_IDS = stringPreferencesKey("watch_history_ids")
     }
 }

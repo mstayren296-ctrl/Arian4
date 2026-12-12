@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -7,6 +9,7 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,12 +36,15 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,7 +57,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,7 +66,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -87,7 +94,71 @@ import com.example.data.VIEW_QUALIFIED_THRESHOLD_MS
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.RubyError
 import com.example.ui.theme.YoutubeRed
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/**
+ * Ensures only a single ExoPlayer instance across the entire app can ever hold
+ * active playback/audio focus at the same time.
+ */
+object ActivePlayerCoordinator {
+    @Volatile
+    private var activePlayer: ExoPlayer? = null
+
+    @Volatile
+    private var activeOwnerTag: String = ""
+
+    fun claimPlayback(player: ExoPlayer, ownerTag: String) {
+        synchronized(this) {
+            val prev = activePlayer
+            if (prev != null && prev !== player) {
+                runCatching {
+                    prev.playWhenReady = false
+                    prev.pause()
+                    prev.stop()
+                }
+            }
+            activePlayer = player
+            activeOwnerTag = ownerTag
+        }
+    }
+
+    fun releaseIfMatches(player: ExoPlayer?) {
+        if (player == null) return
+        synchronized(this) {
+            if (activePlayer === player) {
+                activePlayer = null
+                activeOwnerTag = ""
+            }
+        }
+    }
+
+    fun stopAllExcept(ownerTag: String = "") {
+        synchronized(this) {
+            val prev = activePlayer
+            if (prev != null && (ownerTag.isBlank() || activeOwnerTag != ownerTag)) {
+                runCatching {
+                    prev.playWhenReady = false
+                    prev.pause()
+                    prev.stop()
+                }
+                if (ownerTag.isBlank()) {
+                    activePlayer = null
+                    activeOwnerTag = ""
+                }
+            }
+        }
+    }
+}
+
+private enum class QualityPreset(val label: String, val maxW: Int, val maxH: Int) {
+    AUTO("Auto", Int.MAX_VALUE, Int.MAX_VALUE),
+    P1080("1080p", 1920, 1080),
+    P720("720p", 1280, 720),
+    P480("480p", 854, 480),
+    P360("360p", 640, 360)
+}
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -95,6 +166,8 @@ fun VesperVideoPlayer(
     videoUrl: String,
     isActive: Boolean,
     modifier: Modifier = Modifier,
+    keepPlayerAlive: Boolean = isActive,
+    playerOwnerTag: String = "video_${videoUrl.hashCode()}",
     isMuted: Boolean = true,
     onToggleMute: (() -> Unit)? = null,
     showControls: Boolean = true,
@@ -107,6 +180,12 @@ fun VesperVideoPlayer(
     onMinimize: (() -> Unit)? = null,
     ambientModeEnabled: Boolean = false,
     onToggleAmbientMode: (() -> Unit)? = null,
+    externalPaused: Boolean? = null,
+    onPausedChanged: ((Boolean) -> Unit)? = null,
+    initialPositionMs: Long = 0L,
+    onPositionUpdate: ((Long) -> Unit)? = null,
+    seekToRequestMs: Long? = null,
+    onSeekConsumed: (() -> Unit)? = null,
     onWatchMinuteTick: ((Long) -> Unit)? = null,
     onViewQualified30s: (() -> Unit)? = null,
     onDoubleTapCenter: (() -> Unit)? = null,
@@ -117,12 +196,21 @@ fun VesperVideoPlayer(
     val lifecycleOwner = LocalLifecycleOwner.current
     val mediaCache = remember(context) { TelegramMediaCache.getInstance(context) }
 
-    var isManuallyPaused by remember(videoUrl) { mutableStateOf(false) }
+    var internalPaused by remember(videoUrl) { mutableStateOf(false) }
+    val isManuallyPaused = externalPaused ?: internalPaused
+    fun setPaused(paused: Boolean) {
+        internalPaused = paused
+        onPausedChanged?.invoke(paused)
+    }
+
     var isBuffering by remember(videoUrl) { mutableStateOf(true) }
     var playerError by remember(videoUrl) { mutableStateOf<String?>(null) }
     var resolvedSource by remember(videoUrl) { mutableStateOf<ResolvedVideoPlaybackSource?>(null) }
 
     var playbackSpeed by remember(videoUrl) { mutableFloatStateOf(1f) }
+    var isHolding2x by remember(videoUrl) { mutableStateOf(false) }
+    var selectedQuality by remember(videoUrl) { mutableStateOf(QualityPreset.AUTO) }
+    var showQualityMenu by remember { mutableStateOf(false) }
     var showCaptions by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var seekFeedbackText by remember { mutableStateOf<String?>(null) }
@@ -130,6 +218,7 @@ fun VesperVideoPlayer(
     var durationMs by remember(videoUrl) { mutableLongStateOf(0L) }
     var isSeekingSlider by remember { mutableStateOf(false) }
     var sliderDragFraction by remember { mutableFloatStateOf(0f) }
+    var seekPreviewBitmap by remember(videoUrl) { mutableStateOf<Bitmap?>(null) }
     var accumulatedWatchMs by remember(videoUrl) { mutableLongStateOf(0L) }
     var accumulatedViewMs by remember(videoUrl) { mutableLongStateOf(0L) }
     var hasQualifiedView by remember(videoUrl) { mutableStateOf(false) }
@@ -138,6 +227,7 @@ fun VesperVideoPlayer(
         isBuffering = true
         playerError = null
         resolvedSource = null
+        seekPreviewBitmap = null
         mediaCache.resolveVideoSource(videoUrl)
             .onSuccess { source ->
                 resolvedSource = source
@@ -148,9 +238,9 @@ fun VesperVideoPlayer(
             }
     }
 
-    val activeSource = resolvedSource
-    val exoPlayer = remember(activeSource) {
-        if (activeSource == null) {
+    val activeSource = if (keepPlayerAlive) resolvedSource else null
+    val exoPlayer = remember(activeSource, keepPlayerAlive) {
+        if (activeSource == null || !keepPlayerAlive) {
             null
         } else {
             val mediaItem = MediaItem.Builder()
@@ -167,6 +257,9 @@ fun VesperVideoPlayer(
                 .build()
                 .apply {
                     setMediaItem(mediaItem)
+                    if (initialPositionMs > 0L) {
+                        seekTo(initialPositionMs)
+                    }
                     repeatMode = if (showFullYouTubeControls) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
                     volume = if (isMuted) 0f else 1f
                     prepare()
@@ -196,12 +289,34 @@ fun VesperVideoPlayer(
         exoPlayer?.volume = if (isMuted) 0f else 1f
     }
 
-    LaunchedEffect(exoPlayer, playbackSpeed) {
-        exoPlayer?.playbackParameters = PlaybackParameters(playbackSpeed)
+    LaunchedEffect(exoPlayer, playbackSpeed, isHolding2x) {
+        val effectiveSpeed = if (isHolding2x) 2f else playbackSpeed
+        exoPlayer?.playbackParameters = PlaybackParameters(effectiveSpeed)
+    }
+
+    LaunchedEffect(exoPlayer, selectedQuality) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setMaxVideoSize(selectedQuality.maxW, selectedQuality.maxH)
+            .build()
     }
 
     LaunchedEffect(exoPlayer, isActive, isManuallyPaused) {
-        exoPlayer?.playWhenReady = isActive && !isManuallyPaused
+        val player = exoPlayer ?: return@LaunchedEffect
+        val shouldPlay = isActive && !isManuallyPaused
+        if (shouldPlay) {
+            ActivePlayerCoordinator.claimPlayback(player, playerOwnerTag)
+        }
+        player.playWhenReady = shouldPlay
+    }
+
+    LaunchedEffect(exoPlayer, seekToRequestMs) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        val targetMs = seekToRequestMs ?: return@LaunchedEffect
+        player.seekTo(targetMs.coerceAtLeast(0L))
+        currentPosMs = targetMs.coerceAtLeast(0L)
+        onSeekConsumed?.invoke()
     }
 
     // Periodic progress, 30-second view qualification, & watch-time tracker
@@ -210,6 +325,7 @@ fun VesperVideoPlayer(
         while (true) {
             if (!isSeekingSlider) {
                 currentPosMs = player.currentPosition.coerceAtLeast(0L)
+                onPositionUpdate?.invoke(currentPosMs)
                 val d = player.duration
                 if (d > 0L) durationMs = d
             }
@@ -233,9 +349,38 @@ fun VesperVideoPlayer(
         }
     }
 
+    // Throttled Seekbar Frame Preview extraction while user drags scrubber
+    val previewQuantizedSec = remember(isSeekingSlider, sliderDragFraction, durationMs) {
+        if (!isSeekingSlider || durationMs <= 0L) -1L
+        else ((sliderDragFraction * durationMs).toLong() / 2000L) * 2L
+    }
+    LaunchedEffect(activeSource?.playbackUri, previewQuantizedSec) {
+        if (!isSeekingSlider || previewQuantizedSec < 0L) return@LaunchedEffect
+        val uri = activeSource?.playbackUri ?: return@LaunchedEffect
+        val frame = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            runCatching {
+                if (uri.startsWith("http://", true) || uri.startsWith("https://", true)) {
+                    retriever.setDataSource(uri, emptyMap())
+                } else {
+                    retriever.setDataSource(uri)
+                }
+                retriever.getFrameAtTime(
+                    previewQuantizedSec * 1_000_000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                )
+            }.getOrNull().also {
+                runCatching { retriever.release() }
+            }
+        }
+        if (frame != null) {
+            seekPreviewBitmap = frame
+        }
+    }
+
     // Auto-hide full YouTube overlay controls after 3.5s
-    LaunchedEffect(controlsVisible, showFullYouTubeControls, isManuallyPaused) {
-        if (showFullYouTubeControls && controlsVisible && !isManuallyPaused) {
+    LaunchedEffect(controlsVisible, showFullYouTubeControls, isManuallyPaused, isSeekingSlider, showQualityMenu) {
+        if (showFullYouTubeControls && controlsVisible && !isManuallyPaused && !isSeekingSlider && !showQualityMenu) {
             delay(3500L)
             controlsVisible = false
         }
@@ -254,12 +399,15 @@ fun VesperVideoPlayer(
             when (event) {
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     if (!allowBackgroundAudio) {
+                        player?.playWhenReady = false
                         player?.pause()
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    if (isActive && !isManuallyPaused) {
-                        player?.play()
+                    if (player != null && isActive && !isManuallyPaused) {
+                        ActivePlayerCoordinator.claimPlayback(player, playerOwnerTag)
+                        player.playWhenReady = true
+                        player.play()
                     }
                 }
                 else -> Unit
@@ -268,10 +416,24 @@ fun VesperVideoPlayer(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            player?.playWhenReady = false
-            player?.stop()
-            player?.release()
+            ActivePlayerCoordinator.releaseIfMatches(player)
+            runCatching {
+                player?.playWhenReady = false
+                player?.pause()
+                player?.stop()
+                player?.release()
+            }
         }
+    }
+
+    val captionChunks = remember(captionsText) {
+        val words = captionsText.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.isEmpty()) emptyList()
+        else words.chunked(8).map { it.joinToString(" ") }
+    }
+    val activeCaptionLine = remember(captionChunks, currentPosMs) {
+        if (captionChunks.isEmpty()) ""
+        else captionChunks[((currentPosMs / 4000L).toInt()).coerceIn(0, captionChunks.lastIndex)]
     }
 
     Box(
@@ -294,7 +456,17 @@ fun VesperVideoPlayer(
                                 player.seekTo(target)
                                 seekFeedbackText = "+10s"
                             } else {
-                                isManuallyPaused = !isManuallyPaused
+                                setPaused(!isManuallyPaused)
+                            }
+                        },
+                        onLongPress = {
+                            isHolding2x = true
+                            seekFeedbackText = "2x Speed"
+                        },
+                        onPress = {
+                            tryAwaitRelease()
+                            if (isHolding2x) {
+                                isHolding2x = false
                             }
                         }
                     )
@@ -302,7 +474,7 @@ fun VesperVideoPlayer(
                     detectTapGestures(
                         onTap = {
                             if (allowTapToTogglePlayPause) {
-                                isManuallyPaused = !isManuallyPaused
+                                setPaused(!isManuallyPaused)
                             }
                         },
                         onDoubleTap = { onDoubleTapCenter?.invoke() }
@@ -343,7 +515,7 @@ fun VesperVideoPlayer(
             )
         }
 
-        if (isBuffering && playerError == null) {
+        if (isBuffering && playerError == null && keepPlayerAlive) {
             CircularProgressIndicator(
                 color = YoutubeRed,
                 strokeWidth = 2.5.dp,
@@ -376,26 +548,66 @@ fun VesperVideoPlayer(
             }
         }
 
-        // Captions overlay
-        if (showCaptions && captionsText.isNotBlank()) {
+        // Timed Auto-Captions overlay (CC)
+        if (showCaptions && activeCaptionLine.isNotBlank()) {
             Surface(
-                color = Color.Black.copy(alpha = 0.72f),
+                color = Color.Black.copy(alpha = 0.78f),
                 shape = RoundedCornerShape(6.dp),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 24.dp, vertical = if (showFullYouTubeControls) 48.dp else 14.dp)
+                    .padding(horizontal = 20.dp, vertical = if (showFullYouTubeControls) 52.dp else 14.dp)
             ) {
                 Text(
-                    text = captionsText.take(120),
+                    text = activeCaptionLine,
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
         }
 
-        // Double-tap seek feedback pill
+        // Seekbar Frame Preview popup while scrubbing
+        if (showFullYouTubeControls && isSeekingSlider) {
+            val previewMs = (sliderDragFraction * durationMs.coerceAtLeast(1L)).toLong()
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 58.dp)
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.9f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        seekPreviewBitmap?.let { bmp ->
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Frame preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(124.dp)
+                                    .height(70.dp)
+                            )
+                        }
+                        Text(
+                            text = formatTimeMs(previewMs),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Double-tap seek / 2x speed feedback pill
         AnimatedVisibility(
             visible = seekFeedbackText != null,
             enter = fadeIn(),
@@ -432,7 +644,7 @@ fun VesperVideoPlayer(
 
         if (showFullYouTubeControls) {
             AnimatedVisibility(
-                visible = controlsVisible,
+                visible = controlsVisible || isSeekingSlider,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.fillMaxSize()
@@ -443,14 +655,14 @@ fun VesperVideoPlayer(
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.Black.copy(alpha = 0.52f),
-                                    Color.Black.copy(alpha = 0.16f),
-                                    Color.Black.copy(alpha = 0.68f)
+                                    Color.Black.copy(alpha = 0.56f),
+                                    Color.Black.copy(alpha = 0.14f),
+                                    Color.Black.copy(alpha = 0.72f)
                                 )
                             )
                         )
                 ) {
-                    // Top bar controls (Minimize, Ambient, Captions, Speed, Mute)
+                    // Top bar controls (Minimize, Quality, Ambient, Captions, Speed, Mute)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -463,7 +675,7 @@ fun VesperVideoPlayer(
                             IconButton(
                                 onClick = onMinimize,
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(38.dp)
                                     .testTag("player_minimize_button")
                             ) {
                                 Icon(
@@ -473,16 +685,65 @@ fun VesperVideoPlayer(
                                 )
                             }
                         } else {
-                            Spacer(Modifier.width(40.dp))
+                            Spacer(Modifier.width(38.dp))
                         }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // Quality selector
+                            Box {
+                                Surface(
+                                    color = if (selectedQuality != QualityPreset.AUTO) YoutubeRed.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { showQualityMenu = true }
+                                        .testTag("player_quality_button")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.HighQuality,
+                                            contentDescription = "Video quality",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(Modifier.width(3.dp))
+                                        Text(
+                                            text = selectedQuality.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showQualityMenu,
+                                    onDismissRequest = { showQualityMenu = false }
+                                ) {
+                                    QualityPreset.entries.forEach { preset ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = if (preset == selectedQuality) "${preset.label} (Active)" else preset.label,
+                                                    fontWeight = if (preset == selectedQuality) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            },
+                                            onClick = {
+                                                selectedQuality = preset
+                                                showQualityMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
                             if (onToggleAmbientMode != null) {
                                 Surface(
-                                    color = if (ambientModeEnabled) YoutubeRed.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.45f),
+                                    color = if (ambientModeEnabled) YoutubeRed.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.5f),
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
@@ -492,23 +753,24 @@ fun VesperVideoPlayer(
                                         imageVector = Icons.Outlined.LightMode,
                                         contentDescription = "Ambient mode",
                                         tint = Color.White,
-                                        modifier = Modifier.padding(6.dp).size(16.dp)
+                                        modifier = Modifier.padding(6.dp).size(15.dp)
                                     )
                                 }
                             }
 
                             Surface(
-                                color = if (showCaptions) YoutubeRed.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.45f),
+                                color = if (showCaptions) YoutubeRed.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.5f),
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { showCaptions = !showCaptions }
+                                    .testTag("player_captions_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.ClosedCaption,
                                     contentDescription = "Toggle captions",
                                     tint = Color.White,
-                                    modifier = Modifier.padding(6.dp).size(16.dp)
+                                    modifier = Modifier.padding(6.dp).size(15.dp)
                                 )
                             }
 
@@ -518,7 +780,7 @@ fun VesperVideoPlayer(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
-                                        val speeds = listOf(0.5f, 1f, 1.25f, 1.5f, 2f)
+                                        val speeds = listOf(0.25f, 0.5f, 1f, 1.25f, 1.5f, 2f)
                                         val nextIdx = (speeds.indexOf(playbackSpeed) + 1) % speeds.size
                                         playbackSpeed = speeds[nextIdx]
                                     }
@@ -546,7 +808,7 @@ fun VesperVideoPlayer(
                             if (onToggleMute != null) {
                                 IconButton(
                                     onClick = onToggleMute,
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(
                                         imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -572,7 +834,7 @@ fun VesperVideoPlayer(
                                 seekFeedbackText = "-10s"
                             },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(42.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.45f))
                         ) {
@@ -584,9 +846,9 @@ fun VesperVideoPlayer(
                         }
 
                         IconButton(
-                            onClick = { isManuallyPaused = !isManuallyPaused },
+                            onClick = { setPaused(!isManuallyPaused) },
                             modifier = Modifier
-                                .size(54.dp)
+                                .size(52.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.62f))
                         ) {
@@ -594,7 +856,7 @@ fun VesperVideoPlayer(
                                 imageVector = if (isManuallyPaused || !isActive) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                                 contentDescription = if (isManuallyPaused) "Play" else "Pause",
                                 tint = Color.White,
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(30.dp)
                             )
                         }
 
@@ -606,7 +868,7 @@ fun VesperVideoPlayer(
                                 seekFeedbackText = "+10s"
                             },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(42.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.45f))
                         ) {
@@ -689,9 +951,9 @@ fun VesperVideoPlayer(
                     .padding(10.dp)
             ) {
                 IconButton(
-                    onClick = { isManuallyPaused = !isManuallyPaused },
+                    onClick = { setPaused(!isManuallyPaused) },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.65f))
                         .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
@@ -700,14 +962,14 @@ fun VesperVideoPlayer(
                         imageVector = if (isManuallyPaused || !isActive) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                         contentDescription = if (isManuallyPaused) "Play video" else "Pause video",
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
                 if (onToggleMute != null) {
                     IconButton(
                         onClick = onToggleMute,
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.65f))
                             .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
@@ -716,7 +978,7 @@ fun VesperVideoPlayer(
                             imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = if (isMuted) "Unmute video" else "Mute video",
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -727,7 +989,7 @@ fun VesperVideoPlayer(
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(62.dp)
+                    .size(58.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.56f)),
                 contentAlignment = Alignment.Center
@@ -736,7 +998,7 @@ fun VesperVideoPlayer(
                     imageVector = Icons.Filled.PlayArrow,
                     contentDescription = "Paused, tap to play",
                     tint = Color.White,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(32.dp)
                 )
             }
         }

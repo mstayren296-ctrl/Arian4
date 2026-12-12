@@ -91,13 +91,22 @@ fun CommentsBottomSheet(
     postAuthorId: String = "",
     totalCommentsCountHint: Long = 0L,
     onDeleteComment: (CommentItem) -> Unit = {},
+    onSeekTimestamp: ((Long) -> Unit)? = null,
     onDismiss: () -> Unit,
-    onSendComment: (text: String, mediaUri: Uri?, mediaTypeHint: String, onResult: (Result<Unit>) -> Unit) -> Unit
+    onSendComment: (
+        text: String,
+        mediaUri: Uri?,
+        mediaTypeHint: String,
+        parentCommentId: String,
+        replyToUsername: String,
+        onResult: (Result<Unit>) -> Unit
+    ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var commentDraft by remember { mutableStateOf("") }
     var attachedUri by remember { mutableStateOf<Uri?>(null) }
     var attachedType by remember { mutableStateOf("") }
+    var replyTarget by remember { mutableStateOf<CommentItem?>(null) }
     var isSending by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
     var selectedSort by remember { mutableStateOf("Top") }
@@ -254,11 +263,17 @@ fun CommentsBottomSheet(
                         )
                     }
                     is UiState.Success -> {
-                        val sortedList = remember(commentsState.data, selectedSort) {
+                        val allComments = commentsState.data
+                        val repliesByParent = remember(allComments) {
+                            allComments.filter { it.parentCommentId.isNotBlank() }
+                                .groupBy { it.parentCommentId }
+                        }
+                        val topLevel = remember(allComments, selectedSort) {
+                            val roots = allComments.filter { it.parentCommentId.isBlank() }
                             when (selectedSort) {
-                                "Timed" -> commentsState.data.sortedBy { it.createdAtMillis }
-                                "Newest" -> commentsState.data.sortedByDescending { it.createdAtMillis }
-                                else -> commentsState.data.sortedWith(
+                                "Timed" -> roots.sortedBy { it.createdAtMillis }
+                                "Newest" -> roots.sortedByDescending { it.createdAtMillis }
+                                else -> roots.sortedWith(
                                     compareByDescending<CommentItem> { it.mediaUrl.isNotBlank() }
                                         .thenByDescending { it.text.length }
                                         .thenByDescending { it.createdAtMillis }
@@ -266,7 +281,7 @@ fun CommentsBottomSheet(
                             }
                         }
 
-                        if (sortedList.isEmpty()) {
+                        if (allComments.isEmpty()) {
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.Center)
@@ -292,162 +307,83 @@ fun CommentsBottomSheet(
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 items(
-                                    sortedList,
+                                    topLevel.ifEmpty { allComments },
                                     key = { it.id.ifBlank { "${it.userId}_${it.text.hashCode()}_${it.createdAtMillis}" } }
                                 ) { item ->
-                                    val canDelete = item.userId == currentUserId ||
-                                        (postAuthorId.isNotBlank() && postAuthorId == currentUserId) ||
-                                        item.userId.isBlank()
-                                    var menuExpanded by remember { mutableStateOf(false) }
+                                    val parentKey = item.id.ifBlank { "${item.userId}_${item.createdAtMillis}" }
+                                    val nestedReplies = remember(repliesByParent, item) {
+                                        val byExactId = repliesByParent[item.id].orEmpty()
+                                        val byTimeKey = repliesByParent["${item.userId}_${item.createdAtMillis}"].orEmpty()
+                                        (byExactId + byTimeKey).distinctBy { "${it.userId}_${it.createdAtMillis}_${it.text}" }
+                                    }
 
-                                    val commentKey = item.id.ifBlank { "${item.userId}_${item.text.hashCode()}_${item.createdAtMillis}" }
-                                    val isCommentLiked = likedCommentKeys.contains(commentKey)
-                                    val isCommentDisliked = dislikedCommentKeys.contains(commentKey)
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        VesperAvatar(
-                                            avatarUrl = item.userAvatarUrl,
-                                            fallbackName = item.username,
-                                            size = 32.dp
-                                        )
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "@${item.username}  •  ${formatCommentAge(item.createdAtMillis)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MutedSilver
-                                            )
-                                            if (item.text.isNotBlank()) {
-                                                Spacer(Modifier.height(3.dp))
-                                                Text(
-                                                    text = item.text,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = IvoryText
-                                                )
-                                            }
-                                            if (item.mediaUrl.isNotBlank()) {
-                                                Spacer(Modifier.height(8.dp))
-                                                val ext = if (item.mediaType == "gif") "gif" else "jpg"
-                                                val mediaModel = rememberResolvedMediaModel(item.mediaUrl, defaultExt = ext)
-                                                if (item.mediaType == "video") {
-                                                    VesperVideoPlayer(
-                                                        videoUrl = item.mediaUrl,
-                                                        isActive = false,
-                                                        isMuted = true,
-                                                        showControls = true,
-                                                        cropToFill = true,
-                                                        modifier = Modifier
-                                                            .width(190.dp)
-                                                            .height(114.dp)
-                                                            .clip(RoundedCornerShape(10.dp))
-                                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        CommentEntryRow(
+                                            item = item,
+                                            isNestedReply = false,
+                                            currentUserId = currentUserId,
+                                            postAuthorId = postAuthorId,
+                                            likedCommentKeys = likedCommentKeys,
+                                            dislikedCommentKeys = dislikedCommentKeys,
+                                            onToggleLike = { commentKey ->
+                                                if (likedCommentKeys.contains(commentKey)) {
+                                                    likedCommentKeys = likedCommentKeys - commentKey
                                                 } else {
-                                                    AsyncImage(
-                                                        model = mediaModel,
-                                                        contentDescription = "Comment attachment",
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier
-                                                            .width(180.dp)
-                                                            .height(120.dp)
-                                                            .clip(RoundedCornerShape(10.dp))
-                                                            .background(ObsidianElevated)
-                                                    )
+                                                    likedCommentKeys = likedCommentKeys + commentKey
+                                                    dislikedCommentKeys = dislikedCommentKeys - commentKey
                                                 }
-                                            }
-                                            Spacer(Modifier.height(6.dp))
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(18.dp)
+                                            },
+                                            onToggleDislike = { commentKey ->
+                                                if (dislikedCommentKeys.contains(commentKey)) {
+                                                    dislikedCommentKeys = dislikedCommentKeys - commentKey
+                                                } else {
+                                                    dislikedCommentKeys = dislikedCommentKeys + commentKey
+                                                    likedCommentKeys = likedCommentKeys - commentKey
+                                                }
+                                            },
+                                            onReplyClick = { target ->
+                                                replyTarget = target
+                                            },
+                                            onSeekTimestamp = onSeekTimestamp,
+                                            onDeleteComment = onDeleteComment
+                                        )
+
+                                        if (nestedReplies.isNotEmpty()) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 34.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                    modifier = Modifier
-                                                        .clickable {
-                                                            if (isCommentLiked) {
+                                                nestedReplies.forEach { reply ->
+                                                    CommentEntryRow(
+                                                        item = reply,
+                                                        isNestedReply = true,
+                                                        currentUserId = currentUserId,
+                                                        postAuthorId = postAuthorId,
+                                                        likedCommentKeys = likedCommentKeys,
+                                                        dislikedCommentKeys = dislikedCommentKeys,
+                                                        onToggleLike = { commentKey ->
+                                                            if (likedCommentKeys.contains(commentKey)) {
                                                                 likedCommentKeys = likedCommentKeys - commentKey
                                                             } else {
                                                                 likedCommentKeys = likedCommentKeys + commentKey
                                                                 dislikedCommentKeys = dislikedCommentKeys - commentKey
                                                             }
-                                                        }
-                                                        .padding(vertical = 2.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (isCommentLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                                                        contentDescription = "Like comment",
-                                                        tint = if (isCommentLiked) IvoryText else MutedSilver,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                    if (isCommentLiked) {
-                                                        Text(
-                                                            text = "1",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = IvoryText
-                                                        )
-                                                    }
-                                                }
-                                                Icon(
-                                                    imageVector = if (isCommentDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
-                                                    contentDescription = "Dislike comment",
-                                                    tint = if (isCommentDisliked) IvoryText else MutedSilver,
-                                                    modifier = Modifier
-                                                        .size(16.dp)
-                                                        .clickable {
-                                                            if (isCommentDisliked) {
+                                                        },
+                                                        onToggleDislike = { commentKey ->
+                                                            if (dislikedCommentKeys.contains(commentKey)) {
                                                                 dislikedCommentKeys = dislikedCommentKeys - commentKey
                                                             } else {
                                                                 dislikedCommentKeys = dislikedCommentKeys + commentKey
                                                                 likedCommentKeys = likedCommentKeys - commentKey
                                                             }
-                                                        }
-                                                )
-                                                Icon(
-                                                    imageVector = Icons.Outlined.ChatBubbleOutline,
-                                                    contentDescription = "Reply to @${item.username}",
-                                                    tint = MutedSilver,
-                                                    modifier = Modifier
-                                                        .size(16.dp)
-                                                        .clickable {
-                                                            val mention = "@${item.username.removePrefix("@")} "
-                                                            if (!commentDraft.startsWith(mention)) {
-                                                                commentDraft = "$mention$commentDraft"
-                                                            }
-                                                        }
-                                                )
-                                            }
-                                        }
-                                        if (canDelete) {
-                                            Box {
-                                                IconButton(
-                                                    onClick = { menuExpanded = true },
-                                                    modifier = Modifier
-                                                        .size(32.dp)
-                                                        .testTag("comment_menu_${item.id}")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.MoreVert,
-                                                        contentDescription = "Comment options",
-                                                        tint = MutedSilver,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                                DropdownMenu(
-                                                    expanded = menuExpanded,
-                                                    onDismissRequest = { menuExpanded = false },
-                                                    containerColor = ObsidianSurface
-                                                ) {
-                                                    DropdownMenuItem(
-                                                        text = { Text("Delete comment", color = RubyError) },
-                                                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
-                                                        onClick = {
-                                                            menuExpanded = false
-                                                            onDeleteComment(item)
                                                         },
-                                                        modifier = Modifier.testTag("delete_comment_${item.id}")
+                                                        onReplyClick = {
+                                                            replyTarget = item
+                                                        },
+                                                        onSeekTimestamp = onSeekTimestamp,
+                                                        onDeleteComment = onDeleteComment
                                                     )
                                                 }
                                             }
@@ -500,6 +436,29 @@ fun CommentsBottomSheet(
                 }
             }
 
+            replyTarget?.let { target ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ObsidianElevated)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "Replying to @${target.username}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = YoutubeRed
+                    )
+                    IconButton(
+                        onClick = { replyTarget = null },
+                        modifier = Modifier.size(24.dp)
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Cancel reply", tint = MutedSilver, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+
             HorizontalDivider(color = GlassBorder)
             Row(
                 modifier = Modifier
@@ -521,7 +480,11 @@ fun CommentsBottomSheet(
                     ) {
                         Box(modifier = Modifier.weight(1f)) {
                             if (commentDraft.isEmpty()) {
-                                Text("Comment...", style = MaterialTheme.typography.bodyMedium, color = MutedSilver)
+                                Text(
+                                    text = if (replyTarget != null) "Write a reply..." else "Comment...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MutedSilver
+                                )
                             }
                             BasicTextField(
                                 value = commentDraft,
@@ -565,15 +528,20 @@ fun CommentsBottomSheet(
                         val trimmed = commentDraft.trim()
                         val media = attachedUri
                         val type = attachedType
+                        val parentId = replyTarget?.let { t ->
+                            t.id.ifBlank { "${t.userId}_${t.createdAtMillis}" }
+                        }.orEmpty()
+                        val replyToName = replyTarget?.username.orEmpty()
                         if (trimmed.isNotEmpty() || media != null) {
                             isSending = true
                             sendError = null
-                            onSendComment(trimmed, media, type) { res ->
+                            onSendComment(trimmed, media, type, parentId, replyToName) { res ->
                                 isSending = false
                                 res.onSuccess {
                                     commentDraft = ""
                                     attachedUri = null
                                     attachedType = ""
+                                    replyTarget = null
                                 }.onFailure { err ->
                                     sendError = err.localizedMessage ?: "Failed to post comment."
                                 }
@@ -623,6 +591,208 @@ fun CommentsBottomSheet(
             }
         )
     }
+}
+
+@Composable
+private fun CommentEntryRow(
+    item: CommentItem,
+    isNestedReply: Boolean,
+    currentUserId: String,
+    postAuthorId: String,
+    likedCommentKeys: Set<String>,
+    dislikedCommentKeys: Set<String>,
+    onToggleLike: (String) -> Unit,
+    onToggleDislike: (String) -> Unit,
+    onReplyClick: (CommentItem) -> Unit,
+    onSeekTimestamp: ((Long) -> Unit)?,
+    onDeleteComment: (CommentItem) -> Unit
+) {
+    val canDelete = item.userId == currentUserId ||
+        (postAuthorId.isNotBlank() && postAuthorId == currentUserId) ||
+        item.userId.isBlank()
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val commentKey = item.id.ifBlank { "${item.userId}_${item.text.hashCode()}_${item.createdAtMillis}" }
+    val isCommentLiked = likedCommentKeys.contains(commentKey)
+    val isCommentDisliked = dislikedCommentKeys.contains(commentKey)
+    val parsedTimestamps = remember(item.text) { extractTimestampsMs(item.text) }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top
+    ) {
+        VesperAvatar(
+            avatarUrl = item.userAvatarUrl,
+            fallbackName = item.username,
+            size = if (isNestedReply) 26.dp else 32.dp
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            val headerText = buildString {
+                append("@${item.username}")
+                if (isNestedReply && item.replyToUsername.isNotBlank()) {
+                    append(" -> @${item.replyToUsername}")
+                }
+                append("  •  ${formatCommentAge(item.createdAtMillis)}")
+            }
+            Text(
+                text = headerText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MutedSilver
+            )
+            if (item.text.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = item.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = IvoryText
+                )
+            }
+            if (parsedTimestamps.isNotEmpty() && onSeekTimestamp != null) {
+                Spacer(Modifier.height(5.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    parsedTimestamps.forEach { (label, ms) ->
+                        Surface(
+                            color = YoutubeRed.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onSeekTimestamp(ms) }
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = YoutubeRed,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            if (item.mediaUrl.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                val ext = if (item.mediaType == "gif") "gif" else "jpg"
+                val mediaModel = rememberResolvedMediaModel(item.mediaUrl, defaultExt = ext)
+                if (item.mediaType == "video") {
+                    VesperVideoPlayer(
+                        videoUrl = item.mediaUrl,
+                        isActive = false,
+                        isMuted = true,
+                        showControls = true,
+                        cropToFill = true,
+                        modifier = Modifier
+                            .width(190.dp)
+                            .height(114.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                } else {
+                    AsyncImage(
+                        model = mediaModel,
+                        contentDescription = "Comment attachment",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(180.dp)
+                            .height(120.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ObsidianElevated)
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clickable { onToggleLike(commentKey) }
+                        .padding(vertical = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isCommentLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                        contentDescription = "Like comment",
+                        tint = if (isCommentLiked) IvoryText else MutedSilver,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    if (isCommentLiked) {
+                        Text(
+                            text = "1",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IvoryText
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (isCommentDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
+                    contentDescription = "Dislike comment",
+                    tint = if (isCommentDisliked) IvoryText else MutedSilver,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable { onToggleDislike(commentKey) }
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.clickable { onReplyClick(item) }
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                        contentDescription = "Reply to @${item.username}",
+                        tint = MutedSilver,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Reply",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedSilver
+                    )
+                }
+            }
+        }
+        if (canDelete) {
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("comment_menu_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "Comment options",
+                        tint = MutedSilver,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    containerColor = ObsidianSurface
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Delete comment", color = RubyError) },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
+                        onClick = {
+                            menuExpanded = false
+                            onDeleteComment(item)
+                        },
+                        modifier = Modifier.testTag("delete_comment_${item.id}")
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun extractTimestampsMs(text: String): List<Pair<String, Long>> {
+    val regex = Regex("""\b(\d{1,2}):([0-5]\d)\b""")
+    return regex.findAll(text).mapNotNull { match ->
+        val mins = match.groupValues[1].toLongOrNull() ?: return@mapNotNull null
+        val secs = match.groupValues[2].toLongOrNull() ?: return@mapNotNull null
+        match.value to ((mins * 60L + secs) * 1000L)
+    }.distinctBy { it.first }.take(3).toList()
 }
 
 private fun formatCommentAge(createdMillis: Long): String {

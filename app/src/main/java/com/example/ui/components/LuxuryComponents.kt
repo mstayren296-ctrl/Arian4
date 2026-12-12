@@ -125,32 +125,12 @@ fun ShimmeringLuxuryButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.96f else 1f,
+        targetValue = if (isPressed && enabled) 0.97f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
         ),
-        label = "luxury_button_scale"
-    )
-
-    val infiniteTransition = rememberInfiniteTransition(label = "shimmer_btn")
-    val shimmerOffset by infiniteTransition.animateFloat(
-        initialValue = -320f,
-        targetValue = 960f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shimmer_x"
-    )
-    val glowPulse by infiniteTransition.animateFloat(
-        initialValue = 0.16f,
-        targetValue = 0.34f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glow_pulse"
+        label = "sleek_button_scale"
     )
 
     val taggedModifier = if (testTag != null) modifier.testTag(testTag) else modifier
@@ -159,97 +139,45 @@ fun ShimmeringLuxuryButton(
         onClick = onClick,
         enabled = enabled && !isLoading,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = Color.Transparent,
+            containerColor = if (enabled) com.example.ui.theme.YoutubeRed else ObsidianElevated.copy(alpha = 0.7f),
             disabledContainerColor = ObsidianElevated.copy(alpha = 0.65f),
             contentColor = Color.White,
             disabledContentColor = MutedSilver
         ),
-        contentPadding = PaddingValues(0.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
         modifier = taggedModifier
             .scale(scale)
-            .drawBehind {
-                if (enabled) {
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                ChampagneGold.copy(alpha = glowPulse),
-                                RoseSilk.copy(alpha = glowPulse * 0.85f),
-                                IridescentViolet.copy(alpha = glowPulse * 0.65f)
-                            )
-                        ),
-                        topLeft = Offset(-3.dp.toPx(), -2.dp.toPx()),
-                        size = androidx.compose.ui.geometry.Size(
-                            width = size.width + 6.dp.toPx(),
-                            height = size.height + 4.dp.toPx()
-                        ),
-                        cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
-                    )
-                }
-            }
-            .height(38.dp)
-            .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = if (enabled) 0.45f else 0.12f),
-                        ChampagneGoldBright.copy(alpha = if (enabled) 0.75f else 0.20f)
-                    )
-                ),
-                shape = RoundedCornerShape(10.dp)
-            )
+            .height(40.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    brush = if (enabled) {
-                        Brush.linearGradient(
-                            colors = listOf(
-                                AmberGlow,
-                                ChampagneGoldBright,
-                                ChampagneGold
-                            ),
-                            start = Offset(shimmerOffset - 260f, 0f),
-                            end = Offset(shimmerOffset + 260f, 160f)
-                        )
-                    } else {
-                        Brush.linearGradient(listOf(ObsidianElevated, ObsidianSurface))
-                    },
-                    shape = RoundedCornerShape(10.dp)
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = Color.White
-                )
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                ) {
-                    if (icon != null) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = if (enabled) Color.White else MutedSilver,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = if (enabled) Color.White else MutedSilver,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = Color.White
+            )
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (enabled) Color.White else MutedSilver,
+                        modifier = Modifier.size(16.dp)
                     )
+                    Spacer(Modifier.width(6.dp))
                 }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (enabled) Color.White else MutedSilver,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -541,13 +469,12 @@ fun LuxuryEmptyStateCard(
                 color = MutedSilver,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
             ShimmeringLuxuryButton(
                 text = ctaText,
                 onClick = onCtaClick,
                 icon = Icons.Filled.Add,
-                testTag = testTag,
-                modifier = Modifier.fillMaxWidth()
+                testTag = testTag
             )
         }
     }

@@ -40,6 +40,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,18 +53,22 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -71,10 +77,12 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -118,7 +126,11 @@ import com.example.ui.UploadStatus
 import com.example.ui.UploadTargetType
 import com.example.ui.VesperViewModel
 import com.example.ui.auth.AuthScreen
+import com.example.ui.components.ActivePlayerCoordinator
 import com.example.ui.components.AnimatedVoiceOrb
+import com.example.ui.components.VesperAvatar
+import com.example.ui.components.VesperVideoPlayer
+import com.example.ui.components.formatRelativeAge
 import com.example.ui.feed.CommentsBottomSheet
 import com.example.ui.feed.FeedScreen
 import com.example.ui.lounge.GroupLoungeScreen
@@ -273,6 +285,11 @@ private fun VesperAuthenticatedShell(
     val activeCommentPostId by viewModel.activeCommentPostId.collectAsStateWithLifecycle()
     val activeWatchPost by viewModel.activeWatchPost.collectAsStateWithLifecycle()
     val minimizedWatchPost by viewModel.minimizedWatchPost.collectAsStateWithLifecycle()
+    val isWatchPlayerPaused by viewModel.isWatchPlayerPaused.collectAsStateWithLifecycle()
+    val seekRequest by viewModel.seekRequest.collectAsStateWithLifecycle()
+    val uploadRedirectRoute by viewModel.uploadRedirectRoute.collectAsStateWithLifecycle()
+    val isWipingData by viewModel.isWipingData.collectAsStateWithLifecycle()
+    val watchHistoryPostIds by viewModel.watchHistoryPostIds.collectAsStateWithLifecycle()
     val selectedCreatorChannel by viewModel.selectedCreatorChannel.collectAsStateWithLifecycle()
     val selectedCreatorPostsState by viewModel.selectedCreatorPostsState.collectAsStateWithLifecycle()
 
@@ -297,6 +314,10 @@ private fun VesperAuthenticatedShell(
     var uploadInitialType by remember { mutableStateOf(UploadTargetType.LONG_VIDEO) }
     var showPermissionsSheet by remember { mutableStateOf(false) }
     var showSearchScreen by remember { mutableStateOf(false) }
+    var showNotificationsSheet by remember { mutableStateOf(false) }
+
+    val watchOrMiniPostId = activeWatchPost?.resolvedPostId ?: minimizedWatchPost?.resolvedPostId ?: ""
+    var watchPlaybackPositionMs by remember(watchOrMiniPostId) { mutableLongStateOf(0L) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(actionMessage) {
@@ -308,12 +329,22 @@ private fun VesperAuthenticatedShell(
     }
 
     val openUpload: (UploadTargetType) -> Unit = { type ->
+        ActivePlayerCoordinator.stopAllExcept()
+        viewModel.setWatchPlayerPaused(true)
         viewModel.resetUploadStatus()
         uploadInitialType = type
         showUploadStudio = true
     }
 
     val navigateToTab: (String) -> Unit = { route ->
+        if (route == ROUTE_REELS) {
+            if (minimizedWatchPost != null) viewModel.setWatchPlayerPaused(true)
+        } else {
+            val allowedMini = minimizedWatchPost?.let { mini ->
+                if (!isWatchPlayerPaused) "watch_${mini.resolvedPostId}" else ""
+            }.orEmpty()
+            ActivePlayerCoordinator.stopAllExcept(allowedMini)
+        }
         navController.navigate(route) {
             popUpTo(ROUTE_FEED) { saveState = true }
             launchSingleTop = true
@@ -321,10 +352,43 @@ private fun VesperAuthenticatedShell(
         }
     }
 
+    // Auto-redirect immediately upon successful publish so new upload appears instantly
+    LaunchedEffect(uploadRedirectRoute) {
+        val redirect = uploadRedirectRoute ?: return@LaunchedEffect
+        val (targetRoute, _) = redirect
+        showUploadStudio = false
+        viewModel.closeWatchPost()
+        ActivePlayerCoordinator.stopAllExcept()
+        if (targetRoute == "reels") {
+            navController.navigate(ROUTE_REELS) {
+                popUpTo(ROUTE_FEED) { saveState = true }
+                launchSingleTop = true
+            }
+        } else {
+            navController.navigate(ROUTE_FEED) {
+                popUpTo(ROUTE_FEED) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+        viewModel.clearUploadRedirect()
+    }
+
+    LaunchedEffect(currentRoute) {
+        if (currentRoute == ROUTE_REELS) {
+            if (minimizedWatchPost != null) viewModel.setWatchPlayerPaused(true)
+        } else {
+            val allowedMini = minimizedWatchPost?.let { mini ->
+                if (!isWatchPlayerPaused && activeWatchPost == null) "watch_${mini.resolvedPostId}" else ""
+            }.orEmpty()
+            ActivePlayerCoordinator.stopAllExcept(allowedMini)
+        }
+    }
+
     val openShortDirect: (PostItem) -> Unit = { shortPost ->
         viewModel.closeWatchPost()
         viewModel.closeCreatorChannel()
         showSearchScreen = false
+        showNotificationsSheet = false
         viewModel.openShortPost(shortPost)
         navigateToTab(ROUTE_REELS)
     }
@@ -341,6 +405,7 @@ private fun VesperAuthenticatedShell(
             enabled = activeWatchPost != null ||
                 selectedCreatorChannel != null ||
                 showSearchScreen ||
+                showNotificationsSheet ||
                 activeCommentPostId != null ||
                 showUploadStudio ||
                 showPermissionsSheet ||
@@ -350,16 +415,30 @@ private fun VesperAuthenticatedShell(
                 activeWatchPost != null -> viewModel.minimizeWatchPost()
                 selectedCreatorChannel != null -> viewModel.closeCreatorChannel()
                 showSearchScreen -> showSearchScreen = false
+                showNotificationsSheet -> showNotificationsSheet = false
                 activeCommentPostId != null -> viewModel.closeComments()
-                showUploadStudio -> showUploadStudio = false
+                showUploadStudio -> {
+                    ActivePlayerCoordinator.stopAllExcept()
+                    showUploadStudio = false
+                }
                 showPermissionsSheet -> showPermissionsSheet = false
                 currentRoute != ROUTE_FEED -> {
+                    ActivePlayerCoordinator.stopAllExcept()
                     navController.navigate(ROUTE_FEED) {
                         popUpTo(ROUTE_FEED) { inclusive = true }
                         launchSingleTop = true
                     }
                 }
             }
+        }
+
+        val allFeedPostsForNotif = (postsState as? UiState.Success)?.data.orEmpty()
+            .filter { it.isVisibleTo(viewModel.currentUserId) }
+        val recentActivityCount = remember(allFeedPostsForNotif, followingUserIds) {
+            allFeedPostsForNotif.count {
+                it.resolvedAuthorId != viewModel.currentUserId &&
+                    (followingUserIds.contains(it.resolvedAuthorId) || followingUserIds.isEmpty())
+            }.coerceAtMost(9)
         }
 
         Scaffold(
@@ -369,6 +448,8 @@ private fun VesperAuthenticatedShell(
             topBar = {
                 if (!isReelsRoute) {
                     YouTubeTopAppBar(
+                        notificationCount = recentActivityCount,
+                        onNotificationsClick = { showNotificationsSheet = true },
                         onSearchClick = { showSearchScreen = true }
                     )
                 }
@@ -380,6 +461,16 @@ private fun VesperAuthenticatedShell(
                         if (mini != null && activeWatchPost == null) {
                             WatchMiniPlayerBar(
                                 post = mini,
+                                isPlayingLive = !isWatchPlayerPaused &&
+                                    !isReelsRoute &&
+                                    !showUploadStudio &&
+                                    selectedCreatorChannel == null &&
+                                    !showSearchScreen,
+                                isPaused = isWatchPlayerPaused,
+                                isMuted = isMuted,
+                                initialPositionMs = watchPlaybackPositionMs,
+                                onPositionUpdate = { watchPlaybackPositionMs = it },
+                                onTogglePlayPause = viewModel::toggleWatchMiniPlayerPlayPause,
                                 onExpand = { viewModel.openWatchPost(mini) },
                                 onClose = { viewModel.closeWatchPost() }
                             )
@@ -549,6 +640,12 @@ private fun VesperAuthenticatedShell(
                             ReelsScreen(
                                 reelsState = reelsState,
                                 currentUserId = viewModel.currentUserId,
+                                isScreenActive = currentRoute == ROUTE_REELS &&
+                                    activeWatchPost == null &&
+                                    !showUploadStudio &&
+                                    !showSearchScreen &&
+                                    !showNotificationsSheet &&
+                                    selectedCreatorChannel == null,
                                 hasMorePosts = hasMorePosts,
                                 targetShortPostId = targetShortPostId,
                                 onTargetShortConsumed = viewModel::clearTargetShortPost,
@@ -570,6 +667,7 @@ private fun VesperAuthenticatedShell(
                                 onWatchMinuteTick = { post, mins -> viewModel.recordWatchMinutes(post, mins) },
                                 onViewQualified30s = viewModel::recordQualifiedView,
                                 onLikeReel = viewModel::toggleLike,
+                                onDislikeReel = viewModel::toggleDislike,
                                 onOpenComments = { post -> viewModel.openCommentsForPost(post.resolvedPostId) },
                                 onDeleteReel = { post -> viewModel.deletePost(post.resolvedPostId) },
                                 onOpenUploadReel = { openUpload(UploadTargetType.SHORT_VIDEO) }
@@ -608,19 +706,24 @@ private fun VesperAuthenticatedShell(
                         }
                         composable(ROUTE_PROFILE) {
                             val myDirectPosts = (userPostsState as? UiState.Success)?.data.orEmpty()
-                            val fallbackMyPosts = (postsState as? UiState.Success)?.data
-                                ?.filter { it.resolvedAuthorId == viewModel.currentUserId }
-                                .orEmpty()
+                            val allLoadedPosts = (postsState as? UiState.Success)?.data.orEmpty()
+                            val fallbackMyPosts = allLoadedPosts.filter { it.resolvedAuthorId == viewModel.currentUserId }
                             val myPosts = (myDirectPosts + fallbackMyPosts)
                                 .distinctBy { it.resolvedPostId }
                                 .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
+                            val watchHistoryPosts = remember(watchHistoryPostIds, allLoadedPosts, myDirectPosts) {
+                                val lookup = (allLoadedPosts + myDirectPosts).associateBy { it.resolvedPostId }
+                                watchHistoryPostIds.mapNotNull { lookup[it] }
+                            }
                             ProfileScreen(
                                 userProfile = userProfile,
                                 userPosts = myPosts,
+                                watchHistoryPosts = watchHistoryPosts,
                                 currentUserId = viewModel.currentUserId,
                                 followingUserIds = followingUserIds,
                                 isDarkMode = isDarkMode,
                                 isRefreshing = isRefreshingFeed,
+                                isWipingData = isWipingData,
                                 googleWebClientId = googleWebClientId,
                                 onToggleDarkMode = viewModel::setDarkMode,
                                 onSaveGoogleWebClientId = viewModel::saveGoogleWebClientId,
@@ -640,6 +743,7 @@ private fun VesperAuthenticatedShell(
                                 onDislikePost = { post -> viewModel.toggleDislike(post) },
                                 onOpenComments = { post -> viewModel.openCommentsForPost(post.resolvedPostId) },
                                 onDeletePost = viewModel::deletePost,
+                                onWipeAllUsersVideos = viewModel::wipeAllUsersVideosAndData,
                                 onSignOut = onSignOut
                             )
                         }
@@ -654,7 +758,8 @@ private fun VesperAuthenticatedShell(
             val allLoaded = (postsState as? UiState.Success)?.data.orEmpty()
             val related = remember(allLoaded, watchPost.resolvedPostId) {
                 allLoaded.filter {
-                    it.resolvedPostId != watchPost.resolvedPostId &&
+                    it.isLongVideo &&
+                        it.resolvedPostId != watchPost.resolvedPostId &&
                         it.isVisibleTo(viewModel.currentUserId)
                 }
             }
@@ -666,6 +771,12 @@ private fun VesperAuthenticatedShell(
                 followingUserIds = followingUserIds,
                 isMuted = isMuted,
                 onToggleMute = viewModel::toggleGlobalMute,
+                externalPaused = isWatchPlayerPaused,
+                onPausedChanged = viewModel::setWatchPlayerPaused,
+                initialPositionMs = watchPlaybackPositionMs,
+                onPositionUpdate = { watchPlaybackPositionMs = it },
+                seekToRequestMs = seekRequest?.takeIf { it.first == watchPost.resolvedPostId }?.second,
+                onSeekConsumed = viewModel::clearSeekRequest,
                 onToggleLike = { p -> viewModel.toggleLike(p, null) },
                 onToggleDislike = { p -> viewModel.toggleDislike(p) },
                 onToggleFollow = viewModel::toggleFollowUser,
@@ -716,6 +827,25 @@ private fun VesperAuthenticatedShell(
             )
         }
 
+        // Notifications Activity Bottom Sheet
+        if (showNotificationsSheet) {
+            val allLoaded = (postsState as? UiState.Success)?.data.orEmpty()
+                .filter { it.isVisibleTo(viewModel.currentUserId) && it.resolvedAuthorId != viewModel.currentUserId }
+            val notifPosts = remember(allLoaded, followingUserIds) {
+                val subscribed = allLoaded.filter { followingUserIds.contains(it.resolvedAuthorId) }
+                (if (subscribed.isNotEmpty()) subscribed else allLoaded).take(20)
+            }
+            NotificationsBottomSheet(
+                posts = notifPosts,
+                onOpenPost = { post ->
+                    showNotificationsSheet = false
+                    if (post.isShortVideo) openShortDirect(post)
+                    else viewModel.openWatchPost(post)
+                },
+                onDismiss = { showNotificationsSheet = false }
+            )
+        }
+
         // Creator Channel Profile Modal
         val creatorChannel = selectedCreatorChannel
         if (creatorChannel != null) {
@@ -743,7 +873,7 @@ private fun VesperAuthenticatedShell(
             )
         }
 
-        // Slide-up Real-Time Comment Drawer (with Photo / GIF / Video attachments)
+        // Slide-up Real-Time Comment Drawer (with Photo / GIF / Video attachments & Nested Replies)
         val commentTargetId = activeCommentPostId
         if (!commentTargetId.isNullOrBlank()) {
             val targetPost = (postsState as? UiState.Success)?.data
@@ -762,9 +892,25 @@ private fun VesperAuthenticatedShell(
                 onDeleteComment = { comment ->
                     viewModel.deleteComment(commentTargetId, comment)
                 },
+                onSeekTimestamp = { ms ->
+                    activeWatchPost?.let { wp ->
+                        if (wp.resolvedPostId == commentTargetId) {
+                            viewModel.requestSeekTo(wp.resolvedPostId, ms)
+                            viewModel.closeComments()
+                        }
+                    }
+                },
                 onDismiss = viewModel::closeComments,
-                onSendComment = { text, mediaUri, mediaType, onResult ->
-                    viewModel.sendComment(commentTargetId, text, mediaUri, mediaType, onResult)
+                onSendComment = { text, mediaUri, mediaType, parentCommentId, replyToUsername, onResult ->
+                    viewModel.sendComment(
+                        postId = commentTargetId,
+                        text = text,
+                        mediaUri = mediaUri,
+                        mediaTypeHint = mediaType,
+                        parentCommentId = parentCommentId,
+                        replyToUsername = replyToUsername,
+                        onResult = onResult
+                    )
                 }
             )
         }
@@ -775,7 +921,10 @@ private fun VesperAuthenticatedShell(
                 initialTargetType = uploadInitialType,
                 uploadStatus = uploadStatus,
                 onInspectVideo = viewModel::inspectSelectedVideo,
-                onDismiss = { showUploadStudio = false },
+                onDismiss = {
+                    ActivePlayerCoordinator.stopAllExcept()
+                    showUploadStudio = false
+                },
                 onResetStatus = viewModel::resetUploadStatus,
                 onPublish = viewModel::uploadAndPublish
             )
@@ -822,6 +971,8 @@ private fun VesperBrandLogoMark(modifier: Modifier = Modifier) {
 
 @Composable
 private fun YouTubeTopAppBar(
+    notificationCount: Int,
+    onNotificationsClick: () -> Unit,
     onSearchClick: () -> Unit
 ) {
     Surface(
@@ -852,6 +1003,30 @@ private fun YouTubeTopAppBar(
                 )
 
                 IconButton(
+                    onClick = onNotificationsClick,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("top_notifications_button")
+                ) {
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        Icon(
+                            imageVector = Icons.Outlined.Notifications,
+                            contentDescription = "Notifications",
+                            tint = IvoryText,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        if (notificationCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(YoutubeRed)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(2.dp))
+                IconButton(
                     onClick = onSearchClick,
                     modifier = Modifier
                         .size(38.dp)
@@ -870,13 +1045,132 @@ private fun YouTubeTopAppBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NotificationsBottomSheet(
+    posts: List<PostItem>,
+    onOpenPost: (PostItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ObsidianSurface,
+        contentColor = IvoryText
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Notifications",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = IvoryText
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close notifications", tint = IvoryText)
+                }
+            }
+            HorizontalDivider(color = GlassBorder)
+            if (posts.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No new uploads yet. Subscribe to creators to see updates here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedSilver
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(360.dp)
+                ) {
+                    items(posts, key = { "notif_${it.resolvedPostId}" }) { post ->
+                        val thumbModel = rememberResolvedMediaModel(
+                            post.resolvedThumbRef.ifBlank { if (post.resolvedMediaType != "video") post.resolvedMediaRef else "" },
+                            defaultExt = "jpg"
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenPost(post) }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            VesperAvatar(
+                                avatarUrl = post.userAvatarUrl,
+                                fallbackName = post.userFullName.ifBlank { post.username },
+                                size = 36.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${post.userFullName.ifBlank { post.username }} uploaded: ${post.resolvedTitle.ifBlank { "New post" }}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = IvoryText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = formatRelativeAge((post.createdAt ?: post.timestamp)?.toDate()?.time),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MutedSilver
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(72.dp)
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black)
+                            ) {
+                                if (thumbModel != null) {
+                                    AsyncImage(
+                                        model = thumbModel,
+                                        contentDescription = post.resolvedTitle,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun WatchMiniPlayerBar(
     post: PostItem,
+    isPlayingLive: Boolean,
+    isPaused: Boolean,
+    isMuted: Boolean,
+    initialPositionMs: Long,
+    onPositionUpdate: (Long) -> Unit,
+    onTogglePlayPause: () -> Unit,
     onExpand: () -> Unit,
     onClose: () -> Unit
 ) {
     val thumbModel = rememberResolvedMediaModel(post.resolvedThumbRef, defaultExt = "jpg")
+    val isVideo = post.resolvedMediaType == "video"
     Surface(
         color = ObsidianSurface,
         shadowElevation = 4.dp,
@@ -890,19 +1184,34 @@ private fun WatchMiniPlayerBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(54.dp)
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .height(38.dp)
+                        .height(42.dp)
                         .aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(6.dp))
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (thumbModel != null) {
+                    if (isVideo) {
+                        VesperVideoPlayer(
+                            videoUrl = post.resolvedMediaRef,
+                            isActive = isPlayingLive,
+                            keepPlayerAlive = isPlayingLive,
+                            playerOwnerTag = "watch_${post.resolvedPostId}",
+                            isMuted = isMuted,
+                            showControls = false,
+                            cropToFill = true,
+                            allowBackgroundAudio = true,
+                            externalPaused = isPaused,
+                            initialPositionMs = initialPositionMs,
+                            onPositionUpdate = onPositionUpdate,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (thumbModel != null) {
                         AsyncImage(
                             model = thumbModel,
                             contentDescription = post.resolvedTitle,
@@ -910,7 +1219,14 @@ private fun WatchMiniPlayerBar(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    if (!isPlayingLive && thumbModel != null && isVideo) {
+                        AsyncImage(
+                            model = thumbModel,
+                            contentDescription = post.resolvedTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -928,10 +1244,24 @@ private fun WatchMiniPlayerBar(
                         maxLines = 1
                     )
                 }
-                IconButton(onClick = onExpand, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = "Resume video", tint = IvoryText)
+                IconButton(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("mini_player_play_pause")
+                ) {
+                    Icon(
+                        imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                        contentDescription = if (isPaused) "Play" else "Pause",
+                        tint = IvoryText
+                    )
                 }
-                IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("mini_player_close")
+                ) {
                     Icon(Icons.Filled.Close, contentDescription = "Close mini player", tint = MutedSilver)
                 }
             }

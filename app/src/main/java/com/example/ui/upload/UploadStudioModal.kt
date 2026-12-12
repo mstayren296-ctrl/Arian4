@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -161,6 +162,13 @@ fun UploadStudioModal(
     var localError by remember { mutableStateOf<String?>(null) }
     var submittedFrameFile by remember { mutableStateOf<File?>(null) }
 
+    BackHandler {
+        isPreviewActive = false
+        com.example.ui.components.ActivePlayerCoordinator.stopAllExcept()
+        onResetStatus()
+        onDismiss()
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             isPreviewActive = false
@@ -199,7 +207,7 @@ fun UploadStudioModal(
             } else {
                 videoDurationMs = 0L
                 extractedFrameFiles = emptyList()
-                targetType = UploadTargetType.PHOTO_POST
+                targetType = UploadTargetType.BANNER
             }
         }
     }
@@ -339,15 +347,15 @@ fun UploadStudioModal(
                         .testTag("studio_type_short_video")
                 )
                 StudioTypeChip(
-                    label = "Post",
+                    label = "Banner",
                     icon = Icons.Outlined.Image,
-                    selected = targetType == UploadTargetType.PHOTO_POST,
+                    selected = targetType == UploadTargetType.BANNER,
                     onClick = {
-                        targetType = UploadTargetType.PHOTO_POST
-                        detectedAspectRatio = 4f / 3f
+                        targetType = UploadTargetType.BANNER
+                        detectedAspectRatio = 16f / 9f
                     },
                     modifier = Modifier
-                        .weight(0.85f)
+                        .weight(0.9f)
                         .testTag("studio_type_post")
                 )
             }
@@ -362,7 +370,7 @@ fun UploadStudioModal(
                     .border(1.dp, if (selectedUri != null) YoutubeRed.copy(alpha = 0.65f) else GlassBorder, RoundedCornerShape(14.dp))
                     .clickable {
                         if (selectedUri == null) {
-                            if (targetType == UploadTargetType.PHOTO_POST) {
+                            if (targetType == UploadTargetType.BANNER) {
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
@@ -382,6 +390,8 @@ fun UploadStudioModal(
                         VesperVideoPlayer(
                             videoUrl = previewUri.toString(),
                             isActive = isPreviewActive,
+                            keepPlayerAlive = isPreviewActive,
+                            playerOwnerTag = "upload_preview",
                             isMuted = isPreviewMuted,
                             onToggleMute = { isPreviewMuted = !isPreviewMuted },
                             showControls = true,
@@ -434,7 +444,7 @@ fun UploadStudioModal(
                             color = IvoryText
                         )
                         Text(
-                            text = "Auto-detects 16:9 Video, 9:16 Short, or Photo Post",
+                            text = "Auto-detects 16:9 Video, 9:16 Short, or Banner",
                             style = MaterialTheme.typography.labelSmall,
                             color = MutedSilver
                         )
@@ -500,7 +510,7 @@ fun UploadStudioModal(
                 ) {
                     Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(3.dp))
-                    Text("Photo", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text("Banner", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
 
                 OutlinedButton(
@@ -701,7 +711,7 @@ fun UploadStudioModal(
             VesperTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = if (targetType == UploadTargetType.PHOTO_POST) "Post Title" else "Video Title",
+                label = if (targetType == UploadTargetType.BANNER) "Banner Title" else "Video Title",
                 placeholder = "Give your upload a catchy title...",
                 modifier = Modifier.testTag("studio_title_input")
             )
@@ -797,14 +807,14 @@ fun UploadStudioModal(
                 text = when (targetType) {
                     UploadTargetType.LONG_VIDEO -> "Publish Video"
                     UploadTargetType.SHORT_VIDEO -> "Publish Short"
-                    UploadTargetType.PHOTO_POST -> "Publish Post"
+                    UploadTargetType.BANNER -> "Publish Banner"
                 },
                 isLoading = false,
                 onClick = {
                     localError = null
                     val uri = selectedUri
                     if (uri == null) {
-                        localError = "Please select or record a video or photo first."
+                        localError = "Please select or record a video or banner image first."
                         return@ShimmeringLuxuryButton
                     }
 
@@ -840,7 +850,7 @@ fun UploadStudioModal(
                         trimmedSec,
                         when (targetType) {
                             UploadTargetType.SHORT_VIDEO -> 9f / 16f
-                            UploadTargetType.PHOTO_POST -> 4f / 3f
+                            UploadTargetType.BANNER -> 16f / 9f
                             UploadTargetType.LONG_VIDEO -> detectedAspectRatio
                         }
                     )

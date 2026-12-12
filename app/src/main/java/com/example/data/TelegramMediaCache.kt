@@ -157,10 +157,10 @@ class TelegramMediaCache private constructor(context: Context) {
     }
 
     /**
-     * Pre-buffers the first ~1.5 MB of upcoming Feed or Shorts videos in the background
-     * so playback begins instantaneously when swiping or tapping.
+     * Pre-buffers only the first ~3 seconds (~600 KB) of the next upcoming video
+     * so playback begins instantaneously without lagging scrolling.
      */
-    suspend fun prebufferVideo(rawRef: String, maxBytes: Long = 1_500_000L) {
+    suspend fun prebufferVideo(rawRef: String, maxBytes: Long = 600_000L) {
         val trimmed = rawRef.trim()
         if (trimmed.isBlank()) return
         val source = resolveVideoSource(trimmed).getOrNull() ?: return
@@ -180,6 +180,27 @@ class TelegramMediaCache private constructor(context: Context) {
             }.onFailure { err ->
                 prebufferedKeys.remove(key)
                 Log.d("TelegramMediaCache", "Prebuffer skipped for $key: ${err.message}")
+            }
+        }
+    }
+
+    suspend fun clearAllCaches() {
+        prebufferedKeys.clear()
+        withContext(Dispatchers.IO) {
+            runCatching {
+                fileCacheDir.listFiles()?.forEach { it.deleteRecursively() }
+            }
+            runCatching {
+                val keys = videoSimpleCache.keys.toList()
+                keys.forEach { key ->
+                    runCatching { videoSimpleCache.removeResource(key) }
+                }
+            }
+            runCatching {
+                @Suppress("DEPRECATION")
+                val loader = coil.Coil.imageLoader(appContext)
+                loader.memoryCache?.clear()
+                loader.diskCache?.clear()
             }
         }
     }

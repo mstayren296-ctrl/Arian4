@@ -401,9 +401,8 @@ fun SearchScreen(
 
 private enum class ChannelTab(val label: String) {
     HOME("Home"),
-    SHORTS("Shorts"),
     VIDEOS("Videos"),
-    POSTS("Posts")
+    SHORTS("Shorts")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -443,7 +442,8 @@ fun CreatorChannelDialog(
         }
     }
     val longVideos = remember(allChannelPosts) { allChannelPosts.filter { it.isLongVideo } }
-    val photoPosts = remember(allChannelPosts) { allChannelPosts.filter { it.isPhotoPost } }
+    val bannerPosts = remember(allChannelPosts) { allChannelPosts.filter { it.isBannerPost } }
+    val totalVideoCount = longVideos.size + shortsList.size
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -456,25 +456,6 @@ fun CreatorChannelDialog(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close channel", tint = IvoryText)
-                }
-                Text(
-                    text = creator.fullName.ifBlank { "@${creator.username}" },
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = IvoryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = onRefreshChannel,
@@ -488,21 +469,49 @@ fun CreatorChannelDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp)
                         ) {
                             val bannerModel = rememberResolvedMediaModel(creator.resolvedBannerRef, defaultExt = "jpg")
-                            if (bannerModel != null) {
-                                AsyncImage(
-                                    model = bannerModel,
-                                    contentDescription = "Channel banner",
-                                    contentScale = ContentScale.Crop,
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(132.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF1E1E24), Color(0xFF420D18), Color(0xFF141418))
+                                        )
+                                    )
+                            ) {
+                                if (bannerModel != null) {
+                                    AsyncImage(
+                                        model = bannerModel,
+                                        contentDescription = "Channel banner",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.56f),
+                                    shape = androidx.compose.foundation.shape.CircleShape,
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(16f / 4.6f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                )
-                                Spacer(Modifier.height(12.dp))
+                                        .align(Alignment.TopStart)
+                                        .padding(10.dp)
+                                        .size(34.dp)
+                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                        .clickable(onClick = onDismiss)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Close channel",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
+                            Spacer(Modifier.height(14.dp))
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -511,31 +520,31 @@ fun CreatorChannelDialog(
                                 VesperAvatar(
                                     avatarUrl = creator.resolvedAvatarRef,
                                     fallbackName = creator.fullName.ifBlank { creator.username },
-                                    size = 64.dp
+                                    size = 80.dp
                                 )
-                                Spacer(Modifier.width(12.dp))
+                                Spacer(Modifier.width(14.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = creator.fullName.ifBlank { creator.username },
-                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                                         color = IvoryText,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "@${creator.username}  •  ${allChannelPosts.size} uploads",
+                                        text = "@${creator.username}  •  $totalVideoCount ${if (totalVideoCount == 1) "video" else "videos"}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MutedSilver
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         Text(
-                                            text = "${formatYouTubeCount(creator.resolvedFollowersCount)} followers",
+                                            text = "${formatYouTubeCount(creator.resolvedFollowersCount)} subscribers",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                             color = IvoryText,
                                             modifier = Modifier
                                                 .clickable {
-                                                    followModalTitle = "Followers"
+                                                    followModalTitle = "Subscribers"
                                                     followModalIds = creator.followers
                                                 }
                                                 .testTag("channel_followers_stat")
@@ -589,13 +598,13 @@ fun CreatorChannelDialog(
                             }
 
                             if (!isSelf && creator.resolvedUid.isNotBlank()) {
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(12.dp))
                                 Surface(
                                     color = if (isSub) ObsidianElevated else IvoryText,
                                     shape = RoundedCornerShape(18.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(34.dp)
+                                        .height(36.dp)
                                         .clip(RoundedCornerShape(18.dp))
                                         .clickable { onToggleFollow(creator.resolvedUid) }
                                 ) {
@@ -610,7 +619,7 @@ fun CreatorChannelDialog(
                             }
                         }
 
-                        // Clean YouTube Underline Tabs: Home | Shorts | Videos | Posts
+                        // Clean YouTube Underline Tabs: Home | Videos | Shorts
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -725,16 +734,16 @@ fun CreatorChannelDialog(
                                                 )
                                             }
                                         }
-                                        if (photoPosts.isNotEmpty()) {
+                                        if (bannerPosts.isNotEmpty()) {
                                             item(key = "channel_home_posts_label") {
                                                 Text(
-                                                    text = "Posts",
+                                                    text = "Banners",
                                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                                     color = IvoryText,
                                                     modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp)
                                                 )
                                             }
-                                            items(photoPosts, key = { "ch_home_p_${it.resolvedPostId}" }) { post ->
+                                            items(bannerPosts, key = { "ch_home_p_${it.resolvedPostId}" }) { post ->
                                                 YouTubeCommunityPostCard(
                                                     post = post,
                                                     currentUserId = currentUserId,
@@ -744,6 +753,28 @@ fun CreatorChannelDialog(
                                                     onOpenChannel = {}
                                                 )
                                             }
+                                        }
+                                    }
+                                }
+                                ChannelTab.VIDEOS -> {
+                                    if (longVideos.isEmpty()) {
+                                        item(key = "channel_empty_videos") {
+                                            Text(
+                                                text = "No videos uploaded yet.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MutedSilver,
+                                                modifier = Modifier.padding(16.dp)
+                                            )
+                                        }
+                                    } else {
+                                        items(longVideos, key = { it.resolvedPostId }) { post ->
+                                            YouTubeVideoRow(
+                                                post = post,
+                                                onClick = {
+                                                    onDismiss()
+                                                    onSelectVideo(post)
+                                                }
+                                            )
                                         }
                                     }
                                 }
@@ -786,51 +817,6 @@ fun CreatorChannelDialog(
                                                     Spacer(Modifier.weight(1f))
                                                 }
                                             }
-                                        }
-                                    }
-                                }
-                                ChannelTab.VIDEOS -> {
-                                    if (longVideos.isEmpty()) {
-                                        item(key = "channel_empty_videos") {
-                                            Text(
-                                                text = "No videos uploaded yet.",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MutedSilver,
-                                                modifier = Modifier.padding(16.dp)
-                                            )
-                                        }
-                                    } else {
-                                        items(longVideos, key = { it.resolvedPostId }) { post ->
-                                            YouTubeVideoRow(
-                                                post = post,
-                                                onClick = {
-                                                    onDismiss()
-                                                    onSelectVideo(post)
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                                ChannelTab.POSTS -> {
-                                    if (photoPosts.isEmpty()) {
-                                        item(key = "channel_empty_posts") {
-                                            Text(
-                                                text = "No photo posts yet.",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MutedSilver,
-                                                modifier = Modifier.padding(16.dp)
-                                            )
-                                        }
-                                    } else {
-                                        items(photoPosts, key = { "ch_post_${it.resolvedPostId}" }) { post ->
-                                            YouTubeCommunityPostCard(
-                                                post = post,
-                                                currentUserId = currentUserId,
-                                                onLikePost = { onLikePost(post) },
-                                                onDislikePost = { onDislikePost(post) },
-                                                onOpenComments = { onOpenComments(post) },
-                                                onOpenChannel = {}
-                                            )
                                         }
                                     }
                                 }
@@ -1118,7 +1104,7 @@ private fun SearchVideoResultRow(
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                     )
                 }
-            } else if (post.isPhotoPost) {
+            } else if (post.isBannerPost) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.72f),
                     shape = RoundedCornerShape(4.dp),
@@ -1127,7 +1113,7 @@ private fun SearchVideoResultRow(
                         .padding(4.dp)
                 ) {
                     Text(
-                        text = "POST",
+                        text = "BANNER",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
