@@ -623,6 +623,7 @@ private fun GroupRoomDetailView(
     var micPermissionError by remember { mutableStateOf<String?>(null) }
     var pendingPermissionAction by remember { mutableStateOf<String?>(null) }
     var useFrontCamera by remember { mutableStateOf(true) }
+    var showCallChatMode by remember(group.id, isVoiceJoinedHere) { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -760,6 +761,10 @@ private fun GroupRoomDetailView(
         }
     }
 
+    BackHandler(enabled = isVoiceJoinedHere && showCallChatMode) {
+        showCallChatMode = false
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -853,276 +858,6 @@ private fun GroupRoomDetailView(
             }
         }
 
-        // Live Voice & Face Camera Stage Card
-        FrostedGlassCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-            shape = RoundedCornerShape(16.dp),
-            borderBrush = if (isVoiceJoinedHere) LuxuryGradientBrush else Brush.linearGradient(
-                listOf(GlassBorder, GlassBorder)
-            ),
-            contentPadding = PaddingValues(12.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            imageVector = Icons.Filled.PhoneInTalk,
-                            contentDescription = null,
-                            tint = if (isVoiceJoinedHere) EmeraldSuccess else YoutubeRed,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = if (isVoiceJoinedHere) {
-                                    "Live Call • ${voiceParticipants.size.coerceAtLeast(1)} active"
-                                } else {
-                                    "Live Group Call"
-                                },
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = if (isVoiceJoinedHere) EmeraldSuccess else IvoryText
-                            )
-                            Text(
-                                text = if (isVoiceJoinedHere) {
-                                    if (isVoiceCameraOn) "Mic & Camera Live" else "Voice Active • Tap Face to turn on camera"
-                                } else {
-                                    "Tap Join to talk live or turn on your face camera"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MutedSilver,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                if (!isVoiceJoinedHere) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { ensureMicPermissionThen("join_voice", onJoinVoice) },
-                            colors = ButtonDefaults.buttonColors(containerColor = YoutubeRed, contentColor = Color.White),
-                            shape = RoundedCornerShape(18.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(38.dp)
-                                .testTag("join_voice_room_button")
-                        ) {
-                            Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Join Voice", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-                        }
-
-                        OutlinedButton(
-                            onClick = joinWithFace,
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.dp, GlassBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = ObsidianElevated,
-                                contentColor = IvoryText
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(38.dp)
-                                .testTag("join_voice_with_face_button")
-                        ) {
-                            Icon(Icons.Outlined.Videocam, contentDescription = null, tint = YoutubeRed, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Join + Face", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-                        }
-                    }
-                }
-
-                if (isVoiceJoinedHere) {
-                    val hasCamPermission = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.CAMERA
-                    ) == PackageManager.PERMISSION_GRANTED
-
-                    AnimatedVisibility(visible = isVoiceCameraOn && hasCamPermission) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(176.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, EmeraldSuccess.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                        ) {
-                            SelfFaceCameraPreview(
-                                useFrontCamera = useFrontCamera,
-                                modifier = Modifier.fillMaxSize()
-                            )
-
-                            Surface(
-                                color = Color.Black.copy(alpha = 0.65f),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(8.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(EmeraldSuccess)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = if (isVoiceMuted) "You (Muted)" else "You • Live Face",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    color = Color.Black.copy(alpha = 0.65f),
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .clickable { useFrontCamera = !useFrontCamera }
-                                        .testTag("flip_self_camera_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Cameraswitch,
-                                            contentDescription = "Flip camera",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (voiceParticipants.isNotEmpty()) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            items(voiceParticipants, key = { it.uid }) { participant ->
-                                val level = if (participant.uid == currentUserId) {
-                                    localSpeakingLevel
-                                } else {
-                                    participant.speakingLevel
-                                }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Box(contentAlignment = Alignment.BottomEnd) {
-                                        AnimatedVoiceOrb(
-                                            avatarUrl = participant.avatarUrl,
-                                            fallbackName = participant.username.ifBlank { participant.fullName },
-                                            speakingLevel = level,
-                                            isMuted = participant.isMuted,
-                                            size = 42.dp
-                                        )
-                                        if (participant.isCameraOn) {
-                                            Surface(
-                                                color = EmeraldSuccess,
-                                                shape = CircleShape,
-                                                modifier = Modifier
-                                                    .padding(4.dp)
-                                                    .size(16.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Videocam,
-                                                        contentDescription = "Camera active",
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(10.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = if (participant.uid == currentUserId) "You" else "@${participant.username}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (participant.isMuted) MutedSilver else IvoryText,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StageControlChip(
-                            icon = if (isVoiceMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                            label = if (isVoiceMuted) "Muted" else "Talk",
-                            isActive = !isVoiceMuted,
-                            activeColor = EmeraldSuccess,
-                            inactiveColor = RubyError,
-                            onClick = onToggleVoiceMute,
-                            modifier = Modifier.weight(1f).testTag("voice_mute_toggle")
-                        )
-                        StageControlChip(
-                            icon = if (isVoiceCameraOn) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
-                            label = if (isVoiceCameraOn) "Face On" else "Face",
-                            isActive = isVoiceCameraOn,
-                            activeColor = YoutubeRed,
-                            inactiveColor = MutedSilver,
-                            onClick = toggleCameraSafe,
-                            modifier = Modifier.weight(1f).testTag("voice_camera_toggle")
-                        )
-                        StageControlChip(
-                            icon = Icons.AutoMirrored.Filled.VolumeUp,
-                            label = if (isSpeakerOn) "Speaker" else "Ear",
-                            isActive = isSpeakerOn,
-                            activeColor = IvoryText,
-                            inactiveColor = MutedSilver,
-                            onClick = onToggleVoiceSpeaker,
-                            modifier = Modifier.weight(1f).testTag("voice_speaker_toggle")
-                        )
-                        Surface(
-                            color = RubyError.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(0.8.dp, RubyError.copy(alpha = 0.55f)),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable(onClick = onLeaveVoice)
-                                .testTag("leave_voice_button")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp)
-                            ) {
-                                Icon(Icons.Filled.CallEnd, contentDescription = "Leave call", tint = RubyError, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Leave", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = RubyError)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         val activeVoiceError = micPermissionError ?: voiceError
         AnimatedVisibility(visible = !activeVoiceError.isNullOrBlank()) {
             Row(
@@ -1145,6 +880,148 @@ private fun GroupRoomDetailView(
                 }
             }
         }
+
+        if (isVoiceJoinedHere && !showCallChatMode) {
+            val hasCamPermission = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+            DiscordGroupCallStage(
+                groupName = group.name,
+                currentUserId = currentUserId,
+                participants = voiceParticipants,
+                isVoiceMuted = isVoiceMuted,
+                isVoiceCameraOn = isVoiceCameraOn,
+                hasCameraPermission = hasCamPermission,
+                isSpeakerOn = isSpeakerOn,
+                localSpeakingLevel = localSpeakingLevel,
+                useFrontCamera = useFrontCamera,
+                onFlipCamera = { useFrontCamera = !useFrontCamera },
+                onToggleMute = onToggleVoiceMute,
+                onToggleCamera = toggleCameraSafe,
+                onToggleSpeaker = onToggleVoiceSpeaker,
+                onOpenChat = { showCallChatMode = true },
+                onLeaveVoice = onLeaveVoice,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+        } else {
+            // Compact Pre-Join Stage Card OR Live Call Back-to-Grid Banner when peeking Chat
+            FrostedGlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                shape = RoundedCornerShape(16.dp),
+                borderBrush = if (isVoiceJoinedHere) LuxuryGradientBrush else Brush.linearGradient(
+                    listOf(GlassBorder, GlassBorder)
+                ),
+                contentPadding = PaddingValues(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = Icons.Filled.PhoneInTalk,
+                                contentDescription = null,
+                                tint = if (isVoiceJoinedHere) EmeraldSuccess else YoutubeRed,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = if (isVoiceJoinedHere) {
+                                        "Live Call • ${voiceParticipants.size.coerceAtLeast(1)} active"
+                                    } else {
+                                        "Live Group Call"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isVoiceJoinedHere) EmeraldSuccess else IvoryText
+                                )
+                                Text(
+                                    text = if (isVoiceJoinedHere) {
+                                        "Call running in background • Tap Return to Grid"
+                                    } else {
+                                        "Tap Join to enter live voice & video call"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MutedSilver,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (isVoiceJoinedHere) {
+                            Surface(
+                                color = EmeraldSuccess,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { showCallChatMode = false }
+                                    .testTag("return_to_call_grid_button")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                ) {
+                                    Text(
+                                        text = "Return to Call",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!isVoiceJoinedHere) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { ensureMicPermissionThen("join_voice", onJoinVoice) },
+                                colors = ButtonDefaults.buttonColors(containerColor = YoutubeRed, contentColor = Color.White),
+                                shape = RoundedCornerShape(18.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .testTag("join_voice_room_button")
+                            ) {
+                                Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Join Call", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                            }
+
+                            OutlinedButton(
+                                onClick = joinWithFace,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, GlassBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = ObsidianElevated,
+                                    contentColor = IvoryText
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .testTag("join_voice_with_face_button")
+                            ) {
+                                Icon(Icons.Outlined.Videocam, contentDescription = null, tint = YoutubeRed, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Join + Video", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                            }
+                        }
+                    }
+                }
+            }
 
         // Messages Stream
         Box(
@@ -1366,43 +1243,6 @@ private fun GroupRoomDetailView(
         }
     }
 }
-
-@Composable
-private fun StageControlChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    isActive: Boolean,
-    activeColor: Color,
-    inactiveColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val tint = if (isActive) activeColor else inactiveColor
-    Surface(
-        color = if (isActive) activeColor.copy(alpha = 0.14f) else ObsidianElevated,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(0.8.dp, if (isActive) activeColor.copy(alpha = 0.45f) else GlassBorder),
-        modifier = modifier
-            .height(36.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 6.dp)
-        ) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = tint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
 }
 
 @Composable

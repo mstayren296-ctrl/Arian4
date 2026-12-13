@@ -77,6 +77,7 @@ import com.example.data.FirebaseBootstrap
 import com.example.data.VesperRepository
 import com.example.data.VesperSettingsStore
 import com.example.data.friendlyNetworkMessage
+import com.example.ui.components.Age20PlusCertificationCheckbox
 import com.example.ui.components.ShimmeringLuxuryButton
 import com.example.ui.components.TermsAcceptanceCheckbox
 import com.example.ui.components.TermsAndGuidelinesDialog
@@ -110,6 +111,8 @@ fun AuthScreen(
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var ageYears by remember { mutableStateOf("") }
+    var agreedToAge20Plus by remember { mutableStateOf(false) }
     var agreedToTerms by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
 
@@ -120,6 +123,7 @@ fun AuthScreen(
         focusManager.clearFocus()
         errorMessage = null
         val cleanEmail = email.trim()
+        val parsedAge = ageYears.trim().toIntOrNull()
         when {
             cleanEmail.isBlank() || !cleanEmail.contains("@") -> {
                 errorMessage = "Enter a valid email address."
@@ -129,6 +133,12 @@ fun AuthScreen(
             }
             isSignUpMode && (fullName.isBlank() || username.isBlank()) -> {
                 errorMessage = "Channel Name and Username are required to create your channel."
+            }
+            isSignUpMode && (parsedAge == null || parsedAge < 20) -> {
+                errorMessage = "Access restricted: You must be at least 20 years old to register. Users under 20 are strictly prohibited."
+            }
+            isSignUpMode && !agreedToAge20Plus -> {
+                errorMessage = "Please tick the 20+ age legal certification & platform liability waiver to register."
             }
             isSignUpMode && !agreedToTerms -> {
                 errorMessage = "Please agree to the Terms of Service & Community Guidelines before signing up."
@@ -318,6 +328,22 @@ fun AuthScreen(
                                 ),
                                 modifier = Modifier.testTag("auth_username_input")
                             )
+                            VesperTextField(
+                                value = ageYears,
+                                onValueChange = { raw ->
+                                    ageYears = raw.filter { it.isDigit() }.take(3)
+                                },
+                                label = "Your Age (Must be 20+)",
+                                placeholder = "e.g. 21",
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                                ),
+                                modifier = Modifier.testTag("auth_age_input")
+                            )
                         }
                     }
 
@@ -405,15 +431,25 @@ fun AuthScreen(
                         enter = fadeIn(tween(200)) + expandVertically(tween(220)),
                         exit = fadeOut(tween(140)) + shrinkVertically(tween(180))
                     ) {
-                        TermsAcceptanceCheckbox(
-                            checked = agreedToTerms,
-                            onCheckedChange = {
-                                agreedToTerms = it
-                                if (it) errorMessage = null
-                            },
-                            onReadTermsClick = { showTermsDialog = true },
-                            testTag = "auth_terms_checkbox"
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Age20PlusCertificationCheckbox(
+                                checked = agreedToAge20Plus,
+                                onCheckedChange = {
+                                    agreedToAge20Plus = it
+                                    if (it) errorMessage = null
+                                },
+                                testTag = "auth_age_checkbox"
+                            )
+                            TermsAcceptanceCheckbox(
+                                checked = agreedToTerms,
+                                onCheckedChange = {
+                                    agreedToTerms = it
+                                    if (it) errorMessage = null
+                                },
+                                onReadTermsClick = { showTermsDialog = true },
+                                testTag = "auth_terms_checkbox"
+                            )
+                        }
                     }
 
                     AnimatedVisibility(

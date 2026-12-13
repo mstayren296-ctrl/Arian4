@@ -52,8 +52,9 @@ data class TelegramChannelPost(
 
 object TelegramChannelWebScraper {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
         .build()
 
     suspend fun fetchChannelPosts(channelUsername: String = "scoalmediya"): Result<List<TelegramChannelPost>> = withContext(Dispatchers.IO) {

@@ -11,6 +11,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -291,8 +293,9 @@ fun ShimmeringLuxuryButton(
         enabled = enabled && !isLoading,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(19.dp),
+        border = BorderStroke(1.dp, if (enabled) Color.White.copy(alpha = 0.22f) else GlassBorderSubtle),
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (enabled) YoutubeRed else ObsidianElevated,
+            containerColor = if (enabled) Color(0xFF0C0C0F) else ObsidianElevated,
             disabledContainerColor = ObsidianElevated.copy(alpha = 0.7f),
             contentColor = Color.White,
             disabledContentColor = MutedSilver
@@ -416,6 +419,28 @@ fun AnimatedVoiceOrb(
             fallbackName = fallbackName,
             size = size,
             hasActiveStoryRing = !isMuted && animatedLevel > 0.08f
+        )
+    }
+}
+
+@Composable
+fun OfficialVerifiedBadge(
+    size: Dp = 16.dp,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color(0xFF1D9BF0))
+            .testTag("official_verified_badge"),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Check,
+            contentDescription = "Official verified account",
+            tint = Color.White,
+            modifier = Modifier.size(size * 0.66f)
         )
     }
 }

@@ -104,13 +104,14 @@ class VideoCompressionEngine(context: Context) {
         val safeW = width.coerceAtLeast(1)
         val safeH = height.coerceAtLeast(1)
         val isPortrait = safeH > safeW
-        val ratio = if (isPortrait) 9f / 16f else 16f / 9f
+        val isShortDuration = durationMs in 1L..60_000L
+        val ratio = if (isPortrait && isShortDuration) 9f / 16f else 16f / 9f
         VideoInspectResult(
             durationMs = durationMs,
             width = safeW,
             height = safeH,
             aspectRatio = ratio,
-            isPortraitShort = isPortrait,
+            isPortraitShort = isPortrait && isShortDuration,
             frameFiles = frames
         )
     }

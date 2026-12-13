@@ -26,36 +26,46 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MovieFilter
 import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,9 +86,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
@@ -88,10 +102,15 @@ import com.example.data.formatYouTubeCount
 import com.example.data.rememberResolvedMediaModel
 import com.example.ui.components.FloatingHeartBurst
 import com.example.ui.components.LuxuryEmptyStateCard
+import com.example.ui.components.OfficialVerifiedBadge
 import com.example.ui.components.ShortsSkeletonPlaceholder
 import com.example.ui.components.VesperAvatar
 import com.example.ui.components.VesperVideoPlayer
+import com.example.ui.components.formatRelativeAge
+import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.IvoryText
+import com.example.ui.theme.MutedSilver
+import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.RubyError
 import com.example.ui.theme.YoutubeRed
@@ -105,6 +124,7 @@ fun ReelsScreen(
     targetShortPostId: String? = null,
     onTargetShortConsumed: () -> Unit = {},
     followingUserIds: Set<String> = emptySet(),
+    verifiedUserIds: Set<String> = emptySet(),
     isMuted: Boolean,
     onToggleMute: () -> Unit,
     onLoadMorePosts: () -> Unit,
@@ -121,6 +141,9 @@ fun ReelsScreen(
     onDeleteAllMyPosts: () -> Unit = {},
     onReportReel: (PostItem) -> Unit = {},
     onBlockUser: (PostItem) -> Unit = {},
+    onOpenSound: (PostItem) -> Unit = {},
+    onUseSound: (PostItem) -> Unit = {},
+    onToggleVisibility: ((PostItem) -> Unit)? = null,
     onOpenUploadReel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -191,6 +214,7 @@ fun ReelsScreen(
                             reel = reel,
                             currentUserId = currentUserId,
                             followingUserIds = followingUserIds,
+                            isAuthorVerified = verifiedUserIds.contains(reel.resolvedAuthorId),
                             onToggleFollow = onToggleFollow,
                             onOpenCreatorChannel = { onOpenCreatorChannel(reel) },
                             onOpenSearch = onOpenSearch,
@@ -206,7 +230,10 @@ fun ReelsScreen(
                             onDelete = { onDeleteReel(reel) },
                             onDeleteAllMyPosts = onDeleteAllMyPosts,
                             onReport = { onReportReel(reel) },
-                            onBlockUser = { onBlockUser(reel) }
+                            onBlockUser = { onBlockUser(reel) },
+                            onOpenSound = { onOpenSound(reel) },
+                            onUseSound = { onUseSound(reel) },
+                            onToggleVisibility = onToggleVisibility?.let { cb -> { cb(reel) } }
                         )
                     }
                 }
@@ -215,11 +242,13 @@ fun ReelsScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReelPageItem(
     reel: PostItem,
     currentUserId: String,
     followingUserIds: Set<String>,
+    isAuthorVerified: Boolean = false,
     onToggleFollow: (String) -> Unit,
     onOpenCreatorChannel: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -235,7 +264,10 @@ private fun ReelPageItem(
     onDelete: () -> Unit,
     onDeleteAllMyPosts: () -> Unit,
     onReport: () -> Unit,
-    onBlockUser: () -> Unit
+    onBlockUser: () -> Unit,
+    onOpenSound: () -> Unit,
+    onUseSound: () -> Unit,
+    onToggleVisibility: (() -> Unit)?
 ) {
     val context = LocalContext.current
     val isLiked = reel.likedBy.contains(currentUserId)
@@ -246,6 +278,7 @@ private fun ReelPageItem(
     val thumbRef = reel.resolvedThumbRef
     var burstTrigger by remember { mutableIntStateOf(0) }
     var topMenuExpanded by remember { mutableStateOf(false) }
+    var showDescriptionSheet by remember(reel.resolvedPostId) { mutableStateOf(false) }
     var isSavedLocally by rememberSaveable(reel.resolvedPostId) { mutableStateOf(false) }
     var lastLikeTapMs by remember(reel.resolvedPostId) { mutableLongStateOf(0L) }
 
@@ -429,12 +462,29 @@ private fun ReelPageItem(
                         }
                     )
                     DropdownMenuItem(
+                        text = { Text("Description", color = IvoryText) },
+                        leadingIcon = { Icon(Icons.Outlined.Description, contentDescription = null, tint = IvoryText) },
+                        onClick = {
+                            topMenuExpanded = false
+                            showDescriptionSheet = true
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text("View Channel", color = IvoryText) },
                         leadingIcon = { Icon(Icons.Outlined.PersonOutline, contentDescription = null, tint = IvoryText) },
                         onClick = {
                             topMenuExpanded = false
                             onOpenCreatorChannel()
                         }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Use this sound", color = IvoryText) },
+                        leadingIcon = { Icon(Icons.Filled.MusicNote, contentDescription = null, tint = IvoryText) },
+                        onClick = {
+                            topMenuExpanded = false
+                            onUseSound()
+                        },
+                        modifier = Modifier.testTag("reel_use_sound_menu_${reel.resolvedPostId}")
                     )
                     if (!isOwner) {
                         DropdownMenuItem(
@@ -459,6 +509,24 @@ private fun ReelPageItem(
                         }
                     }
                     if (isOwner) {
+                        if (onToggleVisibility != null) {
+                            val isPrivate = reel.visibility.equals("Private", ignoreCase = true)
+                            DropdownMenuItem(
+                                text = { Text(if (isPrivate) "Make Public" else "Make Private", color = IvoryText) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isPrivate) Icons.Outlined.Public else Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                        tint = IvoryText
+                                    )
+                                },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    onToggleVisibility()
+                                },
+                                modifier = Modifier.testTag("reel_toggle_visibility_${reel.resolvedPostId}")
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Delete Short", color = RubyError) },
                             leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
@@ -531,9 +599,9 @@ private fun ReelPageItem(
                     .testTag("reel_like_button_${reel.resolvedPostId}")
             ) {
                 Icon(
-                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                     contentDescription = "Like Short",
-                    tint = if (isLiked) YoutubeRed else Color.White,
+                    tint = if (isLiked) Color.White else Color.White,
                     modifier = Modifier
                         .size(27.dp)
                         .scale(likeScale)
@@ -704,6 +772,10 @@ private fun ReelPageItem(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
+                if (isAuthorVerified) {
+                    Spacer(Modifier.width(5.dp))
+                    OfficialVerifiedBadge(size = 15.dp)
+                }
                 if (!isOwner && reel.resolvedAuthorId.isNotBlank()) {
                     Spacer(Modifier.width(10.dp))
                     val isFollowing = followingUserIds.contains(reel.resolvedAuthorId)
@@ -731,14 +803,27 @@ private fun ReelPageItem(
             }
 
             val displayTitle = reel.resolvedTitle.ifBlank { reel.caption }
-            if (displayTitle.isNotBlank()) {
+            val hasFullCaption = reel.caption.isNotBlank() && !reel.caption.equals(displayTitle, ignoreCase = true)
+            if (displayTitle.isNotBlank() || reel.caption.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = displayTitle,
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = Color.White)) {
+                            append(displayTitle.ifBlank { reel.caption }.take(90))
+                        }
+                        if (hasFullCaption || displayTitle.length > 55) {
+                            withStyle(SpanStyle(color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Bold)) {
+                                append("  ...more")
+                            }
+                        }
+                    },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { showDescriptionSheet = true }
+                        .testTag("reel_description_trigger_${reel.resolvedPostId}")
                 )
             }
 
@@ -747,6 +832,30 @@ private fun ReelPageItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (reel.visibility.equals("Private", ignoreCase = true)) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = "Private Short",
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Private",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
                 if (mediaType != "video") {
                     Surface(
                         color = Color.White.copy(alpha = 0.18f),
@@ -772,9 +881,12 @@ private fun ReelPageItem(
                     }
                 }
                 Surface(
-                    color = Color.White.copy(alpha = 0.16f),
+                    color = Color.White.copy(alpha = 0.18f),
                     shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.clickable(onClick = onOpenCreatorChannel)
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onOpenSound)
+                        .testTag("reel_sound_pill_${reel.resolvedPostId}")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -782,18 +894,213 @@ private fun ReelPageItem(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.MusicNote,
-                            contentDescription = null,
+                            contentDescription = "Open sound page",
                             tint = Color.White,
                             modifier = Modifier.size(13.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "${reel.category.ifBlank { "Original" }} · @${reel.username.ifBlank { "creator" }}",
+                            text = reel.resolvedSoundTitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDescriptionSheet) {
+        val ageLabel = formatRelativeAge((reel.createdAt ?: reel.timestamp)?.toDate()?.time)
+        val fullDescription = buildString {
+            val t = reel.resolvedTitle.trim()
+            val c = reel.caption.trim()
+            if (c.isNotBlank()) append(c)
+            else if (t.isNotBlank()) append(t)
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showDescriptionSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = ObsidianSurface,
+            contentColor = IvoryText
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 18.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Description",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = IvoryText
+                    )
+                    IconButton(
+                        onClick = { showDescriptionSheet = false },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close description",
+                            tint = IvoryText
+                        )
+                    }
+                }
+                HorizontalDivider(color = GlassBorderSubtle, thickness = 0.7.dp)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    if (reel.resolvedTitle.isNotBlank()) {
+                        Text(
+                            text = reel.resolvedTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = IvoryText
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                showDescriptionSheet = false
+                                onOpenCreatorChannel()
+                            }
+                            .padding(vertical = 4.dp)
+                    ) {
+                        VesperAvatar(
+                            avatarUrl = reel.userAvatarUrl,
+                            fallbackName = reel.username.ifBlank { reel.userFullName },
+                            size = 28.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "@${reel.username.ifBlank { reel.userFullName }}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = IvoryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isAuthorVerified) {
+                            Spacer(Modifier.width(5.dp))
+                            OfficialVerifiedBadge(size = 14.dp)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = formatYouTubeCount(reel.likesCount),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = IvoryText
+                            )
+                            Text(
+                                text = "Likes",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSilver
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = formatYouTubeCount(reel.viewsCount),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = IvoryText
+                            )
+                            Text(
+                                text = "Views",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSilver
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = ageLabel,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = IvoryText
+                            )
+                            Text(
+                                text = "Published",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSilver
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = ObsidianElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = fullDescription.ifBlank { "No additional description provided." },
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                                color = if (fullDescription.isNotBlank()) IvoryText else MutedSilver
+                            )
+                            if (reel.category.isNotBlank()) {
+                                Text(
+                                    text = "Category: ${reel.category}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MutedSilver
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = ObsidianElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                showDescriptionSheet = false
+                                onOpenSound()
+                            }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MusicNote,
+                                contentDescription = "Sound",
+                                tint = IvoryText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = reel.resolvedSoundTitle,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = IvoryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

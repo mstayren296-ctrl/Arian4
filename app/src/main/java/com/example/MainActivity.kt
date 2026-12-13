@@ -115,6 +115,7 @@ import coil.compose.AsyncImage
 import com.example.audio.GroupVoiceEngine
 import com.example.data.FirebaseBootstrap
 import com.example.data.PostItem
+import com.example.data.SoundSpec
 import com.example.data.TelegramMediaCache
 import com.example.data.TelegramStorageService
 import com.example.data.UiState
@@ -145,6 +146,7 @@ import com.example.ui.profile.ProfileScreen
 import com.example.ui.reels.ReelsScreen
 import com.example.ui.search.CreatorChannelDialog
 import com.example.ui.search.SearchScreen
+import com.example.ui.sound.SoundDetailScreen
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.IvoryText
@@ -293,6 +295,7 @@ private fun VesperAuthenticatedShell(
     val isLoadingMorePosts by viewModel.isLoadingMorePosts.collectAsStateWithLifecycle()
     val hasMorePosts by viewModel.hasMorePosts.collectAsStateWithLifecycle()
     val followingUserIds by viewModel.followingUserIds.collectAsStateWithLifecycle()
+    val verifiedUserIds by viewModel.verifiedUserIds.collectAsStateWithLifecycle()
     val userPostsState by viewModel.userPostsState.collectAsStateWithLifecycle()
     val reelsState by viewModel.reelsState.collectAsStateWithLifecycle()
     val targetShortPostId by viewModel.targetShortPostId.collectAsStateWithLifecycle()
@@ -309,6 +312,8 @@ private fun VesperAuthenticatedShell(
     val selectedCreatorPostsState by viewModel.selectedCreatorPostsState.collectAsStateWithLifecycle()
     val isOfflineMode by viewModel.isOfflineMode.collectAsStateWithLifecycle()
     val blockedUserIds by viewModel.blockedUserIds.collectAsStateWithLifecycle()
+    val activeSoundSpec by viewModel.activeSoundSpec.collectAsStateWithLifecycle()
+    val savedSoundIds by viewModel.savedSoundIds.collectAsStateWithLifecycle()
 
     val uploadStatus by viewModel.uploadStatus.collectAsStateWithLifecycle()
     val isMuted by viewModel.isMuted.collectAsStateWithLifecycle()
@@ -329,6 +334,7 @@ private fun VesperAuthenticatedShell(
 
     var showUploadStudio by remember { mutableStateOf(false) }
     var uploadInitialType by remember { mutableStateOf(UploadTargetType.LONG_VIDEO) }
+    var uploadInitialSoundSpec by remember { mutableStateOf<SoundSpec?>(null) }
     var showPermissionsSheet by remember { mutableStateOf(false) }
     var showSearchScreen by remember { mutableStateOf(false) }
     var showNotificationsSheet by remember { mutableStateOf(false) }
@@ -373,12 +379,32 @@ private fun VesperAuthenticatedShell(
         }
     }
 
-    val openUpload: (UploadTargetType) -> Unit = { type ->
+    val openUpload: (UploadTargetType, SoundSpec?) -> Unit = { type, soundSpec ->
         ActivePlayerCoordinator.stopAllExcept()
         viewModel.setWatchPlayerPaused(true)
         viewModel.resetUploadStatus()
         uploadInitialType = type
+        uploadInitialSoundSpec = soundSpec
         showUploadStudio = true
+    }
+
+    val togglePostVisibility: (PostItem) -> Unit = { post ->
+        val next = if (post.visibility.equals("Private", ignoreCase = true)) "Public" else "Private"
+        viewModel.updatePostVisibility(post.resolvedPostId, next)
+    }
+
+    val launchSoundRemix: (PostItem) -> Unit = { post ->
+        val spec = SoundSpec(
+            soundId = post.resolvedSoundId,
+            soundTitle = post.resolvedSoundTitle,
+            authorId = post.resolvedSoundAuthorId,
+            authorUsername = post.resolvedSoundAuthorUsername,
+            sourceMediaRef = post.resolvedSoundSourceRef.ifBlank { post.resolvedMediaRef },
+            thumbRef = post.resolvedSoundThumbRef
+        )
+        viewModel.closeSoundPage()
+        viewModel.closeWatchPost()
+        openUpload(UploadTargetType.SHORT_VIDEO, spec)
     }
 
     val navigateToTab: (String) -> Unit = { route ->
@@ -456,7 +482,8 @@ private fun VesperAuthenticatedShell(
         val isReelsRoute = currentRoute == ROUTE_REELS
 
         BackHandler(
-            enabled = activeWatchPost != null ||
+            enabled = activeSoundSpec != null ||
+                activeWatchPost != null ||
                 selectedCreatorChannel != null ||
                 showSearchScreen ||
                 showNotificationsSheet ||
@@ -466,6 +493,7 @@ private fun VesperAuthenticatedShell(
                 currentRoute != ROUTE_FEED
         ) {
             when {
+                activeSoundSpec != null -> viewModel.closeSoundPage()
                 activeWatchPost != null -> viewModel.minimizeWatchPost()
                 selectedCreatorChannel != null -> viewModel.closeCreatorChannel()
                 showSearchScreen -> showSearchScreen = false
@@ -474,6 +502,7 @@ private fun VesperAuthenticatedShell(
                 showUploadStudio -> {
                     ActivePlayerCoordinator.stopAllExcept()
                     showUploadStudio = false
+                    uploadInitialSoundSpec = null
                 }
                 showPermissionsSheet -> showPermissionsSheet = false
                 currentRoute != ROUTE_FEED -> {
@@ -518,6 +547,7 @@ private fun VesperAuthenticatedShell(
                                 isPlayingLive = !isWatchPlayerPaused &&
                                     !isReelsRoute &&
                                     !showUploadStudio &&
+                                    activeSoundSpec == null &&
                                     selectedCreatorChannel == null &&
                                     !showSearchScreen,
                                 isPaused = isWatchPlayerPaused,
@@ -540,7 +570,7 @@ private fun VesperAuthenticatedShell(
                                 } else {
                                     UploadTargetType.LONG_VIDEO
                                 }
-                                openUpload(defaultTarget)
+                                openUpload(defaultTarget, null)
                             }
                         )
                     }
@@ -556,7 +586,7 @@ private fun VesperAuthenticatedShell(
                     VesperNavigationRail(
                         currentRoute = currentRoute,
                         onNavigate = navigateToTab,
-                        onUploadClick = { openUpload(UploadTargetType.LONG_VIDEO) }
+                        onUploadClick = { openUpload(UploadTargetType.LONG_VIDEO, null) }
                     )
                 }
 
@@ -717,6 +747,7 @@ private fun VesperAuthenticatedShell(
                                 isLoadingMorePosts = isLoadingMorePosts,
                                 hasMorePosts = hasMorePosts,
                                 followingUserIds = followingUserIds,
+                                verifiedUserIds = verifiedUserIds,
                                 isMuted = isMuted,
                                 onToggleMute = viewModel::toggleGlobalMute,
                                 onLoadMorePosts = viewModel::loadMorePosts,
@@ -724,7 +755,7 @@ private fun VesperAuthenticatedShell(
                                 onPrebufferAround = viewModel::prebufferUpcomingVideos,
                                 onViewQualified30s = viewModel::recordQualifiedView,
                                 onToggleFollow = viewModel::toggleFollowUser,
-                                onOpenUploadForPost = { openUpload(UploadTargetType.LONG_VIDEO) },
+                                onOpenUploadForPost = { openUpload(UploadTargetType.LONG_VIDEO, null) },
                                 onOpenWatchPost = { post ->
                                     if (post.isShortVideo) openShortDirect(post)
                                     else viewModel.openWatchPost(post)
@@ -739,11 +770,13 @@ private fun VesperAuthenticatedShell(
                                     )
                                 },
                                 onLikePost = viewModel::toggleLike,
+                                onDislikePost = viewModel::toggleDislike,
                                 onOpenComments = { post -> viewModel.openCommentsForPost(post.resolvedPostId) },
                                 onDeletePost = { post -> viewModel.deletePost(post.resolvedPostId) },
                                 onDeleteAllMyPosts = { showDeleteAllMyPostsConfirm = true },
                                 onReportPost = openReportForPost,
-                                onBlockUser = openBlockForPost
+                                onBlockUser = openBlockForPost,
+                                onToggleVisibility = togglePostVisibility
                             )
                         }
                         composable(ROUTE_REELS) {
@@ -752,6 +785,7 @@ private fun VesperAuthenticatedShell(
                                 currentUserId = viewModel.currentUserId,
                                 isScreenActive = currentRoute == ROUTE_REELS &&
                                     activeWatchPost == null &&
+                                    activeSoundSpec == null &&
                                     !showUploadStudio &&
                                     !showSearchScreen &&
                                     !showNotificationsSheet &&
@@ -760,6 +794,7 @@ private fun VesperAuthenticatedShell(
                                 targetShortPostId = targetShortPostId,
                                 onTargetShortConsumed = viewModel::clearTargetShortPost,
                                 followingUserIds = followingUserIds,
+                                verifiedUserIds = verifiedUserIds,
                                 isMuted = isMuted,
                                 onToggleMute = viewModel::toggleGlobalMute,
                                 onLoadMorePosts = viewModel::loadMorePosts,
@@ -783,7 +818,10 @@ private fun VesperAuthenticatedShell(
                                 onDeleteAllMyPosts = { showDeleteAllMyPostsConfirm = true },
                                 onReportReel = openReportForPost,
                                 onBlockUser = openBlockForPost,
-                                onOpenUploadReel = { openUpload(UploadTargetType.SHORT_VIDEO) }
+                                onOpenSound = viewModel::openSoundPage,
+                                onUseSound = launchSoundRemix,
+                                onToggleVisibility = togglePostVisibility,
+                                onOpenUploadReel = { openUpload(UploadTargetType.SHORT_VIDEO, null) }
                             )
                         }
                         composable(ROUTE_LOUNGE) {
@@ -848,7 +886,7 @@ private fun VesperAuthenticatedShell(
                                 onOpenCreator = viewModel::openCreatorChannel,
                                 onRefreshProfile = viewModel::refreshProfileAndChannel,
                                 onOpenPermissions = { showPermissionsSheet = true },
-                                onOpenUpload = { openUpload(UploadTargetType.LONG_VIDEO) },
+                                onOpenUpload = { openUpload(UploadTargetType.LONG_VIDEO, null) },
                                 onOpenWatchPost = { post ->
                                     if (post.isShortVideo) openShortDirect(post)
                                     else viewModel.openWatchPost(post)
@@ -859,6 +897,7 @@ private fun VesperAuthenticatedShell(
                                 onOpenComments = { post -> viewModel.openCommentsForPost(post.resolvedPostId) },
                                 onDeletePost = viewModel::deletePost,
                                 onDeleteAllMyPosts = { showDeleteAllMyPostsConfirm = true },
+                                onToggleVisibility = togglePostVisibility,
                                 blockedUserIds = blockedUserIds,
                                 onUnblockUser = viewModel::unblockUser,
                                 onWipeAllUsersVideos = viewModel::wipeAllUsersVideosAndData,
@@ -887,6 +926,7 @@ private fun VesperAuthenticatedShell(
                 commentsState = commentsState,
                 currentUserId = viewModel.currentUserId,
                 followingUserIds = followingUserIds,
+                verifiedUserIds = verifiedUserIds,
                 isMuted = isMuted,
                 onToggleMute = viewModel::toggleGlobalMute,
                 externalPaused = isWatchPlayerPaused,
@@ -920,8 +960,38 @@ private fun VesperAuthenticatedShell(
                 onDeleteAllMyPosts = { showDeleteAllMyPostsConfirm = true },
                 onReportPost = openReportForPost,
                 onBlockUser = openBlockForPost,
+                onUseSound = launchSoundRemix,
+                onToggleVisibility = togglePostVisibility,
                 onMinimize = viewModel::minimizeWatchPost,
                 onClose = viewModel::closeWatchPost
+            )
+        }
+
+        // Fullscreen YouTube Shorts Sound Pivot Screen ('Use this sound')
+        val soundSpec = activeSoundSpec
+        if (soundSpec != null) {
+            val allLoadedPosts = (postsState as? UiState.Success)?.data.orEmpty()
+            val myOwnPosts = (userPostsState as? UiState.Success)?.data.orEmpty()
+            val combinedSoundPosts = remember(allLoadedPosts, myOwnPosts, viewModel.currentUserId) {
+                (allLoadedPosts + myOwnPosts)
+                    .distinctBy { it.resolvedPostId }
+                    .filter { it.isVisibleTo(viewModel.currentUserId) }
+            }
+            SoundDetailScreen(
+                soundSpec = soundSpec,
+                allPosts = combinedSoundPosts,
+                isSaved = savedSoundIds.contains(soundSpec.soundId),
+                onToggleSave = { viewModel.toggleSaveSound(soundSpec.soundId) },
+                onUseThisSound = { spec ->
+                    viewModel.closeSoundPage()
+                    openUpload(UploadTargetType.SHORT_VIDEO, spec)
+                },
+                onOpenPost = { post ->
+                    viewModel.closeSoundPage()
+                    if (post.isShortVideo) openShortDirect(post)
+                    else viewModel.openWatchPost(post)
+                },
+                onBack = viewModel::closeSoundPage
             )
         }
 
@@ -1004,6 +1074,7 @@ private fun VesperAuthenticatedShell(
                         )
                     }
                 },
+                onOpenSearch = { showSearchScreen = true },
                 onDismiss = viewModel::closeCreatorChannel
             )
         }
@@ -1068,15 +1139,18 @@ private fun VesperAuthenticatedShell(
             )
         }
 
-        // Upload Studio Modal ('+' button)
+        // Upload Studio Modal ('+' button -> Instant 3-Step Camera -> Editor -> Add Details)
         if (showUploadStudio) {
             UploadStudioModal(
                 initialTargetType = uploadInitialType,
                 uploadStatus = uploadStatus,
+                userProfile = userProfile,
+                initialSoundSpec = uploadInitialSoundSpec,
                 onInspectVideo = viewModel::inspectSelectedVideo,
                 onDismiss = {
                     ActivePlayerCoordinator.stopAllExcept()
                     showUploadStudio = false
+                    uploadInitialSoundSpec = null
                 },
                 onResetStatus = viewModel::resetUploadStatus,
                 onPublish = viewModel::uploadAndPublish
@@ -1155,15 +1229,16 @@ private fun YouTubeTopAppBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .padding(horizontal = 14.dp),
+                    .height(56.dp)
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                VesperBrandLogoMark(modifier = Modifier.size(28.dp))
-                Spacer(Modifier.width(8.dp))
+                VesperBrandLogoMark(modifier = Modifier.size(30.dp))
+                Spacer(Modifier.width(9.dp))
                 Text(
                     text = "Vesper",
                     style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.5).sp
                     ),
@@ -1174,7 +1249,7 @@ private fun YouTubeTopAppBar(
                 IconButton(
                     onClick = onNotificationsClick,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(44.dp)
                         .testTag("top_notifications_button")
                 ) {
                     Box(contentAlignment = Alignment.TopEnd) {
@@ -1182,7 +1257,7 @@ private fun YouTubeTopAppBar(
                             imageVector = Icons.Outlined.Notifications,
                             contentDescription = "Notifications",
                             tint = IvoryText,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                         if (notificationCount > 0) {
                             Box(
@@ -1198,14 +1273,14 @@ private fun YouTubeTopAppBar(
                 IconButton(
                     onClick = onSearchClick,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(44.dp)
                         .testTag("top_search_button")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Search,
                         contentDescription = "Search videos or creators",
                         tint = IvoryText,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
@@ -1552,8 +1627,8 @@ private fun VesperCompactBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
-                    .padding(horizontal = 4.dp),
+                    .height(60.dp)
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomBarTab(
@@ -1579,9 +1654,9 @@ private fun VesperCompactBottomBar(
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 6.dp)
-                        .size(width = 40.dp, height = 30.dp)
+                        .size(width = 46.dp, height = 34.dp)
                         .scale(plusScale)
-                        .clip(RoundedCornerShape(15.dp))
+                        .clip(RoundedCornerShape(17.dp))
                         .background(plusBg)
                         .clickable(
                             interactionSource = plusInteraction,
@@ -1595,7 +1670,7 @@ private fun VesperCompactBottomBar(
                         imageVector = Icons.Filled.Add,
                         contentDescription = "Open upload studio",
                         tint = plusTint,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 

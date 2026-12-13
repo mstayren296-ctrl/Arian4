@@ -35,8 +35,10 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,7 +85,9 @@ import com.example.ui.components.FeedSkeletonList
 import com.example.ui.components.FloatingHeartBurst
 import com.example.ui.components.FrostedGlassCard
 import com.example.ui.components.LuxuryEmptyStateCard
+import com.example.ui.components.OfficialVerifiedBadge
 import com.example.ui.components.VesperAvatar
+import com.example.ui.components.YouTubeCommunityPostCard
 import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSilver
@@ -107,6 +111,7 @@ fun FeedScreen(
     isLoadingMorePosts: Boolean,
     hasMorePosts: Boolean,
     followingUserIds: Set<String> = emptySet(),
+    verifiedUserIds: Set<String> = emptySet(),
     isMuted: Boolean,
     onToggleMute: () -> Unit,
     onLoadMorePosts: () -> Unit,
@@ -119,11 +124,13 @@ fun FeedScreen(
     onOpenShort: (PostItem) -> Unit = onOpenWatchPost,
     onOpenCreatorChannel: (PostItem) -> Unit,
     onLikePost: (PostItem, Boolean?) -> Unit,
+    onDislikePost: (PostItem) -> Unit = {},
     onOpenComments: (PostItem) -> Unit,
     onDeletePost: (PostItem) -> Unit,
     onDeleteAllMyPosts: () -> Unit = {},
     onReportPost: (PostItem) -> Unit = {},
     onBlockUser: (PostItem) -> Unit = {},
+    onToggleVisibility: ((PostItem) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -135,9 +142,9 @@ fun FeedScreen(
         loadedPosts.filter { it.isVisibleTo(currentUserId) }
     }
 
-    // Strict Separation: Regular 16:9 Videos ONLY in Home Feed (Banners/Photos belong strictly on Channel Posts).
+    // Home Feed shows 16:9 Videos and Community Photo Posts (just like YouTube Home Feed).
     val longFormVideos = remember(visiblePosts, selectedFilter) {
-        val base = visiblePosts.filter { it.isLongVideo }
+        val base = visiblePosts.filter { it.isLongVideo || it.isPhotoPost }
         if (selectedFilter == "All") {
             base
         } else {
@@ -186,6 +193,15 @@ fun FeedScreen(
                 onLoadMorePosts()
             }
         }
+    }
+
+    // Snap back to top when pull-to-refresh finishes so rotated feed shows immediately
+    var wasRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(isRefreshing) {
+        if (wasRefreshing && !isRefreshing && pagedVideos.isNotEmpty()) {
+            runCatching { listState.scrollToItem(0) }
+        }
+        wasRefreshing = isRefreshing
     }
 
     PullToRefreshBox(
@@ -302,26 +318,48 @@ fun FeedScreen(
                         itemsIndexed(
                             items = pagedVideos,
                             key = { _, post -> post.resolvedPostId.ifBlank { post.resolvedMediaRef } },
-                            contentType = { _, _ -> "video_card" }
+                            contentType = { _, post -> if (post.isPhotoPost) "photo_card" else "video_card" }
                         ) { index, post ->
-                            YouTubeFeedVideoCard(
-                                post = post,
-                                currentUserId = currentUserId,
-                                followingUserIds = followingUserIds,
-                                onToggleFollow = onToggleFollow,
-                                onOpenWatch = { onOpenWatchPost(post) },
-                                onOpenChannel = { onOpenCreatorChannel(post) },
-                                onDoubleTapLike = { onLikePost(post, true) },
-                                onToggleLike = { onLikePost(post, null) },
-                                onOpenComments = { onOpenComments(post) },
-                                onDelete = { onDeletePost(post) },
-                                onDeleteAllMyPosts = onDeleteAllMyPosts,
-                                onReport = { onReportPost(post) },
-                                onBlockUser = { onBlockUser(post) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("feed_post_card_$index")
-                            )
+                            if (post.isPhotoPost) {
+                                YouTubeCommunityPostCard(
+                                    post = post,
+                                    currentUserId = currentUserId,
+                                    isAuthorVerified = verifiedUserIds.contains(post.resolvedAuthorId),
+                                    onLikePost = { onLikePost(post, null) },
+                                    onDislikePost = { onDislikePost(post) },
+                                    onOpenComments = { onOpenComments(post) },
+                                    onOpenChannel = { onOpenCreatorChannel(post) },
+                                    onDeletePost = if (post.resolvedAuthorId == currentUserId) ({ onDeletePost(post) }) else null,
+                                    onDeleteAllMyPosts = if (post.resolvedAuthorId == currentUserId) onDeleteAllMyPosts else null,
+                                    onReportPost = if (post.resolvedAuthorId != currentUserId) ({ onReportPost(post) }) else null,
+                                    onBlockUser = if (post.resolvedAuthorId != currentUserId) ({ onBlockUser(post) }) else null,
+                                    onToggleVisibility = if (post.resolvedAuthorId == currentUserId) onToggleVisibility?.let { cb -> { cb(post) } } else null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("feed_post_card_$index")
+                                )
+                            } else {
+                                YouTubeFeedVideoCard(
+                                    post = post,
+                                    currentUserId = currentUserId,
+                                    followingUserIds = followingUserIds,
+                                    isAuthorVerified = verifiedUserIds.contains(post.resolvedAuthorId),
+                                    onToggleFollow = onToggleFollow,
+                                    onOpenWatch = { onOpenWatchPost(post) },
+                                    onOpenChannel = { onOpenCreatorChannel(post) },
+                                    onDoubleTapLike = { onLikePost(post, true) },
+                                    onToggleLike = { onLikePost(post, null) },
+                                    onOpenComments = { onOpenComments(post) },
+                                    onDelete = { onDeletePost(post) },
+                                    onDeleteAllMyPosts = onDeleteAllMyPosts,
+                                    onReport = { onReportPost(post) },
+                                    onBlockUser = { onBlockUser(post) },
+                                    onToggleVisibility = onToggleVisibility?.let { cb -> { cb(post) } },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("feed_post_card_$index")
+                                )
+                            }
                             HorizontalDivider(
                                 color = GlassBorderSubtle,
                                 thickness = 0.6.dp
@@ -356,6 +394,7 @@ private fun YouTubeFeedVideoCard(
     post: PostItem,
     currentUserId: String,
     followingUserIds: Set<String>,
+    isAuthorVerified: Boolean = false,
     onToggleFollow: (String) -> Unit,
     onOpenWatch: () -> Unit,
     onOpenChannel: () -> Unit,
@@ -366,6 +405,7 @@ private fun YouTubeFeedVideoCard(
     onDeleteAllMyPosts: () -> Unit,
     onReport: () -> Unit,
     onBlockUser: () -> Unit,
+    onToggleVisibility: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -444,6 +484,34 @@ private fun YouTubeFeedVideoCard(
                 }
             }
 
+            if (post.visibility.equals("Private", ignoreCase = true)) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = "Private video",
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Private",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+
             if (post.durationSec > 0) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.84f),
@@ -495,14 +563,30 @@ private fun YouTubeFeedVideoCard(
                 val ageLabel = formatRelativeAge((post.createdAt ?: post.timestamp)?.toDate()?.time)
                 val metricPart = "${formatYouTubeCount(post.viewsCount)} views"
                 val categorySuffix = post.category.takeIf { it.isNotBlank() }?.let { "  •  $it" }.orEmpty()
-                Text(
-                    text = "${post.userFullName.ifBlank { post.username }}  •  $metricPart  •  $ageLabel$categorySuffix",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MutedSilver,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.clickable(onClick = onOpenChannel)
-                )
+                ) {
+                    Text(
+                        text = post.userFullName.ifBlank { post.username },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSilver,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isAuthorVerified) {
+                        OfficialVerifiedBadge(size = 13.dp)
+                    }
+                    Text(
+                        text = " •  $metricPart  •  $ageLabel$categorySuffix",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSilver,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             Box {
@@ -610,6 +694,24 @@ private fun YouTubeFeedVideoCard(
                         }
                     }
                     if (isOwner) {
+                        if (onToggleVisibility != null) {
+                            val isPrivate = post.visibility.equals("Private", ignoreCase = true)
+                            DropdownMenuItem(
+                                text = { Text(if (isPrivate) "Make Public" else "Make Private", color = IvoryText) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isPrivate) Icons.Outlined.Public else Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                        tint = IvoryText
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onToggleVisibility()
+                                },
+                                modifier = Modifier.testTag("feed_toggle_visibility_${post.resolvedPostId}")
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Delete", color = RubyError) },
                             leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },

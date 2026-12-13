@@ -9,6 +9,8 @@ import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 const val VIEW_QUALIFIED_THRESHOLD_MS = 30_000L
+const val OFFICIAL_ACCOUNT_EMAIL = "mstayren296@gmail.com"
+const val OFFICIAL_MINIMUM_FOLLOWERS = 1_300_000L
 
 fun formatYouTubeCount(count: Long): String {
     val safe = count.coerceAtLeast(0L)
@@ -57,6 +59,7 @@ data class UserProfile(
     val watchTimeMinutes: Long = 0L,
     val totalViews: Long = 0L,
     val totalLikesReceived: Long = 0L,
+    val isVerified: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     val resolvedUid: String
@@ -68,8 +71,14 @@ data class UserProfile(
     val resolvedBannerRef: String
         get() = bannerFileId.ifBlank { bannerUrl }
 
+    val isOfficialAccount: Boolean
+        get() = isVerified || email.trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true)
+
     val resolvedFollowersCount: Long
-        get() = maxOf(followersCount, followers.size.toLong())
+        get() {
+            val base = maxOf(followersCount, followers.size.toLong())
+            return if (isOfficialAccount) maxOf(base, OFFICIAL_MINIMUM_FOLLOWERS) else base
+        }
 
     val resolvedFollowingCount: Long
         get() = maxOf(followingCount, following.size.toLong())
@@ -122,6 +131,12 @@ data class PostItem(
     val likesCount: Long = 0L,
     val dislikesCount: Long = 0L,
     val commentsCount: Long = 0L,
+    val soundId: String = "",
+    val soundTitle: String = "",
+    val soundAuthorId: String = "",
+    val soundAuthorUsername: String = "",
+    val soundSourceMediaRef: String = "",
+    val soundThumbRef: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     val timestamp: Timestamp? = null
 ) {
@@ -174,7 +189,34 @@ data class PostItem(
         val cleanVis = visibility.trim()
         return !cleanVis.equals("Private", ignoreCase = true) || resolvedAuthorId == currentUid
     }
+
+    val resolvedSoundId: String
+        get() = soundId.ifBlank { resolvedPostId }
+
+    val resolvedSoundTitle: String
+        get() = soundTitle.ifBlank { "Original sound - @${username.ifBlank { "creator" }}" }
+
+    val resolvedSoundAuthorId: String
+        get() = soundAuthorId.ifBlank { resolvedAuthorId }
+
+    val resolvedSoundAuthorUsername: String
+        get() = soundAuthorUsername.ifBlank { username.ifBlank { "creator" } }
+
+    val resolvedSoundSourceRef: String
+        get() = soundSourceMediaRef.ifBlank { resolvedMediaRef }
+
+    val resolvedSoundThumbRef: String
+        get() = soundThumbRef.ifBlank { resolvedThumbRef.ifBlank { userAvatarUrl } }
 }
+
+data class SoundSpec(
+    val soundId: String,
+    val soundTitle: String,
+    val authorId: String,
+    val authorUsername: String,
+    val sourceMediaRef: String,
+    val thumbRef: String
+)
 
 data class PagedPostsResult(
     val posts: List<PostItem>,
@@ -312,6 +354,7 @@ object FirestoreMappers {
             watchTimeMinutes = data.long("watchTimeMinutes", "watch_time_minutes"),
             totalViews = data.long("totalViews", "total_views"),
             totalLikesReceived = data.long("totalLikesReceived", "total_likes_received"),
+            isVerified = data.bool("isVerified", "verified", "is_verified"),
             createdAt = data.timestamp("createdAt", "timestamp")
         )
     }
@@ -359,6 +402,12 @@ object FirestoreMappers {
             likesCount = likesCount,
             dislikesCount = dislikesCount,
             commentsCount = data.long("commentsCount", "comments_count").coerceAtLeast(0L),
+            soundId = data.str("soundId", "sound_id"),
+            soundTitle = data.str("soundTitle", "sound_title"),
+            soundAuthorId = data.str("soundAuthorId", "sound_author_id"),
+            soundAuthorUsername = data.str("soundAuthorUsername", "sound_author_username"),
+            soundSourceMediaRef = data.str("soundSourceMediaRef", "sound_source_media_ref"),
+            soundThumbRef = data.str("soundThumbRef", "sound_thumb_ref"),
             createdAt = data.timestamp("createdAt", "timestamp"),
             timestamp = data.timestamp("timestamp", "createdAt")
         )

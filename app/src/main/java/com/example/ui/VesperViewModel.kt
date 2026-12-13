@@ -13,6 +13,7 @@ import com.example.data.GroupRoom
 import com.example.data.LikeDebounceGate
 import com.example.data.PostItem
 import com.example.data.ReportReason
+import com.example.data.SoundSpec
 import com.example.data.TelegramConfigResolver
 import com.example.data.TelegramMediaCache
 import com.example.data.TelegramStorageService
@@ -87,12 +88,39 @@ class VesperViewModel(
     val allCreatorsState: StateFlow<UiState<List<UserProfile>>> = repository.observeAllCreators()
         .toUiState("creators")
 
-    val followingUserIds: StateFlow<Set<String>> = repository.observeFollowing(currentUserId)
-        .map { it.toSet() }
-        .catch { emit(emptySet()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+    val verifiedUserIds: StateFlow<Set<String>> = combine(
+        userProfile,
+        allCreatorsState
+    ) { own, creatorsState ->
+        val out = mutableSetOf<String>()
+        if (own?.isOfficialAccount == true && own.resolvedUid.isNotBlank()) {
+            out.add(own.resolvedUid)
+        }
+        (creatorsState as? UiState.Success)?.data
+            ?.filter { it.isOfficialAccount && it.resolvedUid.isNotBlank() }
+            ?.forEach { out.add(it.resolvedUid) }
+        out.toSet()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    private val _optimisticFollowingOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+
+    val followingUserIds: StateFlow<Set<String>> = combine(
+        repository.observeFollowing(currentUserId)
+            .map { it.toSet() }
+            .catch { emit(emptySet()) },
+        _optimisticFollowingOverrides
+    ) { baseSet, overrides ->
+        val out = baseSet.toMutableSet()
+        overrides.forEach { (uid, shouldFollow) ->
+            if (shouldFollow) out.add(uid) else out.remove(uid)
+        }
+        out
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
     private val _rawPostsState = MutableStateFlow<UiState<List<PostItem>>>(UiState.Loading)
+    private val _optimisticallyDeletedPostIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _optimisticVisibilityOverrides = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val _refreshEpoch = MutableStateFlow(0)
 
     private val _isRefreshingFeed = MutableStateFlow(false)
     val isRefreshingFeed: StateFlow<Boolean> = _isRefreshingFeed.asStateFlow()
@@ -147,33 +175,48 @@ class VesperViewModel(
     }.catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    private val _activeSoundSpec = MutableStateFlow<SoundSpec?>(null)
+    val activeSoundSpec: StateFlow<SoundSpec?> = _activeSoundSpec.asStateFlow()
+
+    private val _savedSoundIds = MutableStateFlow<Set<String>>(emptySet())
+    val savedSoundIds: StateFlow<Set<String>> = _savedSoundIds.asStateFlow()
+
     val postsState: StateFlow<UiState<List<PostItem>>> = combine(
         _rawPostsState,
         watchHistoryPostIds,
         followingUserIds,
-        blockedUserIds
-    ) { rawState, historyIds, followingIds, blockedIds ->
+        blockedUserIds,
+        combine(_optimisticallyDeletedPostIds, _optimisticVisibilityOverrides, _refreshEpoch) { del, vis, epoch ->
+            Triple(del, vis, epoch)
+        }
+    ) { rawState, historyIds, followingIds, blockedIds, overridesTriple ->
+        val (deletedIds, visOverrides, epoch) = overridesTriple
         when (rawState) {
             is UiState.Loading -> UiState.Loading
             is UiState.Error -> rawState
             is UiState.Success -> {
-                val visible = rawState.data.map { preserveOptimisticLikeState(it) }.filter { post ->
-                    post.isVisibleTo(currentUserId) && !blockedIds.contains(post.resolvedAuthorId)
-                }
+                val visible = rawState.data
+                    .filterNot { deletedIds.contains(it.resolvedPostId) }
+                    .map { applyOptimisticPostOverrides(it, visOverrides) }
+                    .filter { post ->
+                        post.isVisibleTo(currentUserId) && !blockedIds.contains(post.resolvedAuthorId)
+                    }
                 val banners = visible.filter { it.isBannerPost }
                 val rankedVideos = FeedRecommendationEngine.rankLongFormVideos(
                     posts = visible,
                     currentUserId = currentUserId,
                     watchHistoryIds = historyIds,
                     followingUserIds = followingIds,
-                    blockedUserIds = blockedIds
+                    blockedUserIds = blockedIds,
+                    refreshEpoch = epoch
                 )
                 val rankedShorts = FeedRecommendationEngine.rankShortsFeed(
                     posts = visible,
                     currentUserId = currentUserId,
                     watchHistoryIds = historyIds,
                     followingUserIds = followingIds,
-                    blockedUserIds = blockedIds
+                    blockedUserIds = blockedIds,
+                    refreshEpoch = epoch
                 )
                 val pinnedNewVideos = visible.filter { sessionUploadedIds.contains(it.resolvedPostId) && it.isLongVideo }
                 val combined = (pinnedNewVideos + rankedVideos + rankedShorts + banners)
@@ -199,13 +242,16 @@ class VesperViewModel(
             } else {
                 combine(
                     repository.observeUserPosts(creator.resolvedUid),
-                    postsState
-                ) { directPosts, feedState ->
+                    postsState,
+                    _optimisticallyDeletedPostIds,
+                    _optimisticVisibilityOverrides
+                ) { directPosts, feedState, deletedIds, visOverrides ->
                     val feedByCreator = (feedState as? UiState.Success)?.data
                         ?.filter { it.resolvedAuthorId == creator.resolvedUid }
                         .orEmpty()
                     val combined = (directPosts + feedByCreator)
-                        .map { preserveOptimisticLikeState(it) }
+                        .filterNot { deletedIds.contains(it.resolvedPostId) }
+                        .map { applyOptimisticPostOverrides(it, visOverrides) }
                         .distinctBy { it.resolvedPostId }
                         .filter { it.isVisibleTo(currentUserId) }
                         .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
@@ -260,13 +306,15 @@ class VesperViewModel(
                     }
                 }
                 .collect { livePosts ->
+                    val deletedIds = _optimisticallyDeletedPostIds.value
                     val existing = (_rawPostsState.value as? UiState.Success)?.data.orEmpty()
                     val merged = if (existing.size > livePosts.size && livePosts.isNotEmpty()) {
                         val liveIds = livePosts.map { it.resolvedPostId }.toHashSet()
                         livePosts + existing.filterNot { liveIds.contains(it.resolvedPostId) }
                     } else {
                         livePosts
-                    }.map { preserveOptimisticLikeState(it) }
+                    }.filterNot { deletedIds.contains(it.resolvedPostId) }
+                        .map { applyOptimisticPostOverrides(it, _optimisticVisibilityOverrides.value) }
                     _rawPostsState.value = UiState.Success(merged)
                     syncActiveWatchPostFromList(merged)
                 }
@@ -275,37 +323,61 @@ class VesperViewModel(
         refreshFeed()
     }
 
-    val userPostsState: StateFlow<UiState<List<PostItem>>> = repository.observeUserPosts(currentUserId)
-        .map { list -> list.map { preserveOptimisticLikeState(it) } }
-        .toUiState("userPosts")
+    val userPostsState: StateFlow<UiState<List<PostItem>>> = combine(
+        repository.observeUserPosts(currentUserId),
+        _rawPostsState,
+        _optimisticallyDeletedPostIds,
+        _optimisticVisibilityOverrides
+    ) { directPosts, rawState, deletedIds, visOverrides ->
+        val rawOwn = (rawState as? UiState.Success)?.data
+            ?.filter { it.resolvedAuthorId == currentUserId }
+            .orEmpty()
+        val combined = (rawOwn + directPosts)
+            .filterNot { deletedIds.contains(it.resolvedPostId) }
+            .distinctBy { it.resolvedPostId }
+            .map { applyOptimisticPostOverrides(it, visOverrides) }
+            .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
+        UiState.Success(combined) as UiState<List<PostItem>>
+    }.catch { err ->
+        val msg = unwrapOrThrowCancellation(err, "userPosts")
+        emit(UiState.Error(msg))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     val reelsState: StateFlow<UiState<List<PostItem>>> = combine(
-        _rawPostsState,
-        _pendingShortPost,
+        combine(_rawPostsState, _pendingShortPost) { st, pend -> st to pend },
         watchHistoryPostIds,
         followingUserIds,
-        blockedUserIds
-    ) { state, pending, historyIds, followingIds, blockedIds ->
+        blockedUserIds,
+        combine(_optimisticallyDeletedPostIds, _optimisticVisibilityOverrides, _refreshEpoch) { del, vis, epoch ->
+            Triple(del, vis, epoch)
+        }
+    ) { statePair, historyIds, followingIds, blockedIds, overridesTriple ->
+        val (state, pending) = statePair
+        val (deletedIds, visOverrides, epoch) = overridesTriple
         when (state) {
             is UiState.Loading -> UiState.Loading
             is UiState.Error -> state
             is UiState.Success -> {
-                val targetId = pending?.resolvedPostId.orEmpty()
-                val base = if (pending != null && state.data.none { it.resolvedPostId == targetId }) {
-                    listOf(pending) + state.data
+                val activePending = pending?.takeUnless { deletedIds.contains(it.resolvedPostId) }
+                val targetId = activePending?.resolvedPostId.orEmpty()
+                val base = if (activePending != null && state.data.none { it.resolvedPostId == targetId }) {
+                    listOf(activePending) + state.data
                 } else {
                     state.data
                 }
-                val combined = base.map { preserveOptimisticLikeState(it) }
+                val combined = base
+                    .filterNot { deletedIds.contains(it.resolvedPostId) }
+                    .map { applyOptimisticPostOverrides(it, visOverrides) }
                 val rankedShorts = FeedRecommendationEngine.rankShortsFeed(
                     posts = combined,
                     currentUserId = currentUserId,
                     watchHistoryIds = historyIds,
                     followingUserIds = followingIds,
-                    blockedUserIds = blockedIds
+                    blockedUserIds = blockedIds,
+                    refreshEpoch = epoch
                 )
-                val pinnedPending = if (pending != null && pending.isShortVideo && !blockedIds.contains(pending.resolvedAuthorId)) {
-                    (listOf(preserveOptimisticLikeState(pending)) + rankedShorts).distinctBy { it.resolvedPostId }
+                val pinnedPending = if (activePending != null && activePending.isShortVideo && !blockedIds.contains(activePending.resolvedAuthorId)) {
+                    (listOf(applyOptimisticPostOverrides(activePending, visOverrides)) + rankedShorts).distinctBy { it.resolvedPostId }
                 } else {
                     rankedShorts
                 }
@@ -385,38 +457,45 @@ class VesperViewModel(
         viewModelScope.launch {
             isFetchingPosts = true
             _isRefreshingFeed.value = true
-            if (_rawPostsState.value !is UiState.Success) {
-                _rawPostsState.value = UiState.Loading
-            }
-            val result = repository.fetchPostsPage(
-                pageSize = VesperRepository.FEED_PAGE_SIZE,
-                startAfterDoc = null
-            )
-            result.onSuccess { page ->
-                _isOfflineMode.value = false
-                lastPostCursor = page.lastVisibleSnapshot
-                _hasMorePosts.value = page.hasMore
-                val existing = (_rawPostsState.value as? UiState.Success)?.data.orEmpty()
-                val combined = (page.posts + existing)
-                    .distinctBy { it.resolvedPostId }
-                    .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
-                    .map { preserveOptimisticLikeState(it) }
-                _rawPostsState.value = UiState.Success(combined)
-                syncActiveWatchPostFromList(combined)
-                prebufferUpcomingVideos(combined, 0)
-            }.onFailure { err ->
-                if (isOfflineThrowable(err)) {
-                    _isOfflineMode.value = true
-                }
-                val friendly = friendlyNetworkMessage(err, "Unable to sync feed posts.")
+            _refreshEpoch.value = _refreshEpoch.value + 1
+            try {
                 if (_rawPostsState.value !is UiState.Success) {
-                    _rawPostsState.value = UiState.Error(friendly)
-                } else if (!isOfflineThrowable(err)) {
-                    _actionMessage.value = friendly
+                    _rawPostsState.value = UiState.Loading
                 }
+                val result = repository.fetchPostsPage(
+                    pageSize = VesperRepository.FEED_PAGE_SIZE,
+                    startAfterDoc = null
+                )
+                result.onSuccess { page ->
+                    _isOfflineMode.value = false
+                    lastPostCursor = page.lastVisibleSnapshot
+                    _hasMorePosts.value = page.hasMore
+                    val deletedIds = _optimisticallyDeletedPostIds.value
+                    val visOverrides = _optimisticVisibilityOverrides.value
+                    val existing = (_rawPostsState.value as? UiState.Success)?.data.orEmpty()
+                    val combined = (page.posts + existing)
+                        .filterNot { deletedIds.contains(it.resolvedPostId) }
+                        .distinctBy { it.resolvedPostId }
+                        .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
+                        .map { applyOptimisticPostOverrides(it, visOverrides) }
+                    _rawPostsState.value = UiState.Success(combined)
+                    syncActiveWatchPostFromList(combined)
+                    prebufferUpcomingVideos(combined, 0)
+                }.onFailure { err ->
+                    if (isOfflineThrowable(err)) {
+                        _isOfflineMode.value = true
+                    }
+                    val friendly = friendlyNetworkMessage(err, "Unable to sync feed posts.")
+                    if (_rawPostsState.value !is UiState.Success) {
+                        _rawPostsState.value = UiState.Error(friendly)
+                    } else if (!isOfflineThrowable(err)) {
+                        _actionMessage.value = friendly
+                    }
+                }
+            } finally {
+                _isRefreshingFeed.value = false
+                isFetchingPosts = false
             }
-            _isRefreshingFeed.value = false
-            isFetchingPosts = false
         }
     }
 
@@ -611,6 +690,10 @@ class VesperViewModel(
     fun openCreatorChannel(creator: UserProfile) {
         _selectedCreatorChannel.value = creator
         viewModelScope.launch {
+            val fresh = repository.getUserProfileOnce(creator.resolvedUid)
+            if (fresh != null) {
+                _selectedCreatorChannel.value = fresh
+            }
             repository.fetchUserPostsOnce(creator.resolvedUid)
         }
     }
@@ -693,25 +776,92 @@ class VesperViewModel(
         }
     }
 
+    fun openSoundPage(post: PostItem) {
+        if (post.resolvedSoundSourceRef.isBlank() && post.resolvedMediaRef.isBlank()) {
+            _actionMessage.value = "Sound source is unavailable for this post."
+            return
+        }
+        _activeSoundSpec.value = SoundSpec(
+            soundId = post.resolvedSoundId,
+            soundTitle = post.resolvedSoundTitle,
+            authorId = post.resolvedSoundAuthorId,
+            authorUsername = post.resolvedSoundAuthorUsername,
+            sourceMediaRef = post.resolvedSoundSourceRef.ifBlank { post.resolvedMediaRef },
+            thumbRef = post.resolvedSoundThumbRef
+        )
+    }
+
+    fun closeSoundPage() {
+        _activeSoundSpec.value = null
+    }
+
+    fun toggleSaveSound(soundId: String) {
+        if (soundId.isBlank()) return
+        val current = _savedSoundIds.value
+        if (current.contains(soundId)) {
+            _savedSoundIds.value = current - soundId
+            _actionMessage.value = "Removed sound from saved."
+        } else {
+            _savedSoundIds.value = current + soundId
+            _actionMessage.value = "Sound saved!"
+        }
+    }
+
+    suspend fun resolveSoundLocalUri(soundSpec: SoundSpec): Uri? {
+        val raw = soundSpec.sourceMediaRef.trim()
+        if (raw.isBlank()) return null
+        if (raw.startsWith("content://", ignoreCase = true) || raw.startsWith("file://", ignoreCase = true)) {
+            return Uri.parse(raw)
+        }
+        val file = mediaCache.downloadToLocalFile(raw, defaultExt = "mp4") ?: return null
+        return Uri.fromFile(file)
+    }
+
+    fun updatePostVisibility(postId: String, newVisibility: String) {
+        if (postId.isBlank()) return
+        val cleanVis = if (newVisibility.trim().equals("Private", ignoreCase = true)) "Private" else "Public"
+        val previous = findLoadedPost(postId)?.visibility ?: "Public"
+        _optimisticVisibilityOverrides.value = _optimisticVisibilityOverrides.value + (postId to cleanVis)
+        if (cleanVis == "Public") {
+            sessionUploadedIds.add(postId)
+        }
+        updatePostInLoadedFeed(postId) { it.copy(visibility = cleanVis) }
+        _actionMessage.value = if (cleanVis == "Public") "Made Public now." else "Set to Private."
+
+        viewModelScope.launch {
+            repository.updatePostVisibility(postId, cleanVis)
+                .onFailure { err ->
+                    _optimisticVisibilityOverrides.value = _optimisticVisibilityOverrides.value + (postId to previous)
+                    updatePostInLoadedFeed(postId) { it.copy(visibility = previous) }
+                    _actionMessage.value = friendlyNetworkMessage(err, "Unable to update visibility.")
+                }
+        }
+    }
+
     fun deletePost(postId: String) {
         if (postId.isBlank()) return
+        _optimisticallyDeletedPostIds.value = _optimisticallyDeletedPostIds.value + postId
         val current = (_rawPostsState.value as? UiState.Success)?.data
         if (current != null) {
             _rawPostsState.value = UiState.Success(current.filterNot { it.resolvedPostId == postId })
         }
         if (_activeWatchPost.value?.resolvedPostId == postId) {
+            com.example.ui.components.ActivePlayerCoordinator.stopAllExcept()
             _activeWatchPost.value = null
         }
         if (_minimizedWatchPost.value?.resolvedPostId == postId) {
+            com.example.ui.components.ActivePlayerCoordinator.stopAllExcept()
             _minimizedWatchPost.value = null
         }
+        if (_pendingShortPost.value?.resolvedPostId == postId) {
+            _pendingShortPost.value = null
+        }
+        _actionMessage.value = "Deleted from your channel."
 
         viewModelScope.launch {
             repository.deletePost(postId)
-                .onSuccess {
-                    _actionMessage.value = "Deleted from your channel."
-                }
                 .onFailure { err ->
+                    _optimisticallyDeletedPostIds.value = _optimisticallyDeletedPostIds.value - postId
                     _actionMessage.value = friendlyNetworkMessage(err, "Failed to delete post.")
                     refreshFeed()
                 }
@@ -719,10 +869,16 @@ class VesperViewModel(
     }
 
     fun deleteAllMyPosts() {
-        val current = (_rawPostsState.value as? UiState.Success)?.data
-        if (current != null) {
-            _rawPostsState.value = UiState.Success(current.filterNot { it.resolvedAuthorId == currentUserId })
+        val current = (_rawPostsState.value as? UiState.Success)?.data.orEmpty()
+        val userPosts = (userPostsState.value as? UiState.Success)?.data.orEmpty()
+        val ownIds = (current.filter { it.resolvedAuthorId == currentUserId } + userPosts)
+            .map { it.resolvedPostId }
+            .filter { it.isNotBlank() }
+            .toSet()
+        if (ownIds.isNotEmpty()) {
+            _optimisticallyDeletedPostIds.value = _optimisticallyDeletedPostIds.value + ownIds
         }
+        _rawPostsState.value = UiState.Success(current.filterNot { it.resolvedAuthorId == currentUserId })
         if (_activeWatchPost.value?.resolvedAuthorId == currentUserId) {
             com.example.ui.components.ActivePlayerCoordinator.stopAllExcept()
             _activeWatchPost.value = null
@@ -734,6 +890,7 @@ class VesperViewModel(
         if (_pendingShortPost.value?.resolvedAuthorId == currentUserId) {
             _pendingShortPost.value = null
         }
+        _actionMessage.value = "Clearing all your videos, Shorts & photos..."
 
         viewModelScope.launch {
             repository.deleteAllPostsForUser(currentUserId)
@@ -743,9 +900,11 @@ class VesperViewModel(
                     } else {
                         "All your videos, Shorts & photos have been cleared."
                     }
-                    refreshFeed()
                 }
                 .onFailure { err ->
+                    if (ownIds.isNotEmpty()) {
+                        _optimisticallyDeletedPostIds.value = _optimisticallyDeletedPostIds.value - ownIds
+                    }
                     _actionMessage.value = friendlyNetworkMessage(err, "Failed to delete all your posts.")
                     refreshFeed()
                 }
@@ -837,25 +996,45 @@ class VesperViewModel(
 
     fun toggleFollowUser(targetUserId: String) {
         if (targetUserId.isBlank() || targetUserId == currentUserId) return
+        val wasFollowing = followingUserIds.value.contains(targetUserId)
+        val optimisticFollowing = !wasFollowing
+        _optimisticFollowingOverrides.value = _optimisticFollowingOverrides.value + (targetUserId to optimisticFollowing)
+        _selectedCreatorChannel.value?.let { ch ->
+            if (ch.resolvedUid == targetUserId) {
+                val updatedFollowers = if (optimisticFollowing) {
+                    (ch.followers + currentUserId).distinct()
+                } else {
+                    ch.followers.filterNot { it == currentUserId }
+                }
+                val delta = if (optimisticFollowing) 1L else -1L
+                _selectedCreatorChannel.value = ch.copy(
+                    followers = updatedFollowers,
+                    followersCount = (ch.resolvedFollowersCount + delta).coerceAtLeast(0L)
+                )
+            }
+        }
+
         viewModelScope.launch {
             repository.toggleFollowUser(currentUserId, targetUserId)
                 .onSuccess { nowFollowing ->
+                    _optimisticFollowingOverrides.value = _optimisticFollowingOverrides.value + (targetUserId to nowFollowing)
+                }
+                .onFailure { err ->
+                    _optimisticFollowingOverrides.value = _optimisticFollowingOverrides.value + (targetUserId to wasFollowing)
                     _selectedCreatorChannel.value?.let { ch ->
                         if (ch.resolvedUid == targetUserId) {
-                            val updatedFollowers = if (nowFollowing) {
+                            val revertedFollowers = if (wasFollowing) {
                                 (ch.followers + currentUserId).distinct()
                             } else {
                                 ch.followers.filterNot { it == currentUserId }
                             }
-                            val delta = if (nowFollowing) 1L else -1L
+                            val revertDelta = if (wasFollowing) 1L else -1L
                             _selectedCreatorChannel.value = ch.copy(
-                                followers = updatedFollowers,
-                                followersCount = (ch.resolvedFollowersCount + delta).coerceAtLeast(0L)
+                                followers = revertedFollowers,
+                                followersCount = (ch.resolvedFollowersCount + revertDelta).coerceAtLeast(0L)
                             )
                         }
                     }
-                }
-                .onFailure { err ->
                     _actionMessage.value = err.localizedMessage ?: "Unable to update follow status."
                 }
         }
@@ -1322,7 +1501,8 @@ class VesperViewModel(
         customThumbUri: Uri?,
         selectedFrameThumbFile: File?,
         durationSec: Int,
-        aspectRatio: Float
+        aspectRatio: Float,
+        soundSpec: SoundSpec? = null
     ) {
         val stagedFrameThumbFile = selectedFrameThumbFile?.let { compressor.stageThumbFileSynchronously(it) }
         _actionMessage.value = "Uploading in background..."
@@ -1341,13 +1521,26 @@ class VesperViewModel(
                 }
                 var resolvedThumbFile = tempThumbFile ?: stagedFrameThumbFile
 
+                val effectiveMusicUri = musicUri ?: soundSpec?.let { spec ->
+                    if (spec.sourceMediaRef.isNotBlank()) {
+                        resolveSoundLocalUri(spec)
+                    } else null
+                }
+                val effectiveReplaceAudio = if (musicUri != null) {
+                    replaceOriginalAudio
+                } else if (soundSpec != null && effectiveMusicUri != null) {
+                    replaceOriginalAudio
+                } else {
+                    replaceOriginalAudio
+                }
+
                 val prepared = compressor.prepareMediaForUpload(
                     uri = mediaUri,
                     isVideoHint = isVideoHint,
                     trimStartMs = trimStartMs,
                     trimEndMs = trimEndMs,
-                    musicUri = musicUri,
-                    replaceOriginalAudio = replaceOriginalAudio,
+                    musicUri = effectiveMusicUri,
+                    replaceOriginalAudio = effectiveReplaceAudio,
                     onCompressionProgress = { progress, detail ->
                         _uploadStatus.value = UploadStatus.CompressingMedia(progress, detail)
                     }
@@ -1429,10 +1622,19 @@ class VesperViewModel(
                             isShort -> 9f / 16f
                             targetType == UploadTargetType.BANNER -> 16f / 9f
                             else -> aspectRatio
-                        }
+                        },
+                        soundId = soundSpec?.soundId.orEmpty(),
+                        soundTitle = soundSpec?.soundTitle.orEmpty(),
+                        soundAuthorId = soundSpec?.authorId.orEmpty(),
+                        soundAuthorUsername = soundSpec?.authorUsername.orEmpty(),
+                        soundSourceMediaRef = soundSpec?.sourceMediaRef.orEmpty(),
+                        soundThumbRef = soundSpec?.thumbRef.orEmpty()
                     )
                     publishRes.onSuccess { createdPost ->
                         sessionUploadedIds.add(createdPost.resolvedPostId)
+                        if (isShort) {
+                            _pendingShortPost.value = createdPost
+                        }
                         val current = (_rawPostsState.value as? UiState.Success)?.data.orEmpty()
                         _rawPostsState.value = UiState.Success(
                             (listOf(createdPost) + current).distinctBy { it.resolvedPostId }
@@ -1553,6 +1755,15 @@ class VesperViewModel(
         posts.firstOrNull { it.resolvedPostId == activeId }?.let { updated ->
             _activeWatchPost.value = updated
         }
+    }
+
+    private fun applyOptimisticPostOverrides(
+        post: PostItem,
+        visOverrides: Map<String, String>
+    ): PostItem {
+        val likedFixed = preserveOptimisticLikeState(post)
+        val visOverride = visOverrides[post.resolvedPostId]
+        return if (visOverride != null) likedFixed.copy(visibility = visOverride) else likedFixed
     }
 
     private fun preserveOptimisticLikeState(post: PostItem): PostItem {

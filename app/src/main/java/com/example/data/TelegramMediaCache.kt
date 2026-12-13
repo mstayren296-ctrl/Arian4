@@ -130,6 +130,57 @@ class TelegramMediaCache private constructor(context: Context) {
         }
     }
 
+    suspend fun downloadToLocalFile(rawRef: String, defaultExt: String = "mp4"): File? {
+        val trimmed = rawRef.trim()
+        if (trimmed.isBlank()) return null
+        val resolved = resolveCachedFileModel(trimmed, defaultExt = defaultExt)
+        if (resolved is File && resolved.exists() && resolved.length() > 0L) {
+            return resolved
+        }
+        val url = resolved as? String ?: return null
+        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+            val local = runCatching { File(Uri.parse(url).path ?: url) }.getOrNull()
+            return local?.takeIf { it.exists() && it.length() > 0L }
+        }
+        val safeKey = sha256Hex(url)
+        findExistingCachedFile(safeKey)?.let { return it }
+
+        val mutex = fileMutexes.getOrPut(safeKey) { Mutex() }
+        return mutex.withLock {
+            findExistingCachedFile(safeKey)?.let { return@withLock it }
+            withContext(Dispatchers.IO) {
+                val targetFile = File(fileCacheDir, "$safeKey.$defaultExt")
+                val tempFile = File(fileCacheDir, "$safeKey.tmp")
+                val ok = runCatching {
+                    val req = Request.Builder().url(url).get().build()
+                    downloadClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                        val body = resp.body ?: error("Empty body")
+                        body.byteStream().use { input ->
+                            FileOutputStream(tempFile).use { output ->
+                                input.copyTo(output, bufferSize = 32 * 1024)
+                            }
+                        }
+                    }
+                    if (tempFile.length() > 0L) {
+                        if (targetFile.exists()) targetFile.delete()
+                        tempFile.renameTo(targetFile)
+                    } else {
+                        tempFile.delete()
+                    }
+                    targetFile.exists() && targetFile.length() > 0L
+                }.getOrDefault(false)
+                if (ok) {
+                    trimFileCacheIfNeeded()
+                    targetFile
+                } else {
+                    tempFile.delete()
+                    null
+                }
+            }
+        }
+    }
+
     suspend fun resolveVideoSource(rawRef: String): Result<ResolvedVideoPlaybackSource> {
         val trimmed = rawRef.trim()
         if (trimmed.isBlank()) {

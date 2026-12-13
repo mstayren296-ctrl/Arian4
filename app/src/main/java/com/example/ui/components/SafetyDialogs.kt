@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.ReportReason
 import com.example.data.UserProfile
 import com.example.ui.theme.GlassBorder
@@ -93,11 +94,11 @@ fun TermsAcceptanceCheckbox(
     testTag: String = "terms_checkbox"
 ) {
     Surface(
-        color = ObsidianElevated.copy(alpha = 0.52f),
+        color = Color(0xFF121216),
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
             width = 0.8.dp,
-            color = if (checked) YoutubeRed.copy(alpha = 0.55f) else GlassBorder
+            color = if (checked) Color.White.copy(alpha = 0.45f) else GlassBorder
         ),
         modifier = modifier.fillMaxWidth()
     ) {
@@ -112,9 +113,9 @@ fun TermsAcceptanceCheckbox(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
                 colors = CheckboxDefaults.colors(
-                    checkedColor = YoutubeRed,
+                    checkedColor = Color.White,
                     uncheckedColor = MutedSilver,
-                    checkmarkColor = Color.White
+                    checkmarkColor = Color.Black
                 ),
                 modifier = Modifier.testTag(testTag)
             )
@@ -124,8 +125,8 @@ fun TermsAcceptanceCheckbox(
                     append("I agree to the ")
                     withStyle(
                         SpanStyle(
-                            color = YoutubeRed,
-                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
                             textDecoration = TextDecoration.Underline
                         )
                     ) {
@@ -138,6 +139,57 @@ fun TermsAcceptanceCheckbox(
                     style = MaterialTheme.typography.bodySmall,
                     color = IvoryText,
                     modifier = Modifier.clickable(onClick = onReadTermsClick)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun Age20PlusCertificationCheckbox(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "auth_age_checkbox"
+) {
+    Surface(
+        color = Color(0xFF121216),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            width = 0.9.dp,
+            color = if (checked) Color.White.copy(alpha = 0.55f) else GlassBorder
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onCheckedChange(!checked) }
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = Color.White,
+                    uncheckedColor = MutedSilver,
+                    checkmarkColor = Color.Black
+                ),
+                modifier = Modifier.testTag(testTag)
+            )
+            Spacer(Modifier.width(6.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Age 20+ Legal Certification & Platform Waiver",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = IvoryText
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "I hereby certify under penalty of policy violation that I am 20 years of age or older. Individuals under 20 are strictly prohibited from this app. If any user under 20 registers, accesses, or uploads, the platform creator, owner, and developers bear ZERO legal liability or responsibility.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 16.sp),
+                    color = MutedSilver
                 )
             }
         }
@@ -321,11 +373,12 @@ fun ReportContentDialog(
         confirmButton = {
             Button(
                 onClick = { onSubmit(selectedReason, details) },
-                colors = ButtonDefaults.buttonColors(containerColor = YoutubeRed, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.testTag("submit_report_button")
             ) {
-                Text("Submit Report", fontWeight = FontWeight.SemiBold)
+                Text("Submit Report", fontWeight = FontWeight.Bold, color = Color.White)
             }
         },
         dismissButton = {

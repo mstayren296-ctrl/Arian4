@@ -319,8 +319,12 @@ fun VesperVideoPlayer(
         val shouldPlay = isActive && !isManuallyPaused
         if (shouldPlay) {
             ActivePlayerCoordinator.claimPlayback(player, playerOwnerTag)
+            player.playWhenReady = true
+            player.play()
+        } else {
+            player.playWhenReady = false
+            player.pause()
         }
-        player.playWhenReady = shouldPlay
     }
 
     LaunchedEffect(exoPlayer, seekToRequestMs) {

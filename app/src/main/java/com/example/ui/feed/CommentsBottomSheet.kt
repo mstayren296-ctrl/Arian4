@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -355,44 +356,57 @@ fun CommentsBottomSheet(
                                         )
 
                                         if (nestedReplies.isNotEmpty()) {
-                                            Column(
+                                            Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(start = 34.dp),
-                                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                    .padding(start = 22.dp)
                                             ) {
-                                                nestedReplies.forEach { reply ->
-                                                    CommentEntryRow(
-                                                        item = reply,
-                                                        isNestedReply = true,
-                                                        currentUserId = currentUserId,
-                                                        postAuthorId = postAuthorId,
-                                                        likedCommentKeys = likedCommentKeys,
-                                                        dislikedCommentKeys = dislikedCommentKeys,
-                                                        onToggleLike = { commentKey ->
-                                                            if (likedCommentKeys.contains(commentKey)) {
-                                                                likedCommentKeys = likedCommentKeys - commentKey
-                                                            } else {
-                                                                likedCommentKeys = likedCommentKeys + commentKey
-                                                                dislikedCommentKeys = dislikedCommentKeys - commentKey
-                                                            }
-                                                        },
-                                                        onToggleDislike = { commentKey ->
-                                                            if (dislikedCommentKeys.contains(commentKey)) {
-                                                                dislikedCommentKeys = dislikedCommentKeys - commentKey
-                                                            } else {
-                                                                dislikedCommentKeys = dislikedCommentKeys + commentKey
-                                                                likedCommentKeys = likedCommentKeys - commentKey
-                                                            }
-                                                        },
-                                                        onReplyClick = {
-                                                            replyTarget = item
-                                                        },
-                                                        onSeekTimestamp = onSeekTimestamp,
-                                                        onDeleteComment = onDeleteComment,
-                                                        onReportComment = onReportComment,
-                                                        onBlockUser = onBlockUser
-                                                    )
+                                                // YouTube hairline vertical branch connector line
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(2.dp)
+                                                        .fillMaxHeight()
+                                                        .background(GlassBorder.copy(alpha = 0.5f))
+                                                )
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 14.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    nestedReplies.forEach { reply ->
+                                                        CommentEntryRow(
+                                                            item = reply,
+                                                            isNestedReply = true,
+                                                            currentUserId = currentUserId,
+                                                            postAuthorId = postAuthorId,
+                                                            likedCommentKeys = likedCommentKeys,
+                                                            dislikedCommentKeys = dislikedCommentKeys,
+                                                            onToggleLike = { commentKey ->
+                                                                if (likedCommentKeys.contains(commentKey)) {
+                                                                    likedCommentKeys = likedCommentKeys - commentKey
+                                                                } else {
+                                                                    likedCommentKeys = likedCommentKeys + commentKey
+                                                                    dislikedCommentKeys = dislikedCommentKeys - commentKey
+                                                                }
+                                                            },
+                                                            onToggleDislike = { commentKey ->
+                                                                if (dislikedCommentKeys.contains(commentKey)) {
+                                                                    dislikedCommentKeys = dislikedCommentKeys - commentKey
+                                                                } else {
+                                                                    dislikedCommentKeys = dislikedCommentKeys + commentKey
+                                                                    likedCommentKeys = likedCommentKeys - commentKey
+                                                                }
+                                                            },
+                                                            onReplyClick = {
+                                                                replyTarget = item
+                                                            },
+                                                            onSeekTimestamp = onSeekTimestamp,
+                                                            onDeleteComment = onDeleteComment,
+                                                            onReportComment = onReportComment,
+                                                            onBlockUser = onBlockUser
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }

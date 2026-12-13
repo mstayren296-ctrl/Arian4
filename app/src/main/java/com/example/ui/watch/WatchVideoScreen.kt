@@ -5,8 +5,13 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.zIndex
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,8 +32,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
@@ -38,8 +46,11 @@ import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
@@ -48,12 +59,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -70,18 +85,24 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.CommentItem
 import com.example.data.PostItem
 import com.example.data.UiState
 import com.example.data.formatYouTubeCount
 import com.example.data.rememberResolvedMediaModel
+import com.example.ui.components.OfficialVerifiedBadge
 import com.example.ui.components.VesperAvatar
 import com.example.ui.components.VesperVideoPlayer
 import com.example.ui.theme.GlassBorder
+import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.ObsidianElevated
@@ -90,6 +111,7 @@ import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.RubyError
 import java.util.concurrent.TimeUnit
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WatchVideoScreen(
     post: PostItem,
@@ -97,6 +119,7 @@ fun WatchVideoScreen(
     commentsState: UiState<List<CommentItem>>,
     currentUserId: String,
     followingUserIds: Set<String>,
+    verifiedUserIds: Set<String> = emptySet(),
     isMuted: Boolean,
     onToggleMute: () -> Unit,
     externalPaused: Boolean = false,
@@ -117,6 +140,9 @@ fun WatchVideoScreen(
     onDeleteAllMyPosts: () -> Unit = {},
     onReportPost: (PostItem) -> Unit = {},
     onBlockUser: (PostItem) -> Unit = {},
+    onUseSound: (PostItem) -> Unit = {},
+    onToggleVisibility: ((PostItem) -> Unit)? = null,
+    onSearchHashtag: (String) -> Unit = {},
     onMinimize: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -126,17 +152,23 @@ fun WatchVideoScreen(
     var ambientMode by remember { mutableStateOf(true) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var isSavedLocally by remember { mutableStateOf(false) }
-    var descriptionExpanded by remember { mutableStateOf(false) }
+    var showDescriptionSheet by remember { mutableStateOf(false) }
     var lastLikeTapMs by remember(post.resolvedPostId) { mutableLongStateOf(0L) }
 
     DisposableEffect(isFullscreen) {
+        val window = activity?.window
+        val insetsController = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         if (isFullscreen) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            insetsController?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController?.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            insetsController?.show(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            insetsController?.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -159,50 +191,27 @@ fun WatchVideoScreen(
             .fillMaxSize()
             .background(ObsidianVoid)
     ) {
-        if (isFullscreen && !isPhoto) {
-            VesperVideoPlayer(
-                videoUrl = post.resolvedMediaRef,
-                isActive = true,
-                keepPlayerAlive = true,
-                playerOwnerTag = "watch_${post.resolvedPostId}",
-                isMuted = isMuted,
-                onToggleMute = onToggleMute,
-                showControls = true,
-                showFullYouTubeControls = true,
-                cropToFill = false,
-                allowBackgroundAudio = true,
-                captionsText = post.resolvedTitle.ifBlank { post.caption },
-                isFullscreen = true,
-                onToggleFullscreen = { isFullscreen = false },
-                onMinimize = {
-                    isFullscreen = false
-                    onMinimize()
-                },
-                ambientModeEnabled = ambientMode,
-                onToggleAmbientMode = { ambientMode = !ambientMode },
-                externalPaused = externalPaused,
-                onPausedChanged = onPausedChanged,
-                initialPositionMs = initialPositionMs,
-                onPositionUpdate = onPositionUpdate,
-                seekToRequestMs = seekToRequestMs,
-                onSeekConsumed = onSeekConsumed,
-                onWatchMinuteTick = onWatchMinuteTick,
-                onViewQualified30s = onViewQualified30s,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black)
-            )
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .imePadding()
-            ) {
-                // Edge-to-Edge 16:9 YouTube Player / Media Frame with Ambient Mode glow
-                Box(
-                    modifier = Modifier
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (!isFullscreen) {
+                        Modifier
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .imePadding()
+                    } else Modifier
+                )
+        ) {
+            // Edge-to-Edge YouTube Player (Preserved seamlessly across portrait & fullscreen landscape!)
+            Box(
+                modifier = if (isFullscreen && !isPhoto) {
+                    Modifier
+                        .fillMaxSize()
+                        .zIndex(20f)
+                        .background(Color.Black)
+                } else {
+                    Modifier
                         .fillMaxWidth()
                         .background(
                             if (ambientMode && !isPhoto) {
@@ -217,57 +226,75 @@ fun WatchVideoScreen(
                                 Brush.verticalGradient(listOf(Color.Black, Color.Black))
                             }
                         )
-                ) {
-                    if (isPhoto) {
-                        val photoModel = rememberResolvedMediaModel(post.resolvedMediaRef, defaultExt = "jpg")
-                        AsyncImage(
-                            model = photoModel,
-                            contentDescription = post.resolvedTitle.ifBlank { "Post photo" },
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
+                }
+            ) {
+                if (isPhoto) {
+                    val photoModel = rememberResolvedMediaModel(post.resolvedMediaRef, defaultExt = "jpg")
+                    AsyncImage(
+                        model = photoModel,
+                        contentDescription = post.resolvedTitle.ifBlank { "Post photo" },
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                    )
+                } else {
+                    Box(
+                        modifier = if (isFullscreen) {
+                            Modifier
+                                .fillMaxSize()
+                                .background(Color.Black)
+                        } else {
+                            Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = if (ambientMode) 10.dp else 0.dp)
                                 .background(Color.Black)
-                        ) {
-                            VesperVideoPlayer(
-                                videoUrl = post.resolvedMediaRef,
-                                isActive = true,
-                                keepPlayerAlive = true,
-                                playerOwnerTag = "watch_${post.resolvedPostId}",
-                                isMuted = isMuted,
-                                onToggleMute = onToggleMute,
-                                showControls = true,
-                                showFullYouTubeControls = true,
-                                cropToFill = false,
-                                allowBackgroundAudio = true,
-                                captionsText = post.resolvedTitle.ifBlank { post.caption },
-                                isFullscreen = false,
-                                onToggleFullscreen = { isFullscreen = true },
-                                onMinimize = onMinimize,
-                                ambientModeEnabled = ambientMode,
-                                onToggleAmbientMode = { ambientMode = !ambientMode },
-                                externalPaused = externalPaused,
-                                onPausedChanged = onPausedChanged,
-                                initialPositionMs = initialPositionMs,
-                                onPositionUpdate = onPositionUpdate,
-                                seekToRequestMs = seekToRequestMs,
-                                onSeekConsumed = onSeekConsumed,
-                                onWatchMinuteTick = onWatchMinuteTick,
-                                onViewQualified30s = onViewQualified30s,
-                                modifier = Modifier
+                        }
+                    ) {
+                        VesperVideoPlayer(
+                            videoUrl = post.resolvedMediaRef,
+                            isActive = true,
+                            keepPlayerAlive = true,
+                            playerOwnerTag = "watch_${post.resolvedPostId}",
+                            isMuted = isMuted,
+                            onToggleMute = onToggleMute,
+                            showControls = true,
+                            showFullYouTubeControls = true,
+                            cropToFill = false,
+                            allowBackgroundAudio = true,
+                            captionsText = post.resolvedTitle.ifBlank { post.caption },
+                            isFullscreen = isFullscreen,
+                            onToggleFullscreen = { isFullscreen = !isFullscreen },
+                            onMinimize = {
+                                if (isFullscreen) {
+                                    isFullscreen = false
+                                } else {
+                                    onMinimize()
+                                }
+                            },
+                            ambientModeEnabled = ambientMode,
+                            onToggleAmbientMode = { ambientMode = !ambientMode },
+                            externalPaused = externalPaused,
+                            onPausedChanged = onPausedChanged,
+                            initialPositionMs = initialPositionMs,
+                            onPositionUpdate = onPositionUpdate,
+                            seekToRequestMs = seekToRequestMs,
+                            onSeekConsumed = onSeekConsumed,
+                            onWatchMinuteTick = onWatchMinuteTick,
+                            onViewQualified30s = onViewQualified30s,
+                            modifier = if (isFullscreen) {
+                                Modifier.fillMaxSize()
+                            } else {
+                                Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(16f / 9f)
-                            )
-                        }
+                            }
+                        )
                     }
                 }
+            }
 
+            if (!isFullscreen) {
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
@@ -275,29 +302,68 @@ fun WatchVideoScreen(
                         .background(ObsidianVoid),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
-                    // Clean Video Title & 1-Line Meta Summary
+                    // Clean Video Title & YouTube 1-Line Meta Summary ('@handle  likes  views  date  #tag  ...more')
                     item(key = "watch_title_meta") {
+                        val ageLabel = formatWatchAge(post.createdAt?.toDate()?.time)
+                        val firstTag = Regex("#[A-Za-z0-9_]+")
+                            .find("${post.resolvedTitle} ${post.caption}")
+                            ?.value
+                        val isAuthorVerified = verifiedUserIds.contains(post.resolvedAuthorId)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable { showDescriptionSheet = true }
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .testTag("watch_description_card")
                         ) {
                             Text(
                                 text = post.resolvedTitle.ifBlank { "Untitled" },
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 19.sp,
+                                    lineHeight = 25.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
                                 color = IvoryText,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.height(4.dp))
-                            val ageLabel = formatWatchAge(post.createdAt?.toDate()?.time)
-                            Text(
-                                text = "${formatYouTubeCount(post.viewsCount)} views  •  $ageLabel  •  ${post.category}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MutedSilver,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = IvoryText.copy(alpha = 0.9f), fontWeight = FontWeight.Medium)) {
+                                            append("@${post.username.ifBlank { "creator" }}")
+                                        }
+                                        withStyle(SpanStyle(color = MutedSilver)) {
+                                            append("  ${formatYouTubeCount(post.likesCount)} likes  ${formatYouTubeCount(post.viewsCount)} views  $ageLabel")
+                                            if (!firstTag.isNullOrBlank()) {
+                                                append("  $firstTag")
+                                            }
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (isAuthorVerified) {
+                                    Spacer(Modifier.width(4.dp))
+                                    OfficialVerifiedBadge(size = 13.dp)
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "...more",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = IvoryText,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
 
@@ -317,13 +383,22 @@ fun WatchVideoScreen(
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = post.userFullName.ifBlank { post.username },
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = IvoryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = post.userFullName.ifBlank { post.username },
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = IvoryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (verifiedUserIds.contains(post.resolvedAuthorId)) {
+                                        OfficialVerifiedBadge(size = 15.dp)
+                                    }
+                                }
                                 Text(
                                     text = "@${post.username.ifBlank { "creator" }}",
                                     style = MaterialTheme.typography.labelSmall,
@@ -367,8 +442,9 @@ fun WatchVideoScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                color = ObsidianElevated,
+                                color = Color(0xFF141418),
                                 shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                                 modifier = Modifier.height(32.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -443,6 +519,15 @@ fun WatchVideoScreen(
                                 testTag = "watch_share_button"
                             )
 
+                            if (!isPhoto) {
+                                WatchActionPill(
+                                    icon = Icons.Outlined.AutoAwesome,
+                                    label = "Remix Sound",
+                                    onClick = { onUseSound(post) },
+                                    testTag = "watch_use_sound_button"
+                                )
+                            }
+
                             WatchActionPill(
                                 icon = if (isSavedLocally) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
                                 label = if (isSavedLocally) "Saved" else "Save",
@@ -489,6 +574,24 @@ fun WatchVideoScreen(
                                         onDismissRequest = { ownerMenuExpanded = false },
                                         containerColor = ObsidianSurface
                                     ) {
+                                        if (onToggleVisibility != null) {
+                                            val isPrivate = post.visibility.equals("Private", ignoreCase = true)
+                                            DropdownMenuItem(
+                                                text = { Text(if (isPrivate) "Make Public" else "Make Private", color = IvoryText) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = if (isPrivate) Icons.Outlined.Public else Icons.Outlined.Lock,
+                                                        contentDescription = null,
+                                                        tint = IvoryText
+                                                    )
+                                                },
+                                                onClick = {
+                                                    ownerMenuExpanded = false
+                                                    onToggleVisibility(post)
+                                                },
+                                                modifier = Modifier.testTag("watch_toggle_visibility")
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             text = { Text("Delete this video", color = RubyError) },
                                             leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
@@ -512,71 +615,7 @@ fun WatchVideoScreen(
                         }
                     }
 
-                    // Separate Expandable Description Box
-                    item(key = "watch_description_section") {
-                        val ageLabel = formatWatchAge(post.createdAt?.toDate()?.time)
-                        val bodyDescription = post.caption.trim()
-                        Surface(
-                            color = ObsidianElevated,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { descriptionExpanded = !descriptionExpanded }
-                                .animateContentSize()
-                                .testTag("watch_description_card")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Description",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = IvoryText
-                                    )
-                                    Icon(
-                                        imageVector = if (descriptionExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                                        contentDescription = if (descriptionExpanded) "Collapse description" else "Expand description",
-                                        tint = MutedSilver,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-
-                                if (bodyDescription.isNotBlank()) {
-                                    Text(
-                                        text = bodyDescription,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = IvoryText,
-                                        maxLines = if (descriptionExpanded) Int.MAX_VALUE else 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                } else {
-                                    Text(
-                                        text = "No additional description provided.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MutedSilver
-                                    )
-                                }
-
-                                if (descriptionExpanded) {
-                                    Text(
-                                        text = "${formatYouTubeCount(post.viewsCount)} views  •  Published $ageLabel  •  Category: ${post.category}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MutedSilver
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // YouTube-style Rounded Comments Preview Card
+                    // YouTube-style Rounded Comments Preview Card (pulled up cleanly right below Action Pills)
                     item(key = "watch_comments_preview_card") {
                         val loadedComments = (commentsState as? UiState.Success)?.data.orEmpty()
                         val topComment = loadedComments.firstOrNull()
@@ -587,29 +626,49 @@ fun WatchVideoScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(onClick = onOpenCommentsSheet)
                                 .testTag("watch_comments_preview_card")
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         text = "Comments",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
                                         color = IvoryText
                                     )
+                                    Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = formatYouTubeCount(totalCount),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MutedSilver
                                     )
+                                    Spacer(Modifier.weight(1f))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(12.dp)
+                                                .height(5.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(IvoryText)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(MutedSilver.copy(alpha = 0.55f))
+                                        )
+                                    }
                                 }
 
                                 Row(
@@ -619,20 +678,31 @@ fun WatchVideoScreen(
                                     VesperAvatar(
                                         avatarUrl = topComment?.userAvatarUrl.orEmpty(),
                                         fallbackName = topComment?.username ?: "Vesper",
-                                        size = 24.dp
+                                        size = 26.dp
                                     )
-                                    Text(
-                                        text = when {
-                                            topComment != null && topComment.text.isNotBlank() -> topComment.text
-                                            topComment != null -> "Sent a ${topComment.mediaType} attachment"
-                                            else -> "Add a comment..."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (topComment != null) IvoryText else MutedSilver,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    if (topComment != null) {
+                                        Text(
+                                            text = if (topComment.text.isNotBlank()) topComment.text else "Sent a ${topComment.mediaType} attachment",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                            color = IvoryText,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    } else {
+                                        Surface(
+                                            color = Color.White.copy(alpha = 0.08f),
+                                            shape = RoundedCornerShape(18.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = "Comment...",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                                color = MutedSilver,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -647,6 +717,7 @@ fun WatchVideoScreen(
                             RelatedVideoFullCard(
                                 post = rel,
                                 isOwner = rel.resolvedAuthorId == currentUserId,
+                                isAuthorVerified = verifiedUserIds.contains(rel.resolvedAuthorId),
                                 onClick = { onSelectRelatedVideo(rel) },
                                 onOpenChannel = { onOpenCreatorChannel(rel) },
                                 onReport = { onReportPost(rel) },
@@ -654,6 +725,196 @@ fun WatchVideoScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showDescriptionSheet) {
+        val ageLabel = formatWatchAge(post.createdAt?.toDate()?.time)
+        val bodyDescription = post.caption.trim()
+        val tags = Regex("#[A-Za-z0-9_]+").findAll("${post.resolvedTitle} ${post.caption}")
+            .map { it.value }.distinct().toList()
+        ModalBottomSheet(
+            onDismissRequest = { showDescriptionSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = ObsidianSurface,
+            contentColor = IvoryText
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Description",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = IvoryText
+                    )
+                    IconButton(
+                        onClick = { showDescriptionSheet = false },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close description",
+                            tint = IvoryText
+                        )
+                    }
+                }
+                HorizontalDivider(color = GlassBorderSubtle, thickness = 0.7.dp)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = post.resolvedTitle.ifBlank { "Untitled" },
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = IvoryText
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                showDescriptionSheet = false
+                                onOpenCreatorChannel(post)
+                            }
+                            .padding(vertical = 4.dp)
+                    ) {
+                        VesperAvatar(
+                            avatarUrl = post.userAvatarUrl,
+                            fallbackName = post.userFullName.ifBlank { post.username },
+                            size = 28.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = post.userFullName.ifBlank { post.username },
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = IvoryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (verifiedUserIds.contains(post.resolvedAuthorId)) {
+                            Spacer(Modifier.width(5.dp))
+                            OfficialVerifiedBadge(size = 14.dp)
+                        }
+                    }
+
+                    // YouTube 3-Stat Header inside Description Sheet
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = formatYouTubeCount(post.likesCount),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = IvoryText
+                            )
+                            Text(
+                                text = "Likes",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSilver
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = formatYouTubeCount(post.viewsCount),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = IvoryText
+                            )
+                            Text(
+                                text = "Views",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSilver
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = ageLabel,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = IvoryText
+                            )
+                            Text(
+                                text = "Published",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSilver
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = ObsidianElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = bodyDescription.ifBlank { "No additional description provided." },
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                                color = if (bodyDescription.isNotBlank()) IvoryText else MutedSilver
+                            )
+                            if (tags.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    tags.forEach { tag ->
+                                        Surface(
+                                            color = Color(0xFF141418),
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    showDescriptionSheet = false
+                                                    onSearchHashtag(tag)
+                                                }
+                                                .testTag("watch_hashtag_${tag.removePrefix("#")}")
+                                        ) {
+                                            Text(
+                                                text = tag,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = Color(0xFF90CAF9),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (post.category.isNotBlank()) {
+                                Text(
+                                    text = "Category: ${post.category}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MutedSilver
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                 }
             }
         }
@@ -731,6 +992,7 @@ private fun WatchActionPill(
 private fun RelatedVideoFullCard(
     post: PostItem,
     isOwner: Boolean,
+    isAuthorVerified: Boolean = false,
     onClick: () -> Unit,
     onOpenChannel: () -> Unit,
     onReport: () -> Unit,
@@ -802,13 +1064,28 @@ private fun RelatedVideoFullCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "${post.userFullName.ifBlank { post.username }}  •  ${formatYouTubeCount(post.viewsCount)} views",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MutedSilver,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = post.userFullName.ifBlank { post.username },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSilver,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isAuthorVerified) {
+                        OfficialVerifiedBadge(size = 13.dp)
+                    }
+                    Text(
+                        text = " • ${formatYouTubeCount(post.viewsCount)} views",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSilver,
+                        maxLines = 1
+                    )
+                }
             }
             Box {
                 IconButton(

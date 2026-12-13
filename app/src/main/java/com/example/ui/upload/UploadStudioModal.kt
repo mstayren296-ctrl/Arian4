@@ -1,8 +1,6 @@
 package com.example.ui.upload
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -10,7 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,27 +26,40 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.SmartDisplay
-import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.Title
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +69,7 @@ import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -73,44 +84,70 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
-import com.example.media.VideoCompressionEngine
+import com.example.data.SoundSpec
+import com.example.data.UserProfile
 import com.example.media.VideoInspectResult
 import com.example.ui.UploadStatus
 import com.example.ui.UploadTargetType
-import com.example.ui.components.ShimmeringLuxuryButton
-import com.example.ui.components.TermsAcceptanceCheckbox
-import com.example.ui.components.TermsAndGuidelinesDialog
+import com.example.ui.components.ActivePlayerCoordinator
+import com.example.ui.components.VesperAvatar
 import com.example.ui.components.VesperTextField
 import com.example.ui.components.VesperVideoPlayer
-import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.IvoryText
-import com.example.ui.theme.MutedSilver
-import com.example.ui.theme.ObsidianElevated
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.RubyError
 import com.example.ui.theme.YoutubeRed
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.roundToInt
 
 private val STUDIO_CATEGORIES = listOf("General", "Vlog", "Music", "Gaming", "Tech", "Comedy", "Education")
+private val EDITOR_FILTERS = listOf("Original", "Vivid", "Warm", "Cinema", "B&W")
+private val EDITOR_EFFECTS = listOf("None", "Glow", "Spotlight", "Retro")
+private val EDITOR_STICKERS = listOf("🔥", "😍", "🎵", "🎬", "✨", "❤️", "😂", "💯")
+
+private enum class StudioStep {
+    CAMERA,
+    EDITOR,
+    DETAILS
+}
+
+private enum class EditorToolSheet {
+    NONE,
+    TRIM_EDIT,
+    FILTERS,
+    EFFECTS,
+    STICKERS,
+    SOUND,
+    THUMBNAIL,
+    VISIBILITY,
+    AUDIENCE,
+    DESCRIPTION,
+    CATEGORY,
+    FORMAT
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UploadStudioModal(
     initialTargetType: UploadTargetType,
     uploadStatus: UploadStatus,
+    userProfile: UserProfile? = null,
+    initialSoundSpec: SoundSpec? = null,
+    initialMusicUri: Uri? = null,
+    initialMusicName: String = "",
     onInspectVideo: suspend (Uri) -> VideoInspectResult,
     onDismiss: () -> Unit,
     onResetStatus: () -> Unit,
@@ -129,59 +166,59 @@ fun UploadStudioModal(
         customThumbUri: Uri?,
         selectedFrameThumbFile: File?,
         durationSec: Int,
-        aspectRatio: Float
+        aspectRatio: Float,
+        soundSpec: SoundSpec?
     ) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var currentStep by remember { mutableStateOf(StudioStep.CAMERA) }
+    var activeToolSheet by remember { mutableStateOf(EditorToolSheet.NONE) }
+    var showTextOverlayDialog by remember { mutableStateOf(false) }
 
     var isPreviewActive by remember { mutableStateOf(true) }
     var targetType by remember(initialTargetType) { mutableStateOf(initialTargetType) }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var selectedIsVideo by remember { mutableStateOf(false) }
-    var selectedFileName by remember { mutableStateOf("") }
-    var selectedFileBytes by remember { mutableLongStateOf(0L) }
     var isPreviewMuted by remember { mutableStateOf(false) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
     var videoDurationMs by remember { mutableLongStateOf(0L) }
-    var detectedAspectRatio by remember { mutableFloatStateOf(16f / 9f) }
+    var detectedAspectRatio by remember { mutableFloatStateOf(if (initialTargetType == UploadTargetType.SHORT_VIDEO) 9f / 16f else 16f / 9f) }
     var trimRangeSec by remember { mutableStateOf(0f..10f) }
     var extractedFrameFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var selectedFrameIdx by remember { mutableIntStateOf(0) }
     var customThumbUri by remember { mutableStateOf<Uri?>(null) }
 
-    var pickedMusicUri by remember { mutableStateOf<Uri?>(null) }
-    var pickedMusicName by remember { mutableStateOf("") }
+    var activeSoundSpec by remember(initialSoundSpec) { mutableStateOf(initialSoundSpec) }
+    var pickedMusicUri by remember(initialMusicUri) { mutableStateOf(initialMusicUri) }
+    var pickedMusicName by remember(initialMusicName, initialSoundSpec) {
+        mutableStateOf(
+            initialMusicName.ifBlank { initialSoundSpec?.soundTitle.orEmpty() }
+        )
+    }
     var replaceOriginalAudio by remember { mutableStateOf(true) }
 
+    // Editor visual overlays
+    var overlayText by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf("Original") }
+    var selectedEffect by remember { mutableStateOf("None") }
+    var selectedSticker by remember { mutableStateOf("") }
+    var captionsEnabled by remember { mutableStateOf(false) }
+
+    // Step 3 Details fields
     var title by remember { mutableStateOf("") }
     var caption by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("General") }
     var visibility by remember { mutableStateOf("Public") }
-
-    var hasAgreedToTerms by remember { mutableStateOf(false) }
-    var showTermsDialog by remember { mutableStateOf(false) }
-    var localError by remember { mutableStateOf<String?>(null) }
+    var isMadeForKids by remember { mutableStateOf(false) }
     var submittedFrameFile by remember { mutableStateOf<File?>(null) }
 
-    BackHandler {
+    val handleCloseStudio: () -> Unit = {
         isPreviewActive = false
-        com.example.ui.components.ActivePlayerCoordinator.stopAllExcept()
+        ActivePlayerCoordinator.stopAllExcept()
         onResetStatus()
         onDismiss()
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            isPreviewActive = false
-            extractedFrameFiles.forEach { file ->
-                if (file != submittedFrameFile) {
-                    runCatching { file.delete() }
-                }
-            }
-        }
     }
 
     val handlePickedUri: (Uri?, Boolean?) -> Unit = { uri, hintedVideo ->
@@ -189,44 +226,48 @@ fun UploadStudioModal(
             selectedUri = uri
             val isVid = hintedVideo ?: detectIsVideo(context, uri)
             selectedIsVideo = isVid
-            selectedFileName = resolveDisplayName(context, uri)
-            selectedFileBytes = resolveFileSizeBytes(context, uri)
             customThumbUri = null
             selectedFrameIdx = 0
-            localError = null
             if (uploadStatus is UploadStatus.Error) {
                 onResetStatus()
             }
+            currentStep = StudioStep.EDITOR
             if (isVid) {
                 scope.launch {
                     val info = onInspectVideo(uri)
                     videoDurationMs = info.durationMs
-                    detectedAspectRatio = info.aspectRatio
                     val totalSec = (info.durationMs / 1000f).coerceAtLeast(1f)
                     trimRangeSec = 0f..totalSec
                     extractedFrameFiles.forEach { runCatching { it.delete() } }
                     extractedFrameFiles = info.frameFiles
-                    targetType = if (info.isPortraitShort) UploadTargetType.SHORT_VIDEO else UploadTargetType.LONG_VIDEO
+
+                    if (targetType == UploadTargetType.SHORT_VIDEO) {
+                        if (info.durationMs > 90_000L && initialSoundSpec == null) {
+                            targetType = UploadTargetType.LONG_VIDEO
+                            detectedAspectRatio = 16f / 9f
+                        } else {
+                            detectedAspectRatio = 9f / 16f
+                        }
+                    } else if (targetType == UploadTargetType.LONG_VIDEO) {
+                        detectedAspectRatio = 16f / 9f
+                    } else {
+                        if (info.isPortraitShort && info.durationMs <= 60_000L) {
+                            targetType = UploadTargetType.SHORT_VIDEO
+                            detectedAspectRatio = 9f / 16f
+                        } else {
+                            targetType = UploadTargetType.LONG_VIDEO
+                            detectedAspectRatio = 16f / 9f
+                        }
+                    }
                 }
             } else {
                 videoDurationMs = 0L
                 extractedFrameFiles = emptyList()
                 targetType = UploadTargetType.BANNER
+                detectedAspectRatio = 16f / 9f
             }
         }
     }
-
-    val videoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri -> handlePickedUri(uri, true) }
-
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri -> handlePickedUri(uri, false) }
-
-    val documentPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri -> handlePickedUri(uri, null) }
 
     val thumbPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -242,650 +283,1385 @@ fun UploadStudioModal(
         if (uri != null) {
             pickedMusicUri = uri
             pickedMusicName = resolveDisplayName(context, uri)
+            activeSoundSpec = null
         }
     }
 
-    val cameraVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CaptureVideo()
-    ) { success ->
-        val uri = pendingCameraUri
-        if (success && uri != null) {
-            handlePickedUri(uri, true)
-        }
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            val outDir = File(context.cacheDir, "camera_capture").apply { mkdirs() }
-            val videoFile = File(outDir, "vesper_cam_${System.currentTimeMillis()}.mp4")
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                videoFile
-            )
-            pendingCameraUri = uri
-            cameraVideoLauncher.launch(uri)
-        } else {
-            localError = "Camera permission is needed to record video."
-        }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = {
+    DisposableEffect(Unit) {
+        onDispose {
             isPreviewActive = false
-            onResetStatus()
-            onDismiss()
-        },
-        sheetState = sheetState,
-        containerColor = ObsidianSurface,
-        contentColor = IvoryText,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+            extractedFrameFiles.forEach { file ->
+                if (file != submittedFrameFile) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = handleCloseStudio,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        BackHandler {
+            when (currentStep) {
+                StudioStep.DETAILS -> currentStep = StudioStep.EDITOR
+                StudioStep.EDITOR -> {
+                    ActivePlayerCoordinator.stopAllExcept()
+                    currentStep = StudioStep.CAMERA
+                }
+                StudioStep.CAMERA -> handleCloseStudio()
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            when (currentStep) {
+                StudioStep.CAMERA -> {
+                    CameraCaptureStep(
+                        targetType = targetType,
+                        attachedSoundLabel = pickedMusicName.ifBlank { activeSoundSpec?.soundTitle.orEmpty() },
+                        onTargetTypeChange = { next ->
+                            targetType = next
+                            detectedAspectRatio = if (next == UploadTargetType.SHORT_VIDEO) 9f / 16f else 16f / 9f
+                        },
+                        onClose = handleCloseStudio,
+                        onOpenSoundPicker = { activeToolSheet = EditorToolSheet.SOUND },
+                        onMediaCaptured = { uri, isVideoHint ->
+                            handlePickedUri(uri, isVideoHint)
+                        }
+                    )
+                }
+
+                StudioStep.EDITOR -> {
+                    ShortsEditorStep(
+                        mediaUri = selectedUri,
+                        isVideo = selectedIsVideo,
+                        isShort = targetType == UploadTargetType.SHORT_VIDEO,
+                        isPreviewActive = isPreviewActive && currentStep == StudioStep.EDITOR,
+                        isMuted = isPreviewMuted,
+                        soundLabel = pickedMusicName.ifBlank { activeSoundSpec?.soundTitle.orEmpty() },
+                        overlayText = overlayText,
+                        selectedFilter = selectedFilter,
+                        selectedEffect = selectedEffect,
+                        selectedSticker = selectedSticker,
+                        captionsEnabled = captionsEnabled,
+                        onToggleMute = { isPreviewMuted = !isPreviewMuted },
+                        onBack = {
+                            ActivePlayerCoordinator.stopAllExcept()
+                            currentStep = StudioStep.CAMERA
+                        },
+                        onOpenSound = { activeToolSheet = EditorToolSheet.SOUND },
+                        onOpenText = { showTextOverlayDialog = true },
+                        onOpenEffects = { activeToolSheet = EditorToolSheet.EFFECTS },
+                        onOpenFilters = { activeToolSheet = EditorToolSheet.FILTERS },
+                        onOpenStickers = { activeToolSheet = EditorToolSheet.STICKERS },
+                        onToggleCaptions = { captionsEnabled = !captionsEnabled },
+                        onOpenMore = { activeToolSheet = EditorToolSheet.TRIM_EDIT },
+                        onOpenHelpEdit = { activeToolSheet = EditorToolSheet.TRIM_EDIT },
+                        onNext = {
+                            if (title.isBlank() && overlayText.isNotBlank()) {
+                                title = overlayText
+                            }
+                            ActivePlayerCoordinator.stopAllExcept()
+                            currentStep = StudioStep.DETAILS
+                        }
+                    )
+                }
+
+                StudioStep.DETAILS -> {
+                    val durationSec = if (selectedIsVideo && videoDurationMs > 2000L) {
+                        ((trimRangeSec.endInclusive - trimRangeSec.start).toInt()).coerceAtLeast(1)
+                    } else {
+                        (videoDurationMs / 1000L).toInt().coerceAtLeast(0)
+                    }
+                    val activeFrameFile = extractedFrameFiles.getOrNull(selectedFrameIdx)
+
+                    AddDetailsStep(
+                        targetType = targetType,
+                        userProfile = userProfile,
+                        mediaUri = selectedUri,
+                        customThumbUri = customThumbUri,
+                        frameThumbFile = activeFrameFile,
+                        durationSec = durationSec,
+                        title = title,
+                        caption = caption,
+                        visibility = visibility,
+                        isMadeForKids = isMadeForKids,
+                        category = category,
+                        soundLabel = pickedMusicName.ifBlank { activeSoundSpec?.soundTitle.orEmpty() },
+                        onTitleChange = { title = it },
+                        onAppendHashtag = { tag ->
+                            caption = if (caption.isBlank()) tag else if (caption.contains(tag)) caption else "$caption $tag"
+                        },
+                        onBack = { currentStep = StudioStep.EDITOR },
+                        onEditThumbnail = { activeToolSheet = EditorToolSheet.THUMBNAIL },
+                        onOpenVisibility = { activeToolSheet = EditorToolSheet.VISIBILITY },
+                        onOpenAudience = { activeToolSheet = EditorToolSheet.AUDIENCE },
+                        onOpenDescription = { activeToolSheet = EditorToolSheet.DESCRIPTION },
+                        onOpenCategory = { activeToolSheet = EditorToolSheet.CATEGORY },
+                        onOpenFormat = { activeToolSheet = EditorToolSheet.FORMAT },
+                        onOpenSound = { activeToolSheet = EditorToolSheet.SOUND },
+                        onPublishClick = {
+                            val uri = selectedUri ?: return@AddDetailsStep
+                            val trimStartMs = if (selectedIsVideo && videoDurationMs > 2000L) {
+                                (trimRangeSec.start * 1000f).toLong()
+                            } else null
+                            val trimEndMs = if (selectedIsVideo && videoDurationMs > 2000L) {
+                                (trimRangeSec.endInclusive * 1000f).toLong()
+                            } else null
+                            submittedFrameFile = activeFrameFile
+                            isPreviewActive = false
+                            ActivePlayerCoordinator.stopAllExcept()
+                            onPublish(
+                                uri,
+                                selectedIsVideo,
+                                targetType,
+                                title,
+                                caption,
+                                category,
+                                visibility,
+                                trimStartMs,
+                                trimEndMs,
+                                pickedMusicUri,
+                                replaceOriginalAudio,
+                                customThumbUri,
+                                activeFrameFile,
+                                durationSec,
+                                when (targetType) {
+                                    UploadTargetType.SHORT_VIDEO -> 9f / 16f
+                                    UploadTargetType.BANNER -> 16f / 9f
+                                    UploadTargetType.LONG_VIDEO -> 16f / 9f
+                                },
+                                activeSoundSpec
+                            )
+                            onDismiss()
+                        }
+                    )
+                }
+            }
+
+            if (showTextOverlayDialog) {
+                var draftText by remember(overlayText) { mutableStateOf(overlayText) }
+                AlertDialog(
+                    onDismissRequest = { showTextOverlayDialog = false },
+                    containerColor = Color(0xFF1A1A20),
+                    titleContentColor = Color.White,
+                    textContentColor = Color.White,
+                    title = { Text("Add Text Overlay", fontWeight = FontWeight.Bold) },
+                    text = {
+                        VesperTextField(
+                            value = draftText,
+                            onValueChange = { draftText = it },
+                            label = "Text",
+                            placeholder = "Write text on your video...",
+                            modifier = Modifier.testTag("editor_text_dialog_input")
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                overlayText = draftText.trim()
+                                showTextOverlayDialog = false
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                        ) {
+                            Text("Done", fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showTextOverlayDialog = false }) {
+                            Text("Cancel", color = Color.White.copy(alpha = 0.7f))
+                        }
+                    }
+                )
+            }
+
+            if (activeToolSheet != EditorToolSheet.NONE) {
+                ModalBottomSheet(
+                    onDismissRequest = { activeToolSheet = EditorToolSheet.NONE },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                    containerColor = Color(0xFF18181D),
+                    contentColor = Color.White
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        when (activeToolSheet) {
+                            EditorToolSheet.SOUND -> {
+                                Text("Add sound", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                if (pickedMusicName.isNotBlank() || activeSoundSpec != null) {
+                                    Surface(
+                                        color = Color(0xFF24242C),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = YoutubeRed)
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = pickedMusicName.ifBlank { activeSoundSpec?.soundTitle ?: "Attached sound" },
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = if (replaceOriginalAudio) "Replaces original audio (Tap to mix)" else "Mixed with original audio (Tap to replace)",
+                                                    color = Color(0xFFB5B5BE),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    modifier = Modifier.clickable { replaceOriginalAudio = !replaceOriginalAudio }
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    pickedMusicUri = null
+                                                    pickedMusicName = ""
+                                                    activeSoundSpec = null
+                                                }
+                                            ) {
+                                                Icon(Icons.Filled.Close, contentDescription = "Remove sound", tint = Color.White)
+                                            }
+                                        }
+                                    }
+                                }
+                                Button(
+                                    onClick = { musicPickerLauncher.launch(arrayOf("audio/*")) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White),
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                                ) {
+                                    Icon(Icons.Outlined.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Choose Audio from Device", fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            EditorToolSheet.TRIM_EDIT -> {
+                                Text("Edit & Trim", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                val totalSec = (videoDurationMs / 1000f).coerceAtLeast(1f)
+                                if (selectedIsVideo && totalSec > 2f) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Clip range", color = Color(0xFFBDBDC4))
+                                        Text(
+                                            text = "${formatSec(trimRangeSec.start.roundToInt())} – ${formatSec(trimRangeSec.endInclusive.roundToInt())}",
+                                            color = YoutubeRed,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    RangeSlider(
+                                        value = trimRangeSec,
+                                        onValueChange = { next ->
+                                            if (next.endInclusive - next.start >= 1f) {
+                                                trimRangeSec = next
+                                            }
+                                        },
+                                        valueRange = 0f..totalSec,
+                                        colors = SliderDefaults.colors(thumbColor = YoutubeRed, activeTrackColor = YoutubeRed)
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(
+                                        UploadTargetType.SHORT_VIDEO to "Short (9:16)",
+                                        UploadTargetType.LONG_VIDEO to "Video (16:9)",
+                                        UploadTargetType.BANNER to "Post"
+                                    ).forEach { (type, label) ->
+                                        val selected = targetType == type
+                                        OutlinedButton(
+                                            onClick = { targetType = type },
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = if (selected) Color.White else Color.Transparent,
+                                                contentColor = if (selected) Color.Black else Color.White
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(label, fontSize = 12.sp, maxLines = 1)
+                                        }
+                                    }
+                                }
+                                Button(
+                                    onClick = { activeToolSheet = EditorToolSheet.NONE },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                                ) {
+                                    Text("Done", fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            EditorToolSheet.FILTERS -> {
+                                Text("Filters", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    EDITOR_FILTERS.forEach { filter ->
+                                        val active = selectedFilter == filter
+                                        Surface(
+                                            onClick = { selectedFilter = filter },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (active) Color.White else Color(0xFF282830)
+                                        ) {
+                                            Text(
+                                                text = filter,
+                                                color = if (active) Color.Black else Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            EditorToolSheet.EFFECTS -> {
+                                Text("Effects", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    EDITOR_EFFECTS.forEach { effect ->
+                                        val active = selectedEffect == effect
+                                        Surface(
+                                            onClick = { selectedEffect = effect },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (active) Color.White else Color(0xFF282830)
+                                        ) {
+                                            Text(
+                                                text = effect,
+                                                color = if (active) Color.Black else Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            EditorToolSheet.STICKERS -> {
+                                Text("Stickers", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            selectedSticker = ""
+                                            activeToolSheet = EditorToolSheet.NONE
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color(0xFF282830)
+                                    ) {
+                                        Text("None", color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                                    }
+                                    EDITOR_STICKERS.forEach { emoji ->
+                                        Surface(
+                                            onClick = {
+                                                selectedSticker = emoji
+                                                activeToolSheet = EditorToolSheet.NONE
+                                            },
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (selectedSticker == emoji) Color.White else Color(0xFF282830)
+                                        ) {
+                                            Text(emoji, fontSize = 22.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                                        }
+                                    }
+                                }
+                            }
+
+                            EditorToolSheet.THUMBNAIL -> {
+                                Text("Choose thumbnail", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 86.dp, height = 124.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xFF282830))
+                                            .border(
+                                                width = if (customThumbUri != null) 2.dp else 1.dp,
+                                                color = if (customThumbUri != null) Color.White else Color(0xFF3E3E48),
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable {
+                                                thumbPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (customThumbUri != null) {
+                                            AsyncImage(
+                                                model = customThumbUri,
+                                                contentDescription = "Custom thumbnail",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, tint = Color.White)
+                                                Spacer(Modifier.height(4.dp))
+                                                Text("Gallery", fontSize = 11.sp, color = Color.White)
+                                            }
+                                        }
+                                    }
+                                    extractedFrameFiles.forEachIndexed { idx, file ->
+                                        val isSel = customThumbUri == null && selectedFrameIdx == idx
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 86.dp, height = 124.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .border(
+                                                    width = if (isSel) 2.dp else 1.dp,
+                                                    color = if (isSel) Color.White else Color.Transparent,
+                                                    shape = RoundedCornerShape(10.dp)
+                                                )
+                                                .clickable {
+                                                    customThumbUri = null
+                                                    selectedFrameIdx = idx
+                                                    activeToolSheet = EditorToolSheet.NONE
+                                                }
+                                        ) {
+                                            AsyncImage(
+                                                model = file,
+                                                contentDescription = "Frame ${idx + 1}",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            EditorToolSheet.VISIBILITY -> {
+                                Text("Set visibility", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                listOf(
+                                    "Public" to "Anyone can search for and view",
+                                    "Private" to "Only you can view"
+                                ).forEach { (vis, desc) ->
+                                    val selected = visibility == vis
+                                    Surface(
+                                        onClick = {
+                                            visibility = vis
+                                            activeToolSheet = EditorToolSheet.NONE
+                                        },
+                                        color = if (selected) Color(0xFF282830) else Color.Transparent,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = if (vis == "Public") Icons.Outlined.Public else Icons.Outlined.Lock,
+                                                contentDescription = null,
+                                                tint = Color.White
+                                            )
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(vis, fontWeight = FontWeight.Bold, color = Color.White)
+                                                Text(desc, color = Color(0xFFB5B5BE), style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            if (selected) {
+                                                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            EditorToolSheet.AUDIENCE -> {
+                                Text("Select audience", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                listOf(
+                                    false to "No, it's not Made for Kids",
+                                    true to "Yes, it's Made for Kids"
+                                ).forEach { (kids, label) ->
+                                    val selected = isMadeForKids == kids
+                                    Surface(
+                                        onClick = {
+                                            isMadeForKids = kids
+                                            activeToolSheet = EditorToolSheet.NONE
+                                        },
+                                        color = if (selected) Color(0xFF282830) else Color.Transparent,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(label, modifier = Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold)
+                                            if (selected) {
+                                                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            EditorToolSheet.DESCRIPTION -> {
+                                Text("Add description", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                VesperTextField(
+                                    value = caption,
+                                    onValueChange = { caption = it },
+                                    label = "Description & Hashtags",
+                                    placeholder = "Tell viewers about your video...",
+                                    singleLine = false,
+                                    maxLines = 4,
+                                    modifier = Modifier.testTag("details_description_input")
+                                )
+                                Button(
+                                    onClick = { activeToolSheet = EditorToolSheet.NONE },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                                ) {
+                                    Text("Done", fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            EditorToolSheet.CATEGORY -> {
+                                Text("Category", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    STUDIO_CATEGORIES.forEach { cat ->
+                                        val selected = category == cat
+                                        Surface(
+                                            onClick = {
+                                                category = cat
+                                                activeToolSheet = EditorToolSheet.NONE
+                                            },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (selected) Color.White else Color(0xFF282830)
+                                        ) {
+                                            Text(
+                                                text = cat,
+                                                color = if (selected) Color.Black else Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            EditorToolSheet.FORMAT -> {
+                                Text("Format", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                listOf(
+                                    UploadTargetType.SHORT_VIDEO to "Short (9:16)",
+                                    UploadTargetType.LONG_VIDEO to "Video (16:9)",
+                                    UploadTargetType.BANNER to "Post (Photo)"
+                                ).forEach { (type, label) ->
+                                    val selected = targetType == type
+                                    Surface(
+                                        onClick = {
+                                            targetType = type
+                                            activeToolSheet = EditorToolSheet.NONE
+                                        },
+                                        color = if (selected) Color(0xFF282830) else Color.Transparent,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(label, modifier = Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold)
+                                            if (selected) {
+                                                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            EditorToolSheet.NONE -> Unit
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShortsEditorStep(
+    mediaUri: Uri?,
+    isVideo: Boolean,
+    isShort: Boolean,
+    isPreviewActive: Boolean,
+    isMuted: Boolean,
+    soundLabel: String,
+    overlayText: String,
+    selectedFilter: String,
+    selectedEffect: String,
+    selectedSticker: String,
+    captionsEnabled: Boolean,
+    onToggleMute: () -> Unit,
+    onBack: () -> Unit,
+    onOpenSound: () -> Unit,
+    onOpenText: () -> Unit,
+    onOpenEffects: () -> Unit,
+    onOpenFilters: () -> Unit,
+    onOpenStickers: () -> Unit,
+    onToggleCaptions: () -> Unit,
+    onOpenMore: () -> Unit,
+    onOpenHelpEdit: () -> Unit,
+    onNext: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        // Fullscreen Preview Canvas
+        if (mediaUri != null) {
+            if (isVideo) {
+                VesperVideoPlayer(
+                    videoUrl = mediaUri.toString(),
+                    isActive = isPreviewActive,
+                    keepPlayerAlive = isPreviewActive,
+                    playerOwnerTag = "shorts_editor_preview",
+                    isMuted = isMuted,
+                    onToggleMute = onToggleMute,
+                    showControls = false,
+                    allowBackgroundAudio = false,
+                    cropToFill = isShort,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                AsyncImage(
+                    model = mediaUri,
+                    contentDescription = "Selected photo preview",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        // Subtle visual filter / effect tint
+        val filterTint = when (selectedFilter) {
+            "Vivid" -> Color(0x18FF4081)
+            "Warm" -> Color(0x22FFA726)
+            "Cinema" -> Color(0x2400897B)
+            "B&W" -> Color(0x55212121)
+            else -> Color.Transparent
+        }
+        if (filterTint != Color.Transparent) {
+            Box(modifier = Modifier.fillMaxSize().background(filterTint))
+        }
+        if (selectedEffect == "Spotlight") {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                        )
+                    )
+            )
+        } else if (selectedEffect == "Glow") {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.White.copy(alpha = 0.08f))
+            )
+        }
+
+        // User Text / Sticker Overlays
+        if (overlayText.isNotBlank() || selectedSticker.isNotBlank()) {
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (selectedSticker.isNotBlank()) {
+                    Text(text = selectedSticker, fontSize = 48.sp)
+                }
+                if (overlayText.isNotBlank()) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = overlayText,
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (captionsEnabled) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 128.dp)
+            ) {
+                Text(
+                    text = overlayText.ifBlank { "Auto captions enabled" },
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        // Top Bar: Circular Back + "Add sound" Pill
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.50f))
+                    .testTag("editor_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back to camera",
+                    tint = Color.White
+                )
+            }
+
+            Surface(
+                onClick = onOpenSound,
+                shape = RoundedCornerShape(24.dp),
+                color = Color.Black.copy(alpha = 0.54f),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .height(40.dp)
+                    .testTag("editor_add_sound_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MusicNote,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = soundLabel.ifBlank { "Add sound" },
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.width(if (soundLabel.length > 18) 140.dp else androidx.compose.ui.unit.Dp.Unspecified)
+                    )
+                }
+            }
+        }
+
+        // Right-side Vertical Glass Rail with Left Labels (Matching Screenshot 2!)
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(26.dp),
+                    modifier = Modifier.padding(end = 10.dp)
+                ) {
+                    EditorSideLabel("Text", onClick = onOpenText)
+                    EditorSideLabel("Effects", onClick = onOpenEffects)
+                    EditorSideLabel("Filters", onClick = onOpenFilters)
+                    EditorSideLabel("Stickers", onClick = onOpenStickers)
+                    EditorSideLabel("Captions", onClick = onToggleCaptions)
+                    EditorSideLabel("More", onClick = onOpenMore)
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = Color.Black.copy(alpha = 0.52f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        EditorRailIcon(
+                            icon = Icons.Outlined.Title,
+                            contentDescription = "Text",
+                            active = overlayText.isNotBlank(),
+                            onClick = onOpenText,
+                            testTag = "editor_rail_text"
+                        )
+                        EditorRailIcon(
+                            icon = Icons.Outlined.AutoAwesome,
+                            contentDescription = "Effects",
+                            active = selectedEffect != "None",
+                            onClick = onOpenEffects,
+                            testTag = "editor_rail_effects"
+                        )
+                        EditorRailIcon(
+                            icon = Icons.Outlined.Tune,
+                            contentDescription = "Filters",
+                            active = selectedFilter != "Original",
+                            onClick = onOpenFilters,
+                            testTag = "editor_rail_filters"
+                        )
+                        EditorRailIcon(
+                            icon = Icons.Outlined.EmojiEmotions,
+                            contentDescription = "Stickers",
+                            active = selectedSticker.isNotBlank(),
+                            onClick = onOpenStickers,
+                            testTag = "editor_rail_stickers"
+                        )
+                        EditorRailIcon(
+                            icon = Icons.Outlined.ClosedCaption,
+                            contentDescription = "Captions",
+                            active = captionsEnabled,
+                            onClick = onToggleCaptions,
+                            testTag = "editor_rail_captions"
+                        )
+                        EditorRailIcon(
+                            icon = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = "More",
+                            active = false,
+                            onClick = onOpenMore,
+                            testTag = "editor_rail_more"
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom Area: "Help me edit" Pill + [ Edit ] [ Next ] Bar
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Surface(
+                onClick = onOpenHelpEdit,
+                shape = RoundedCornerShape(24.dp),
+                color = Color.Black.copy(alpha = 0.58f),
+                modifier = Modifier
+                    .height(42.dp)
+                    .testTag("editor_help_me_edit_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCut,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Help me edit",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    onClick = onOpenHelpEdit,
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF27272A),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .testTag("editor_edit_button")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCut,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Edit",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onNext,
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.White,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .testTag("editor_next_button")
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Next",
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorSideLabel(
+    label: String,
+    onClick: () -> Unit
+) {
+    Text(
+        text = label,
+        color = Color.White,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.clickable(onClick = onClick)
+    )
+}
+
+@Composable
+private fun EditorRailIcon(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Icon(
+        imageVector = icon,
+        contentDescription = contentDescription,
+        tint = if (active) YoutubeRed else Color.White,
+        modifier = Modifier
+            .size(24.dp)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    )
+}
+
+@Composable
+private fun AddDetailsStep(
+    targetType: UploadTargetType,
+    userProfile: UserProfile?,
+    mediaUri: Uri?,
+    customThumbUri: Uri?,
+    frameThumbFile: File?,
+    durationSec: Int,
+    title: String,
+    caption: String,
+    visibility: String,
+    isMadeForKids: Boolean,
+    category: String,
+    soundLabel: String,
+    onTitleChange: (String) -> Unit,
+    onAppendHashtag: (String) -> Unit,
+    onBack: () -> Unit,
+    onEditThumbnail: () -> Unit,
+    onOpenVisibility: () -> Unit,
+    onOpenAudience: () -> Unit,
+    onOpenDescription: () -> Unit,
+    onOpenCategory: () -> Unit,
+    onOpenFormat: () -> Unit,
+    onOpenSound: () -> Unit,
+    onPublishClick: () -> Unit
+) {
+    val bgColor = MaterialTheme.colorScheme.background
+    val textColor = MaterialTheme.colorScheme.onBackground
+    val secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = bgColor,
+        contentColor = textColor
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Top Header: Back arrow + "Add details"
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        tint = YoutubeRed
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Upload Studio",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = IvoryText
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        isPreviewActive = false
-                        onDismiss()
-                    },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close studio", tint = MutedSilver)
-                }
-            }
-
-            // Clean 3-option Selector Chips (Video 16:9 / Short 9:16 / Post)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                StudioTypeChip(
-                    label = "Video 16:9",
-                    icon = Icons.Outlined.SmartDisplay,
-                    selected = targetType == UploadTargetType.LONG_VIDEO,
-                    onClick = {
-                        targetType = UploadTargetType.LONG_VIDEO
-                        detectedAspectRatio = 16f / 9f
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("studio_type_long_video")
-                )
-                StudioTypeChip(
-                    label = "Short 9:16",
-                    icon = Icons.Outlined.MovieCreation,
-                    selected = targetType == UploadTargetType.SHORT_VIDEO,
-                    onClick = {
-                        targetType = UploadTargetType.SHORT_VIDEO
-                        detectedAspectRatio = 9f / 16f
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("studio_type_short_video")
-                )
-                StudioTypeChip(
-                    label = "Banner",
-                    icon = Icons.Outlined.Image,
-                    selected = targetType == UploadTargetType.BANNER,
-                    onClick = {
-                        targetType = UploadTargetType.BANNER
-                        detectedAspectRatio = 16f / 9f
-                    },
-                    modifier = Modifier
-                        .weight(0.9f)
-                        .testTag("studio_type_post")
-                )
-            }
-
-            // Live Media Preview Frame
-            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(156.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ObsidianElevated)
-                    .border(1.dp, if (selectedUri != null) YoutubeRed.copy(alpha = 0.65f) else GlassBorder, RoundedCornerShape(14.dp))
-                    .clickable {
-                        if (selectedUri == null) {
-                            if (targetType == UploadTargetType.BANNER) {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            } else {
-                                videoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                )
-                            }
-                        }
-                    }
-                    .testTag("studio_pick_media_box"),
-                contentAlignment = Alignment.Center
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val previewUri = selectedUri
-                if (previewUri != null) {
-                    if (selectedIsVideo) {
-                        VesperVideoPlayer(
-                            videoUrl = previewUri.toString(),
-                            isActive = isPreviewActive,
-                            keepPlayerAlive = isPreviewActive,
-                            playerOwnerTag = "upload_preview",
-                            isMuted = isPreviewMuted,
-                            onToggleMute = { isPreviewMuted = !isPreviewMuted },
-                            showControls = true,
-                            allowBackgroundAudio = false,
-                            cropToFill = false,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        AsyncImage(
-                            model = previewUri,
-                            contentDescription = "Selected media preview",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    if (selectedFileName.isNotBlank()) {
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.72f),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp)
-                        ) {
-                            val sizeStr = if (selectedFileBytes > 0L) " • ${VideoCompressionEngine.formatMb(selectedFileBytes)}" else ""
-                            Text(
-                                text = "$selectedFileName$sizeStr",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("details_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to editor",
+                        tint = textColor
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Add details",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = textColor
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                // Thumbnail + Caption your Short Row (Exact Screenshot 3 layout!)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    val thumbModel: Any? = customThumbUri ?: frameThumbFile ?: mediaUri
+                    val thumbWidth = if (targetType == UploadTargetType.SHORT_VIDEO) 94.dp else 128.dp
+                    val thumbHeight = if (targetType == UploadTargetType.SHORT_VIDEO) 136.dp else 82.dp
+
+                    Box(
+                        modifier = Modifier
+                            .size(width = thumbWidth, height = thumbHeight)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF1E1E24))
+                            .clickable(onClick = onEditThumbnail)
+                            .testTag("details_edit_thumbnail_box")
+                    ) {
+                        if (thumbModel != null) {
+                            AsyncImage(
+                                model = thumbModel,
+                                contentDescription = "Video thumbnail",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
-                    }
-                } else {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(16.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.PermMedia,
-                            contentDescription = null,
-                            tint = YoutubeRed,
-                            modifier = Modifier.size(34.dp)
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "Select Video or Photo to Upload",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = IvoryText
-                        )
-                        Text(
-                            text = "Auto-detects 16:9 Video, 9:16 Short, or Banner",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MutedSilver
-                        )
-                    }
-                }
-            }
-
-            // Compact 34dp Media Picker Action Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        videoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, YoutubeRed.copy(alpha = 0.65f)),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = ObsidianElevated, contentColor = YoutubeRed),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                    modifier = Modifier.weight(1f).height(34.dp).testTag("studio_pick_video_button")
-                ) {
-                    Icon(Icons.Outlined.Videocam, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Video", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        runCatching {
-                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                            if (granted) {
-                                val outDir = File(context.cacheDir, "camera_capture").apply { mkdirs() }
-                                val videoFile = File(outDir, "vesper_cam_${System.currentTimeMillis()}.mp4")
-                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", videoFile)
-                                pendingCameraUri = uri
-                                cameraVideoLauncher.launch(uri)
-                            } else {
-                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                            }
-                        }.onFailure { e -> localError = "Camera error: ${e.message}" }
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, GlassBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = ObsidianElevated, contentColor = IvoryText),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                    modifier = Modifier.weight(1f).height(34.dp).testTag("studio_record_camera_button")
-                ) {
-                    Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Cam", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, GlassBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = ObsidianElevated, contentColor = IvoryText),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                    modifier = Modifier.weight(1f).height(34.dp).testTag("studio_pick_photo_button")
-                ) {
-                    Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Banner", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                }
-
-                OutlinedButton(
-                    onClick = { documentPickerLauncher.launch(arrayOf("video/*", "image/*")) },
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, GlassBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = ObsidianElevated, contentColor = MutedSilver),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                    modifier = Modifier.weight(1f).height(34.dp).testTag("studio_browse_files_button")
-                ) {
-                    Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Files", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                }
-            }
-
-            // Video Trimmer + Music + Thumbnail Tools
-            AnimatedVisibility(visible = selectedUri != null && selectedIsVideo) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val totalSec = (videoDurationMs / 1000f).coerceAtLeast(1f)
-                    if (totalSec > 2f) {
-                        Surface(
-                            color = ObsidianElevated,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, GlassBorder),
-                            modifier = Modifier.fillMaxWidth()
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(6.dp)
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.62f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Outlined.ContentCut, contentDescription = null, tint = YoutubeRed, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Trim Video", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = IvoryText)
-                                    }
-                                    Text(
-                                        text = "${formatSec(trimRangeSec.start.roundToInt())} – ${formatSec(trimRangeSec.endInclusive.roundToInt())}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = YoutubeRed
-                                    )
-                                }
-                                RangeSlider(
-                                    value = trimRangeSec,
-                                    onValueChange = { next ->
-                                        if (next.endInclusive - next.start >= 1f) {
-                                            trimRangeSec = next
-                                        }
-                                    },
-                                    valueRange = 0f..totalSec,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = YoutubeRed,
-                                        activeTrackColor = YoutubeRed
-                                    ),
-                                    modifier = Modifier.height(28.dp)
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Edit thumbnail",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        if (durationSec > 0) {
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.72f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                            ) {
+                                Text(
+                                    text = formatSec(durationSec),
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
                     }
 
-                    Surface(
-                        color = ObsidianElevated,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, GlassBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = YoutubeRed, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = if (pickedMusicUri != null) pickedMusicName else "Add Music from Phone",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = IvoryText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (pickedMusicUri != null) {
-                                        Text(
-                                            text = if (replaceOriginalAudio) "Replaces original audio" else "Mixed with video audio",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MutedSilver,
-                                            modifier = Modifier.clickable { replaceOriginalAudio = !replaceOriginalAudio }
-                                        )
-                                    }
-                                }
-                            }
-                            if (pickedMusicUri != null) {
-                                IconButton(
-                                    onClick = {
-                                        pickedMusicUri = null
-                                        pickedMusicName = ""
-                                    },
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Remove music", tint = RubyError, modifier = Modifier.size(16.dp))
-                                }
-                            } else {
-                                OutlinedButton(
-                                    onClick = { musicPickerLauncher.launch(arrayOf("audio/*")) },
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(30.dp).testTag("studio_pick_music_button")
-                                ) {
-                                    Text("Pick Audio", style = MaterialTheme.typography.labelSmall, color = YoutubeRed)
-                                }
-                            }
-                        }
-                    }
+                    Spacer(Modifier.width(14.dp))
 
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Thumbnail (Custom or Video Frame)",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = IvoryText
-                        )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Box(modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                            if (title.isEmpty()) {
+                                Text(
+                                    text = when (targetType) {
+                                        UploadTargetType.SHORT_VIDEO -> "Caption your Short"
+                                        UploadTargetType.BANNER -> "Caption your post"
+                                        UploadTargetType.LONG_VIDEO -> "Create a title"
+                                    },
+                                    color = secondaryColor,
+                                    fontSize = 17.sp
+                                )
+                            }
+                            BasicTextField(
+                                value = title,
+                                onValueChange = onTitleChange,
+                                textStyle = TextStyle(
+                                    color = textColor,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Normal
+                                ),
+                                cursorBrush = SolidColor(textColor),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("details_title_input")
+                            )
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(86.dp)
-                                    .height(54.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(ObsidianElevated)
-                                    .border(
-                                        width = if (customThumbUri != null) 2.dp else 1.dp,
-                                        color = if (customThumbUri != null) YoutubeRed else GlassBorder,
-                                        shape = RoundedCornerShape(8.dp)
-                                    )
-                                    .clickable {
-                                        thumbPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    }
-                                    .testTag("studio_custom_thumb_button"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (customThumbUri != null) {
-                                    AsyncImage(
-                                        model = customThumbUri,
-                                        contentDescription = "Custom thumbnail",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, tint = YoutubeRed, modifier = Modifier.size(18.dp))
-                                        Text("Custom", style = MaterialTheme.typography.labelSmall, color = MutedSilver)
-                                    }
-                                }
-                            }
-
-                            extractedFrameFiles.forEachIndexed { idx, file ->
-                                val isSelected = customThumbUri == null && selectedFrameIdx == idx
-                                Box(
-                                    modifier = Modifier
-                                        .width(86.dp)
-                                        .height(54.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .border(
-                                            width = if (isSelected) 2.dp else 1.dp,
-                                            color = if (isSelected) YoutubeRed else GlassBorder,
-                                            shape = RoundedCornerShape(8.dp)
-                                        )
-                                        .clickable {
-                                            customThumbUri = null
-                                            selectedFrameIdx = idx
-                                        }
+                            listOf("#shorts", "#viral", "#music", "#gaming", "#vlog", "#vesper").forEach { tag ->
+                                val used = caption.contains(tag, ignoreCase = true)
+                                Surface(
+                                    onClick = { onAppendHashtag(tag) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (used) Color.Black else MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                                 ) {
-                                    AsyncImage(
-                                        model = file,
-                                        contentDescription = "Frame ${idx + 1}",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
+                                    Text(
+                                        text = tag,
+                                        color = if (used) Color.White else textColor,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
                             }
                         }
                     }
                 }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+
+                // Creator Profile Identity Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VesperAvatar(
+                        avatarUrl = userProfile?.resolvedAvatarRef.orEmpty(),
+                        fallbackName = userProfile?.fullName ?: "Vesper Member",
+                        size = 40.dp
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = userProfile?.fullName?.ifBlank { "Vesper Member" } ?: "Vesper Member",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = textColor
+                        )
+                        Text(
+                            text = "@${userProfile?.username?.ifBlank { "member" } ?: "member"}",
+                            fontSize = 13.sp,
+                            color = secondaryColor
+                        )
+                    }
+                }
+
+                // Details Settings Rows (Matching Screenshot 3)
+                DetailsSettingRow(
+                    icon = if (visibility.equals("Private", ignoreCase = true)) Icons.Outlined.Lock else Icons.Outlined.Public,
+                    label = "Visibility",
+                    value = visibility,
+                    onClick = onOpenVisibility,
+                    testTag = "details_visibility_row"
+                )
+                DetailsSettingRow(
+                    icon = Icons.Outlined.Group,
+                    label = "Audience",
+                    value = if (isMadeForKids) "Yes, it's Made for Kids" else "No, it's not Made for Kids",
+                    onClick = onOpenAudience,
+                    testTag = "details_audience_row"
+                )
+                DetailsSettingRow(
+                    icon = Icons.Outlined.Description,
+                    label = if (caption.isBlank()) "Add description" else "Description",
+                    value = caption.ifBlank { null },
+                    onClick = onOpenDescription,
+                    testTag = "details_description_row"
+                )
+                DetailsSettingRow(
+                    icon = Icons.Outlined.SmartDisplay,
+                    label = "Format",
+                    value = when (targetType) {
+                        UploadTargetType.SHORT_VIDEO -> "Short (9:16)"
+                        UploadTargetType.LONG_VIDEO -> "Video (16:9)"
+                        UploadTargetType.BANNER -> "Post (Photo)"
+                    },
+                    onClick = onOpenFormat,
+                    testTag = "details_format_row"
+                )
+                DetailsSettingRow(
+                    icon = Icons.Outlined.Category,
+                    label = "Category",
+                    value = category,
+                    onClick = onOpenCategory,
+                    testTag = "details_category_row"
+                )
+                DetailsSettingRow(
+                    icon = Icons.Outlined.MusicNote,
+                    label = "Sound",
+                    value = soundLabel.ifBlank { "Original sound" },
+                    onClick = onOpenSound,
+                    testTag = "details_sound_row"
+                )
+
+                Spacer(Modifier.height(16.dp))
             }
 
-            VesperTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = if (targetType == UploadTargetType.BANNER) "Banner Title" else "Video Title",
-                placeholder = "Give your upload a catchy title...",
-                modifier = Modifier.testTag("studio_title_input")
-            )
-
-            VesperTextField(
-                value = caption,
-                onValueChange = { caption = it },
-                label = "Description",
-                placeholder = "Tell viewers about your upload...",
-                singleLine = false,
-                maxLines = 3,
-                modifier = Modifier.testTag("studio_caption_input")
-            )
-
-            Row(
+            // Bottom Pinned Black "Upload Short" Button (Exact Screenshot 3 Match!)
+            Surface(
+                onClick = onPublishClick,
+                shape = RoundedCornerShape(26.dp),
+                color = Color(0xFF0F0F12),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .height(50.dp)
+                    .testTag("studio_publish_button")
             ) {
-                STUDIO_CATEGORIES.forEach { cat ->
-                    val active = category == cat
-                    Surface(
-                        color = if (active) YoutubeRed else ObsidianElevated,
-                        shape = RoundedCornerShape(14.dp),
-                        border = if (!active) BorderStroke(1.dp, GlassBorder) else null,
-                        modifier = Modifier
-                            .height(28.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { category = cat }
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                            Text(
-                                text = cat,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (active) Color.White else MutedSilver
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf("Public" to Icons.Outlined.Public, "Private" to Icons.Outlined.Lock).forEach { (vis, icon) ->
-                    val active = visibility == vis
-                    Surface(
-                        color = if (active) YoutubeRed.copy(alpha = 0.12f) else ObsidianElevated,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (active) YoutubeRed else GlassBorder),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(32.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { visibility = vis }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Icon(icon, contentDescription = null, tint = if (active) YoutubeRed else MutedSilver, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = vis,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (active) YoutubeRed else MutedSilver
-                            )
-                        }
-                    }
-                }
-            }
-
-            TermsAcceptanceCheckbox(
-                checked = hasAgreedToTerms,
-                onCheckedChange = {
-                    hasAgreedToTerms = it
-                    if (it) localError = null
-                },
-                onReadTermsClick = { showTermsDialog = true },
-                testTag = "studio_terms_checkbox"
-            )
-
-            localError?.let {
-                Surface(
-                    color = RubyError.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(0.8.dp, RubyError.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = RubyError,
-                        modifier = Modifier.padding(10.dp)
+                        text = when (targetType) {
+                            UploadTargetType.SHORT_VIDEO -> "Upload Short"
+                            UploadTargetType.LONG_VIDEO -> "Upload Video"
+                            UploadTargetType.BANNER -> "Publish Post"
+                        },
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
                     )
                 }
             }
-
-            ShimmeringLuxuryButton(
-                text = when (targetType) {
-                    UploadTargetType.LONG_VIDEO -> "Publish Video"
-                    UploadTargetType.SHORT_VIDEO -> "Publish Short"
-                    UploadTargetType.BANNER -> "Publish Banner"
-                },
-                isLoading = false,
-                onClick = {
-                    localError = null
-                    val uri = selectedUri
-                    if (uri == null) {
-                        localError = "Please select or record a video or banner image first."
-                        return@ShimmeringLuxuryButton
-                    }
-                    if (!hasAgreedToTerms) {
-                        localError = "Please confirm that your upload follows our Terms & Community Guidelines."
-                        return@ShimmeringLuxuryButton
-                    }
-
-                    val trimStartMs = if (selectedIsVideo && videoDurationMs > 2000L) {
-                        (trimRangeSec.start * 1000f).toLong()
-                    } else null
-                    val trimEndMs = if (selectedIsVideo && videoDurationMs > 2000L) {
-                        (trimRangeSec.endInclusive * 1000f).toLong()
-                    } else null
-                    val trimmedSec = if (trimStartMs != null && trimEndMs != null) {
-                        ((trimEndMs - trimStartMs) / 1000L).toInt().coerceAtLeast(1)
-                    } else {
-                        (videoDurationMs / 1000L).toInt().coerceAtLeast(0)
-                    }
-                    val frameThumb = extractedFrameFiles.getOrNull(selectedFrameIdx)
-                    submittedFrameFile = frameThumb
-
-                    isPreviewActive = false
-                    onPublish(
-                        uri,
-                        selectedIsVideo,
-                        targetType,
-                        title,
-                        caption,
-                        category,
-                        visibility,
-                        trimStartMs,
-                        trimEndMs,
-                        pickedMusicUri,
-                        replaceOriginalAudio,
-                        customThumbUri,
-                        frameThumb,
-                        trimmedSec,
-                        when (targetType) {
-                            UploadTargetType.SHORT_VIDEO -> 9f / 16f
-                            UploadTargetType.BANNER -> 16f / 9f
-                            UploadTargetType.LONG_VIDEO -> detectedAspectRatio
-                        }
-                    )
-                    onDismiss()
-                },
-                testTag = "studio_publish_button",
-                modifier = Modifier
-                    .fillMaxWidth(0.76f)
-                    .align(Alignment.CenterHorizontally)
-            )
-
-            Spacer(Modifier.height(8.dp))
         }
     }
+}
 
-    if (showTermsDialog) {
-        TermsAndGuidelinesDialog(onDismiss = { showTermsDialog = false })
+@Composable
+private fun DetailsSettingRow(
+    icon: ImageVector,
+    label: String,
+    value: String?,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val textColor = MaterialTheme.colorScheme.onBackground
+    val secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = textColor,
+            modifier = Modifier.size(24.dp)
+        )
+        Spacer(Modifier.width(18.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            if (!value.isNullOrBlank()) {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    color = secondaryColor
+                )
+                Text(
+                    text = value,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    text = label,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = textColor
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.Filled.ChevronRight,
+            contentDescription = null,
+            tint = textColor.copy(alpha = 0.7f),
+            modifier = Modifier.size(22.dp)
+        )
     }
 }
 
@@ -893,20 +1669,6 @@ private fun formatSec(totalSec: Int): String {
     val mins = totalSec / 60
     val secs = totalSec % 60
     return "%d:%02d".format(mins, secs)
-}
-
-private fun resolveFileSizeBytes(context: Context, uri: Uri): Long {
-    runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (idx >= 0 && !cursor.isNull(idx)) {
-                    return cursor.getLong(idx)
-                }
-            }
-        }
-    }
-    return 0L
 }
 
 private fun detectIsVideo(context: Context, uri: Uri): Boolean {
@@ -943,45 +1705,4 @@ private fun resolveDisplayName(context: Context, uri: Uri): String {
         }
     }
     return uri.lastPathSegment?.substringAfterLast('/') ?: "Selected media"
-}
-
-@Composable
-private fun StudioTypeChip(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = if (selected) YoutubeRed.copy(alpha = 0.14f) else ObsidianElevated,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (selected) YoutubeRed else GlassBorder),
-        modifier = modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) YoutubeRed else MutedSilver,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(Modifier.width(3.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (selected) YoutubeRed else MutedSilver,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
 }

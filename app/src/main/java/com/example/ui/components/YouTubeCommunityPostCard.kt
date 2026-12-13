@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.content.Intent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,11 +14,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
@@ -25,7 +31,9 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
@@ -52,12 +60,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.PostItem
 import com.example.data.formatYouTubeCount
@@ -102,6 +116,7 @@ fun formatRelativeAge(createdMillis: Long?): String {
 fun YouTubeCommunityPostCard(
     post: PostItem,
     currentUserId: String,
+    isAuthorVerified: Boolean = false,
     onLikePost: () -> Unit,
     onDislikePost: () -> Unit = {},
     onOpenComments: () -> Unit,
@@ -110,18 +125,42 @@ fun YouTubeCommunityPostCard(
     onDeleteAllMyPosts: (() -> Unit)? = null,
     onReportPost: (() -> Unit)? = null,
     onBlockUser: (() -> Unit)? = null,
+    onToggleVisibility: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val isLiked = post.likedBy.contains(currentUserId)
     val isDisliked = post.dislikedBy.contains(currentUserId)
     val isOwner = post.resolvedAuthorId == currentUserId
     var menuExpanded by remember { mutableStateOf(false) }
+    var captionExpanded by remember(post.resolvedPostId) { mutableStateOf(false) }
+    var showPhotoViewer by remember(post.resolvedPostId) { mutableStateOf(false) }
     var lastVoteTapMs by remember(post.resolvedPostId) { mutableLongStateOf(0L) }
 
     val photoModel = rememberResolvedMediaModel(
         post.resolvedMediaRef.ifBlank { post.resolvedThumbRef },
         defaultExt = "jpg"
     )
+    val sharePost: () -> Unit = {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            val summary = post.caption.ifBlank { post.title }.ifBlank { "a post" }.take(120)
+            putExtra(
+                Intent.EXTRA_TEXT,
+                "Check out \"$summary\" by @${post.username.ifBlank { post.userFullName }} on Vesper!"
+            )
+        }
+        context.startActivity(Intent.createChooser(sendIntent, "Share Post"))
+    }
+    val fullDescription = buildString {
+        val t = post.title.trim()
+        val c = post.caption.trim()
+        if (t.isNotBlank()) append(t)
+        if (c.isNotBlank() && !c.equals(t, ignoreCase = true)) {
+            if (isNotEmpty()) append("\n")
+            append(c)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -145,14 +184,23 @@ fun YouTubeCommunityPostCard(
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = post.userFullName.ifBlank { post.username },
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = IvoryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier.clickable(onClick = onOpenChannel)
-                )
+                ) {
+                    Text(
+                        text = post.userFullName.ifBlank { post.username },
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = IvoryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isAuthorVerified) {
+                        OfficialVerifiedBadge(size = 14.dp)
+                    }
+                }
                 Text(
                     text = formatRelativeAge((post.createdAt ?: post.timestamp)?.toDate()?.time),
                     style = MaterialTheme.typography.labelSmall,
@@ -212,6 +260,23 @@ fun YouTubeCommunityPostCard(
                             }
                         )
                     }
+                    if (isOwner && onToggleVisibility != null) {
+                        val isPrivate = post.visibility.equals("Private", ignoreCase = true)
+                        DropdownMenuItem(
+                            text = { Text(if (isPrivate) "Make Public" else "Make Private", color = IvoryText) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isPrivate) Icons.Outlined.Public else Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = IvoryText
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onToggleVisibility()
+                            }
+                        )
+                    }
                     if (isOwner && onDeletePost != null) {
                         DropdownMenuItem(
                             text = { Text("Delete", color = RubyError) },
@@ -236,28 +301,58 @@ fun YouTubeCommunityPostCard(
             }
         }
 
-        // 2. Caption Text
-        val captionText = post.caption.ifBlank { post.title }
-        if (captionText.isNotBlank()) {
-            Text(
-                text = captionText,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 20.sp),
-                color = IvoryText,
+        // 2. Caption / Description Text with expandable '...more'
+        if (fullDescription.isNotBlank()) {
+            val needsTruncate = fullDescription.length > 130 || fullDescription.count { it == '\n' } >= 3
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable(enabled = needsTruncate) { captionExpanded = !captionExpanded }
+                    .animateContentSize()
                     .padding(horizontal = 14.dp, vertical = 6.dp)
-            )
+            ) {
+                if (!captionExpanded && needsTruncate) {
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = IvoryText)) {
+                                append(fullDescription.take(120).trimEnd())
+                                append("  ")
+                            }
+                            withStyle(SpanStyle(color = MutedSilver, fontWeight = FontWeight.SemiBold)) {
+                                append("...more")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 20.sp),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Text(
+                        text = fullDescription,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 20.sp),
+                        color = IvoryText
+                    )
+                    if (needsTruncate) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Show less",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MutedSilver
+                        )
+                    }
+                }
+            }
         }
 
-        // 3. Full-width photo
+        // 3. Full-width crisp photo (edge-to-edge like YouTube Community Feed, tap to expand)
         val safeAspect = if (post.aspectRatio in 0.5f..2.5f) post.aspectRatio else (4f / 3f)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .padding(top = 4.dp)
                 .aspectRatio(safeAspect)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF141418)),
+                .background(Color(0xFF141418))
+                .clickable { showPhotoViewer = true },
             contentAlignment = Alignment.Center
         ) {
             if (photoModel != null) {
@@ -270,18 +365,18 @@ fun YouTubeCommunityPostCard(
             }
         }
 
-        // 4. Action bar: Like, Dislike, Share, Comments
+        // 4. Exact YouTube Photo Action Bar: [👍 344k   👎]   ......   [↪   💬 1.5k]
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Thumbs up + count
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable {
                         val now = System.currentTimeMillis()
                         if (now - lastVoteTapMs >= 650L) {
@@ -295,20 +390,23 @@ fun YouTubeCommunityPostCard(
                 Icon(
                     imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                     contentDescription = "Like",
-                    tint = if (isLiked) YoutubeRed else IvoryText,
-                    modifier = Modifier.size(19.dp)
+                    tint = IvoryText,
+                    modifier = Modifier.size(21.dp)
                 )
                 if (post.likesCount > 0L) {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(7.dp))
                     Text(
                         text = formatYouTubeCount(post.likesCount),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (isLiked) YoutubeRed else IvoryText
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = IvoryText
                     )
                 }
             }
 
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(14.dp))
 
             // Thumbs down
             IconButton(
@@ -319,23 +417,42 @@ fun YouTubeCommunityPostCard(
                         onDislikePost()
                     }
                 },
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier
+                    .size(38.dp)
+                    .testTag("post_dislike_button_${post.resolvedPostId}")
             ) {
                 Icon(
                     imageVector = if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
                     contentDescription = "Dislike",
-                    tint = if (isDisliked) YoutubeRed else IvoryText,
-                    modifier = Modifier.size(19.dp)
+                    tint = IvoryText,
+                    modifier = Modifier.size(21.dp)
                 )
             }
 
             Spacer(Modifier.weight(1f))
 
+            // Share icon
+            IconButton(
+                onClick = sharePost,
+                modifier = Modifier
+                    .size(38.dp)
+                    .testTag("post_share_button_${post.resolvedPostId}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Share,
+                    contentDescription = "Share post",
+                    tint = IvoryText,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+
+            Spacer(Modifier.width(8.dp))
+
             // Comments + count
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable(onClick = onOpenComments)
                     .padding(horizontal = 8.dp, vertical = 6.dp)
                     .testTag("post_comment_button_${post.resolvedPostId}")
@@ -344,15 +461,191 @@ fun YouTubeCommunityPostCard(
                     imageVector = Icons.Outlined.ChatBubbleOutline,
                     contentDescription = "Comments",
                     tint = IvoryText,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(21.dp)
                 )
                 if (post.commentsCount > 0L) {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(7.dp))
                     Text(
                         text = formatYouTubeCount(post.commentsCount),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
                         color = IvoryText
                     )
+                }
+            }
+        }
+    }
+
+    if (showPhotoViewer) {
+        Dialog(
+            onDismissRequest = { showPhotoViewer = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { showPhotoViewer = false },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close photo",
+                            tint = Color.White
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    VesperAvatar(
+                        avatarUrl = post.userAvatarUrl,
+                        fallbackName = post.userFullName.ifBlank { post.username },
+                        size = 30.dp
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = post.userFullName.ifBlank { post.username },
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isAuthorVerified) {
+                        Spacer(Modifier.width(5.dp))
+                        OfficialVerifiedBadge(size = 14.dp)
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (photoModel != null) {
+                        AsyncImage(
+                            model = photoModel,
+                            contentDescription = post.resolvedTitle.ifBlank { "Community photo" },
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                if (fullDescription.isNotBlank()) {
+                    Text(
+                        text = fullDescription,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable {
+                                val now = System.currentTimeMillis()
+                                if (now - lastVoteTapMs >= 650L) {
+                                    lastVoteTapMs = now
+                                    onLikePost()
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                            contentDescription = "Like",
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        if (post.likesCount > 0L) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = formatYouTubeCount(post.likesCount),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    IconButton(
+                        onClick = {
+                            val now = System.currentTimeMillis()
+                            if (now - lastVoteTapMs >= 650L) {
+                                lastVoteTapMs = now
+                                onDislikePost()
+                            }
+                        },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
+                            contentDescription = "Dislike",
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(
+                        onClick = sharePost,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Share,
+                            contentDescription = "Share post",
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable {
+                                showPhotoViewer = false
+                                onOpenComments()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ChatBubbleOutline,
+                            contentDescription = "Comments",
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        if (post.commentsCount > 0L) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = formatYouTubeCount(post.commentsCount),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -373,6 +666,7 @@ fun YouTubeVideoRow(
     onDeleteAllMyPosts: (() -> Unit)? = null,
     onReport: (() -> Unit)? = null,
     onBlockUser: (() -> Unit)? = null,
+    onToggleVisibility: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val thumbModel = rememberResolvedMediaModel(
@@ -386,16 +680,16 @@ fun YouTubeVideoRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 5.dp)
+            .padding(horizontal = 16.dp, vertical = 7.dp)
             .testTag("channel_video_row_${post.resolvedPostId}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Thumbnail on left
         Box(
             modifier = Modifier
-                .width(138.dp)
+                .width(158.dp)
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(Color(0xFF141418)),
             contentAlignment = Alignment.Center
         ) {
@@ -415,7 +709,7 @@ fun YouTubeVideoRow(
                     shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(4.dp)
+                        .padding(5.dp)
                 ) {
                     val mins = post.durationSec / 60
                     val secs = post.durationSec % 60
@@ -423,28 +717,33 @@ fun YouTubeVideoRow(
                         text = "%d:%02d".format(mins, secs),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                     )
                 }
             }
         }
 
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(14.dp))
 
         // Title + Meta on right
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = post.resolvedTitle.ifBlank { post.caption.ifBlank { "Untitled Video" } },
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
                 color = IvoryText,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(4.dp))
             val age = formatRelativeAge((post.createdAt ?: post.timestamp)?.toDate()?.time)
+            val visPrefix = if (post.visibility.equals("Private", ignoreCase = true)) "Private • " else ""
             Text(
-                text = "${formatYouTubeCount(post.viewsCount)} views • $age",
-                style = MaterialTheme.typography.labelSmall,
+                text = "$visPrefix${formatYouTubeCount(post.viewsCount)} views • $age",
+                style = MaterialTheme.typography.bodySmall,
                 color = MutedSilver,
                 maxLines = 1
             )
@@ -495,6 +794,23 @@ fun YouTubeVideoRow(
                         }
                     )
                 }
+                if (onToggleVisibility != null) {
+                    val isPrivate = post.visibility.equals("Private", ignoreCase = true)
+                    DropdownMenuItem(
+                        text = { Text(if (isPrivate) "Make Public" else "Make Private", color = IvoryText) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isPrivate) Icons.Outlined.Public else Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = IvoryText
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onToggleVisibility()
+                        }
+                    )
+                }
                 if (onDelete != null) {
                     DropdownMenuItem(
                         text = { Text("Delete", color = RubyError) },
@@ -535,6 +851,7 @@ fun YouTubeShortGridTile(
     onDeleteAllMyPosts: (() -> Unit)? = null,
     onReport: (() -> Unit)? = null,
     onBlockUser: (() -> Unit)? = null,
+    onToggleVisibility: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val thumbModel = rememberResolvedMediaModel(
@@ -580,6 +897,25 @@ fun YouTubeShortGridTile(
                 .height(64.dp)
                 .background(tileScrimBrush)
         )
+
+        if (post.visibility.equals("Private", ignoreCase = true)) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.76f),
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = "Private Short",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp, vertical = 3.dp)
+                        .size(11.dp)
+                )
+            }
+        }
 
         // 3-dots menu at top right
         Box(
@@ -631,6 +967,23 @@ fun YouTubeShortGridTile(
                         }
                     )
                 }
+                if (onToggleVisibility != null) {
+                    val isPrivate = post.visibility.equals("Private", ignoreCase = true)
+                    DropdownMenuItem(
+                        text = { Text(if (isPrivate) "Make Public" else "Make Private", color = IvoryText) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isPrivate) Icons.Outlined.Public else Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = IvoryText
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onToggleVisibility()
+                        }
+                    )
+                }
                 if (onDelete != null) {
                     DropdownMenuItem(
                         text = { Text("Delete", color = RubyError) },
@@ -657,22 +1010,21 @@ fun YouTubeShortGridTile(
         // View count at bottom left
         Text(
             text = "${formatYouTubeCount(post.viewsCount)} views",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.sp,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
             ),
             color = Color.White,
             maxLines = 1,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .padding(horizontal = 8.dp, vertical = 8.dp)
         )
     }
 }
 
 /**
  * YouTube Sub-Chips Row (e.g. Latest, Popular, Oldest)
- * Matches Screenshot_20261210_213747_c7b3ae9f.jpg
  */
 @Composable
 fun YouTubeSubChipsRow(
@@ -683,8 +1035,8 @@ fun YouTubeSubChipsRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         ShortsSortOrder.entries.forEach { order ->
             val isSelected = selectedSort == order
@@ -694,21 +1046,25 @@ fun YouTubeSubChipsRow(
                 ShortsSortOrder.OLDEST -> "Oldest"
             }
             Surface(
-                color = if (isSelected) IvoryText else ObsidianElevated,
-                shape = RoundedCornerShape(8.dp),
+                color = if (isSelected) Color(0xFF0F0F12) else ObsidianElevated,
+                shape = RoundedCornerShape(10.dp),
+                border = if (isSelected) BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)) else null,
                 modifier = Modifier
-                    .height(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable { onSelectSort(order) }
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 12.dp)
+                    modifier = Modifier.padding(horizontal = 15.dp)
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (isSelected) ObsidianVoid else IvoryText
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = if (isSelected) Color.White else IvoryText
                     )
                 }
             }

@@ -20,6 +20,7 @@ object FeedRecommendationEngine {
         watchHistoryIds: List<String> = emptyList(),
         followingUserIds: Set<String> = emptySet(),
         blockedUserIds: Set<String> = emptySet(),
+        refreshEpoch: Int = 0,
         nowMillis: Long = System.currentTimeMillis()
     ): List<PostItem> = rankByType(
         posts = posts,
@@ -28,6 +29,7 @@ object FeedRecommendationEngine {
         watchHistoryIds = watchHistoryIds,
         followingUserIds = followingUserIds,
         blockedUserIds = blockedUserIds,
+        refreshEpoch = refreshEpoch,
         nowMillis = nowMillis
     )
 
@@ -37,6 +39,7 @@ object FeedRecommendationEngine {
         watchHistoryIds: List<String> = emptyList(),
         followingUserIds: Set<String> = emptySet(),
         blockedUserIds: Set<String> = emptySet(),
+        refreshEpoch: Int = 0,
         nowMillis: Long = System.currentTimeMillis()
     ): List<PostItem> = rankByType(
         posts = posts,
@@ -45,6 +48,7 @@ object FeedRecommendationEngine {
         watchHistoryIds = watchHistoryIds,
         followingUserIds = followingUserIds,
         blockedUserIds = blockedUserIds,
+        refreshEpoch = refreshEpoch,
         nowMillis = nowMillis
     )
 
@@ -55,6 +59,7 @@ object FeedRecommendationEngine {
         watchHistoryIds: List<String>,
         followingUserIds: Set<String>,
         blockedUserIds: Set<String>,
+        refreshEpoch: Int,
         nowMillis: Long
     ): List<PostItem> {
         val visible = posts.filter { post ->
@@ -90,6 +95,7 @@ object FeedRecommendationEngine {
                         categoryWeights = categoryWeights,
                         creatorWeights = creatorWeights,
                         followingUserIds = followingUserIds,
+                        refreshEpoch = refreshEpoch,
                         nowMillis = nowMillis
                     )
                 }.thenByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
@@ -102,6 +108,7 @@ object FeedRecommendationEngine {
         categoryWeights: Map<String, Double>,
         creatorWeights: Map<String, Double>,
         followingUserIds: Set<String>,
+        refreshEpoch: Int = 0,
         nowMillis: Long = System.currentTimeMillis()
     ): Double {
         val createdMs = (post.createdAt ?: post.timestamp)?.toDate()?.time ?: nowMillis
@@ -125,7 +132,13 @@ object FeedRecommendationEngine {
         // Gentle novelty penalty if the user already watched this exact item
         val alreadyWatchedPenalty = if (watchedSet.contains(post.resolvedPostId)) -10.0 else 0.0
 
-        return freshnessScore + engagementScore + catAffinity + creatorAffinity + subscriptionBoost + alreadyWatchedPenalty
+        // Subtle deterministic rotation when user pulls to refresh so feed never feels frozen in place
+        val refreshRotationBoost = if (refreshEpoch > 0) {
+            val mixedHash = (post.resolvedPostId.hashCode() xor (refreshEpoch * 0x9E3779B9.toInt()))
+            ((mixedHash ushr 1) % 100) * 0.16
+        } else 0.0
+
+        return freshnessScore + engagementScore + catAffinity + creatorAffinity + subscriptionBoost + alreadyWatchedPenalty + refreshRotationBoost
     }
 }
 
