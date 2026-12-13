@@ -603,13 +603,13 @@ fun CameraCaptureStep(
             }
         }
 
-        // Bottom Controls: Gallery + Record Shutter + Files + Mode Strip
+        // Bottom Controls: Gallery + Record Shutter + Files + Mode Strip (Safe clearance above navigation bar)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(bottom = 14.dp),
+                .padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {

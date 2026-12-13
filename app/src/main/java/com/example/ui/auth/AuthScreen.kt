@@ -72,7 +72,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.AppAdminConfig
 import com.example.data.FirebaseBootstrap
 import com.example.data.VesperRepository
 import com.example.data.VesperSettingsStore
@@ -118,6 +120,8 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val appConfig by remember(repository) { repository.observeAppAdminConfig() }
+        .collectAsStateWithLifecycle(initialValue = AppAdminConfig())
 
     val submitEmailAuth: () -> Unit = {
         focusManager.clearFocus()
@@ -125,6 +129,9 @@ fun AuthScreen(
         val cleanEmail = email.trim()
         val parsedAge = ageYears.trim().toIntOrNull()
         when {
+            isSignUpMode && appConfig.signupsDisabled -> {
+                errorMessage = "New account registrations are currently paused by Admin."
+            }
             cleanEmail.isBlank() || !cleanEmail.contains("@") -> {
                 errorMessage = "Enter a valid email address."
             }
@@ -134,10 +141,10 @@ fun AuthScreen(
             isSignUpMode && (fullName.isBlank() || username.isBlank()) -> {
                 errorMessage = "Channel Name and Username are required to create your channel."
             }
-            isSignUpMode && (parsedAge == null || parsedAge < 20) -> {
+            isSignUpMode && appConfig.strictAgeGate20Plus && (parsedAge == null || parsedAge < 20) -> {
                 errorMessage = "Access restricted: You must be at least 20 years old to register. Users under 20 are strictly prohibited."
             }
-            isSignUpMode && !agreedToAge20Plus -> {
+            isSignUpMode && appConfig.strictAgeGate20Plus && !agreedToAge20Plus -> {
                 errorMessage = "Please tick the 20+ age legal certification & platform liability waiver to register."
             }
             isSignUpMode && !agreedToTerms -> {
@@ -276,6 +283,37 @@ fun AuthScreen(
                         }
                     )
 
+                    if (appConfig.isAppShutdown || (isSignUpMode && appConfig.signupsDisabled)) {
+                        Surface(
+                            color = RubyError.copy(alpha = 0.11f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.8.dp, RubyError.copy(alpha = 0.42f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = RubyError,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (appConfig.isAppShutdown) {
+                                        "${appConfig.shutdownTitle.ifBlank { "App Paused" }}: Only Administrator sign-in is active right now."
+                                    } else {
+                                        "New registrations are temporarily paused by Admin."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RubyError
+                                )
+                            }
+                        }
+                    }
+
                     AnimatedVisibility(
                         visible = isSignUpMode,
                         enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
@@ -328,22 +366,24 @@ fun AuthScreen(
                                 ),
                                 modifier = Modifier.testTag("auth_username_input")
                             )
-                            VesperTextField(
-                                value = ageYears,
-                                onValueChange = { raw ->
-                                    ageYears = raw.filter { it.isDigit() }.take(3)
-                                },
-                                label = "Your Age (Must be 20+)",
-                                placeholder = "e.g. 21",
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Number,
-                                    imeAction = ImeAction.Next
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                                ),
-                                modifier = Modifier.testTag("auth_age_input")
-                            )
+                            if (appConfig.strictAgeGate20Plus) {
+                                VesperTextField(
+                                    value = ageYears,
+                                    onValueChange = { raw ->
+                                        ageYears = raw.filter { it.isDigit() }.take(3)
+                                    },
+                                    label = "Your Age (Must be 20+)",
+                                    placeholder = "e.g. 21",
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Number,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                                    ),
+                                    modifier = Modifier.testTag("auth_age_input")
+                                )
+                            }
                         }
                     }
 
@@ -432,14 +472,16 @@ fun AuthScreen(
                         exit = fadeOut(tween(140)) + shrinkVertically(tween(180))
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Age20PlusCertificationCheckbox(
-                                checked = agreedToAge20Plus,
-                                onCheckedChange = {
-                                    agreedToAge20Plus = it
-                                    if (it) errorMessage = null
-                                },
-                                testTag = "auth_age_checkbox"
-                            )
+                            if (appConfig.strictAgeGate20Plus) {
+                                Age20PlusCertificationCheckbox(
+                                    checked = agreedToAge20Plus,
+                                    onCheckedChange = {
+                                        agreedToAge20Plus = it
+                                        if (it) errorMessage = null
+                                    },
+                                    testTag = "auth_age_checkbox"
+                                )
+                            }
                             TermsAcceptanceCheckbox(
                                 checked = agreedToTerms,
                                 onCheckedChange = {

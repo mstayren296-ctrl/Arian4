@@ -60,6 +60,17 @@ data class UserProfile(
     val totalViews: Long = 0L,
     val totalLikesReceived: Long = 0L,
     val isVerified: Boolean = false,
+    val isBanned: Boolean = false,
+    val banReason: String = "",
+    val bannedAtMillis: Long = 0L,
+    val isShadowBanned: Boolean = false,
+    val isUploadBlocked: Boolean = false,
+    val isCommentBlocked: Boolean = false,
+    val isCallBlocked: Boolean = false,
+    val adminNote: String = "",
+    val roleLabel: String = "",
+    val followersOverride: Boolean = false,
+    val statsUpdatedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     val resolvedUid: String
@@ -74,10 +85,21 @@ data class UserProfile(
     val isOfficialAccount: Boolean
         get() = isVerified || email.trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true)
 
+    val isOwnerAccount: Boolean
+        get() = email.trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true)
+
     val resolvedFollowersCount: Long
         get() {
-            val base = maxOf(followersCount, followers.size.toLong())
-            return if (isOfficialAccount) maxOf(base, OFFICIAL_MINIMUM_FOLLOWERS) else base
+            val base = if (followersOverride) {
+                followersCount.coerceAtLeast(0L)
+            } else {
+                maxOf(followersCount, followers.size.toLong())
+            }
+            return if (isOwnerAccount && !followersOverride) {
+                maxOf(base, OFFICIAL_MINIMUM_FOLLOWERS)
+            } else {
+                base
+            }
         }
 
     val resolvedFollowingCount: Long
@@ -137,6 +159,14 @@ data class PostItem(
     val soundAuthorUsername: String = "",
     val soundSourceMediaRef: String = "",
     val soundThumbRef: String = "",
+    val isPinned: Boolean = false,
+    val isFeatured: Boolean = false,
+    val isAgeRestricted: Boolean = false,
+    val commentsLocked: Boolean = false,
+    val adminNote: String = "",
+    val likesOverride: Boolean = false,
+    val dislikesOverride: Boolean = false,
+    val statsUpdatedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     val timestamp: Timestamp? = null
 ) {
@@ -325,6 +355,42 @@ data class ContentReport(
     val createdAtMillis: Long = 0L
 )
 
+@Keep
+@IgnoreExtraProperties
+data class AppAdminConfig(
+    val isAppShutdown: Boolean = false,
+    val shutdownTitle: String = "Vesper is Temporarily Paused",
+    val shutdownMessage: String = "Scheduled upgrades and safety maintenance are in progress. Please check back shortly.",
+    val maintenanceEta: String = "Back soon",
+    val readOnlyMode: Boolean = false,
+    val uploadsDisabled: Boolean = false,
+    val shortsDisabled: Boolean = false,
+    val photoPostsDisabled: Boolean = false,
+    val commentsDisabled: Boolean = false,
+    val likesDisabled: Boolean = false,
+    val signupsDisabled: Boolean = false,
+    val groupCallsDisabled: Boolean = false,
+    val groupCreationDisabled: Boolean = false,
+    val voiceNotesDisabled: Boolean = false,
+    val searchDisabled: Boolean = false,
+    val reportsDisabled: Boolean = false,
+    val profileEditsDisabled: Boolean = false,
+    val followActionsDisabled: Boolean = false,
+    val autoPlayFeedDisabled: Boolean = false,
+    val downloadsDisabled: Boolean = false,
+    val announcementEnabled: Boolean = false,
+    val announcementText: String = "",
+    val announcementType: String = "info",
+    val pinnedPostId: String = "",
+    val defaultPostVisibility: String = "Public",
+    val strictAgeGate20Plus: Boolean = true,
+    val maxUploadTitleLength: Int = 120,
+    val blockedKeywords: List<String> = emptyList(),
+    val adminUids: List<String> = emptyList(),
+    val updatedAtMillis: Long = 0L,
+    val updatedBy: String = ""
+)
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
@@ -355,6 +421,17 @@ object FirestoreMappers {
             totalViews = data.long("totalViews", "total_views"),
             totalLikesReceived = data.long("totalLikesReceived", "total_likes_received"),
             isVerified = data.bool("isVerified", "verified", "is_verified"),
+            isBanned = data.bool("isBanned", "is_banned"),
+            banReason = data.str("banReason", "ban_reason"),
+            bannedAtMillis = data.long("bannedAtMillis", "banned_at_millis"),
+            isShadowBanned = data.bool("isShadowBanned", "is_shadow_banned"),
+            isUploadBlocked = data.bool("isUploadBlocked", "is_upload_blocked"),
+            isCommentBlocked = data.bool("isCommentBlocked", "is_comment_blocked"),
+            isCallBlocked = data.bool("isCallBlocked", "is_call_blocked"),
+            adminNote = data.str("adminNote", "admin_note"),
+            roleLabel = data.str("roleLabel", "role_label"),
+            followersOverride = data.bool("followersOverride", "followers_override"),
+            statsUpdatedAtMillis = data.long("statsUpdatedAtMillis", "stats_updated_at_millis"),
             createdAt = data.timestamp("createdAt", "timestamp")
         )
     }
@@ -368,8 +445,12 @@ object FirestoreMappers {
         val mediaTypeField = data.str("media_type", "mediaType")
         val likedBy = data.strList("likedBy", "liked_by")
         val dislikedBy = data.strList("dislikedBy", "disliked_by")
-        val likesCount = maxOf(data.long("likesCount", "likes_count"), likedBy.size.toLong())
-        val dislikesCount = maxOf(data.long("dislikesCount", "dislikes_count"), dislikedBy.size.toLong())
+        val likesOverride = data.bool("likesOverride", "likes_override")
+        val dislikesOverride = data.bool("dislikesOverride", "dislikes_override")
+        val rawLikes = data.long("likesCount", "likes_count").coerceAtLeast(0L)
+        val rawDislikes = data.long("dislikesCount", "dislikes_count").coerceAtLeast(0L)
+        val likesCount = if (likesOverride) rawLikes else maxOf(rawLikes, likedBy.size.toLong())
+        val dislikesCount = if (dislikesOverride) rawDislikes else maxOf(rawDislikes, dislikedBy.size.toLong())
         val aspect = data.float("aspectRatio", "aspect_ratio", default = 16f / 9f)
             .let { if (it <= 0f || it.isNaN()) 16f / 9f else it }
 
@@ -408,10 +489,70 @@ object FirestoreMappers {
             soundAuthorUsername = data.str("soundAuthorUsername", "sound_author_username"),
             soundSourceMediaRef = data.str("soundSourceMediaRef", "sound_source_media_ref"),
             soundThumbRef = data.str("soundThumbRef", "sound_thumb_ref"),
+            isPinned = data.bool("isPinned", "is_pinned"),
+            isFeatured = data.bool("isFeatured", "is_featured"),
+            isAgeRestricted = data.bool("isAgeRestricted", "is_age_restricted"),
+            commentsLocked = data.bool("commentsLocked", "comments_locked"),
+            adminNote = data.str("adminNote", "admin_note"),
+            likesOverride = likesOverride,
+            dislikesOverride = dislikesOverride,
+            statsUpdatedAtMillis = data.long("statsUpdatedAtMillis", "stats_updated_at_millis"),
             createdAt = data.timestamp("createdAt", "timestamp"),
             timestamp = data.timestamp("timestamp", "createdAt")
         )
     }
+
+    fun mapToAppAdminConfig(data: Map<String, Any?>): AppAdminConfig = AppAdminConfig(
+        isAppShutdown = data.bool("isAppShutdown"),
+        shutdownTitle = data.str("shutdownTitle").ifBlank { "Vesper is Temporarily Paused" },
+        shutdownMessage = data.str("shutdownMessage").ifBlank {
+            "Scheduled upgrades and safety maintenance are in progress. Please check back shortly."
+        },
+        maintenanceEta = data.str("maintenanceEta").ifBlank { "Back soon" },
+        readOnlyMode = data.bool("readOnlyMode"),
+        uploadsDisabled = data.bool("uploadsDisabled"),
+        shortsDisabled = data.bool("shortsDisabled"),
+        photoPostsDisabled = data.bool("photoPostsDisabled"),
+        commentsDisabled = data.bool("commentsDisabled"),
+        likesDisabled = data.bool("likesDisabled"),
+        signupsDisabled = data.bool("signupsDisabled"),
+        groupCallsDisabled = data.bool("groupCallsDisabled"),
+        groupCreationDisabled = data.bool("groupCreationDisabled"),
+        voiceNotesDisabled = data.bool("voiceNotesDisabled"),
+        searchDisabled = data.bool("searchDisabled"),
+        reportsDisabled = data.bool("reportsDisabled"),
+        profileEditsDisabled = data.bool("profileEditsDisabled"),
+        followActionsDisabled = data.bool("followActionsDisabled"),
+        autoPlayFeedDisabled = data.bool("autoPlayFeedDisabled"),
+        downloadsDisabled = data.bool("downloadsDisabled"),
+        announcementEnabled = data.bool("announcementEnabled"),
+        announcementText = data.str("announcementText"),
+        announcementType = data.str("announcementType").ifBlank { "info" },
+        pinnedPostId = data.str("pinnedPostId"),
+        defaultPostVisibility = data.str("defaultPostVisibility").ifBlank { "Public" },
+        strictAgeGate20Plus = data.bool("strictAgeGate20Plus", default = true),
+        maxUploadTitleLength = data.long("maxUploadTitleLength", default = 120L).toInt().coerceIn(30, 300),
+        blockedKeywords = data.strList("blockedKeywords"),
+        adminUids = data.strList("adminUids"),
+        updatedAtMillis = data.long("updatedAtMillis"),
+        updatedBy = data.str("updatedBy")
+    )
+
+    fun mapToContentReport(docId: String, data: Map<String, Any?>): ContentReport = ContentReport(
+        id = docId.ifBlank { data.str("id") },
+        targetType = data.str("targetType").ifBlank { "video" },
+        targetId = data.str("targetId"),
+        postId = data.str("postId"),
+        targetAuthorId = data.str("targetAuthorId"),
+        targetAuthorUsername = data.str("targetAuthorUsername"),
+        targetTitle = data.str("targetTitle"),
+        reporterUid = data.str("reporterUid"),
+        reporterUsername = data.str("reporterUsername"),
+        reason = data.str("reason"),
+        details = data.str("details"),
+        status = data.str("status").ifBlank { "pending" },
+        createdAtMillis = data.long("createdAtMillis")
+    )
 
     fun mapToGroupRoom(docId: String, data: Map<String, Any?>): GroupRoom {
         val hash = data.str("passwordHash", "password_hash")

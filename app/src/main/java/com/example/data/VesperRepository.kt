@@ -266,23 +266,37 @@ class VesperRepository(
     private fun mergeUserProfiles(primary: UserProfile?, secondary: UserProfile?): UserProfile? {
         if (primary == null) return secondary
         if (secondary == null) return primary
+        val usePrimaryStats = primary.statsUpdatedAtMillis >= secondary.statsUpdatedAtMillis
+        val statsWinner = if (usePrimaryStats) primary else secondary
+        val statsOther = if (usePrimaryStats) secondary else primary
         return primary.copy(
-            fullName = primary.fullName.ifBlank { secondary.fullName },
-            username = primary.username.ifBlank { secondary.username },
+            fullName = statsWinner.fullName.ifBlank { statsOther.fullName },
+            username = statsWinner.username.ifBlank { statsOther.username },
             email = primary.email.ifBlank { secondary.email },
-            profilePicFileId = primary.profilePicFileId.ifBlank { secondary.profilePicFileId },
-            avatarUrl = primary.avatarUrl.ifBlank { secondary.avatarUrl },
-            bannerFileId = primary.bannerFileId.ifBlank { secondary.bannerFileId },
-            bannerUrl = primary.bannerUrl.ifBlank { secondary.bannerUrl },
-            bio = primary.bio.ifBlank { secondary.bio },
-            followersCount = maxOf(primary.followersCount, secondary.followersCount),
-            followingCount = maxOf(primary.followingCount, secondary.followingCount),
+            profilePicFileId = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.profilePicFileId else primary.profilePicFileId.ifBlank { secondary.profilePicFileId },
+            avatarUrl = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.avatarUrl else primary.avatarUrl.ifBlank { secondary.avatarUrl },
+            bannerFileId = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.bannerFileId else primary.bannerFileId.ifBlank { secondary.bannerFileId },
+            bannerUrl = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.bannerUrl else primary.bannerUrl.ifBlank { secondary.bannerUrl },
+            bio = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.bio else primary.bio.ifBlank { secondary.bio },
+            followersCount = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.followersCount else maxOf(primary.followersCount, secondary.followersCount),
+            followingCount = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.followingCount else maxOf(primary.followingCount, secondary.followingCount),
             followers = (primary.followers + secondary.followers).distinct(),
             following = (primary.following + secondary.following).distinct(),
-            watchTimeMinutes = maxOf(primary.watchTimeMinutes, secondary.watchTimeMinutes),
-            totalViews = maxOf(primary.totalViews, secondary.totalViews),
-            totalLikesReceived = maxOf(primary.totalLikesReceived, secondary.totalLikesReceived),
-            isVerified = primary.isVerified || secondary.isVerified
+            watchTimeMinutes = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.watchTimeMinutes else maxOf(primary.watchTimeMinutes, secondary.watchTimeMinutes),
+            totalViews = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.totalViews else maxOf(primary.totalViews, secondary.totalViews),
+            totalLikesReceived = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.totalLikesReceived else maxOf(primary.totalLikesReceived, secondary.totalLikesReceived),
+            isVerified = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.isVerified else (primary.isVerified || secondary.isVerified),
+            isBanned = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.isBanned else (primary.isBanned || secondary.isBanned),
+            banReason = statsWinner.banReason.ifBlank { statsOther.banReason },
+            bannedAtMillis = maxOf(primary.bannedAtMillis, secondary.bannedAtMillis),
+            isShadowBanned = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.isShadowBanned else (primary.isShadowBanned || secondary.isShadowBanned),
+            isUploadBlocked = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.isUploadBlocked else (primary.isUploadBlocked || secondary.isUploadBlocked),
+            isCommentBlocked = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.isCommentBlocked else (primary.isCommentBlocked || secondary.isCommentBlocked),
+            isCallBlocked = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.isCallBlocked else (primary.isCallBlocked || secondary.isCallBlocked),
+            adminNote = statsWinner.adminNote.ifBlank { statsOther.adminNote },
+            roleLabel = statsWinner.roleLabel.ifBlank { statsOther.roleLabel },
+            followersOverride = if (statsWinner.statsUpdatedAtMillis > 0L) statsWinner.followersOverride else (primary.followersOverride || secondary.followersOverride),
+            statsUpdatedAtMillis = maxOf(primary.statsUpdatedAtMillis, secondary.statsUpdatedAtMillis)
         )
     }
 
@@ -1283,7 +1297,7 @@ class VesperRepository(
         val ownerId = (rtdbSnap?.toStringAnyMap()?.get("userId") as? String)
             ?: (rtdbSnap?.toStringAnyMap()?.get("author_id") as? String)
             ?: fsSnap?.getString("userId").orEmpty().ifBlank { fsSnap?.getString("author_id").orEmpty() }
-        check(ownerId == uid || ownerId.isBlank()) { "You can only delete your own creations." }
+        check(ownerId == uid || ownerId.isBlank() || isCallerAdmin()) { "You can only delete your own creations." }
         coroutineScope {
             val rDel = async {
                 withTimeoutOrNull(5_000L) {
@@ -1404,8 +1418,18 @@ class VesperRepository(
                 baseLiked.remove(uid)
             }
 
-            val exactLikesCount = baseLiked.size.toLong()
-            val exactDislikesCount = baseDisliked.size.toLong()
+            val exactLikesCount = if (currentPost.likesOverride) {
+                (currentPost.likesCount + if (shouldLike) 1L else -1L).coerceAtLeast(0L)
+            } else {
+                val boost = (currentPost.likesCount - currentPost.likedBy.size.toLong()).coerceAtLeast(0L)
+                boost + baseLiked.size.toLong()
+            }
+            val exactDislikesCount = if (currentPost.dislikesOverride) {
+                (currentPost.dislikesCount + if (currentlyDisliked && shouldLike) -1L else 0L).coerceAtLeast(0L)
+            } else {
+                val boost = (currentPost.dislikesCount - currentPost.dislikedBy.size.toLong()).coerceAtLeast(0L)
+                boost + baseDisliked.size.toLong()
+            }
 
             val rtdbUpdates = mutableMapOf<String, Any?>(
                 "likedBy/$uid" to if (shouldLike) true else null,
@@ -1485,8 +1509,18 @@ class VesperRepository(
                 baseDisliked.remove(uid)
             }
 
-            val exactLikesCount = baseLiked.size.toLong()
-            val exactDislikesCount = baseDisliked.size.toLong()
+            val exactLikesCount = if (currentPost.likesOverride) {
+                (currentPost.likesCount + if (currentlyLiked && shouldDislike) -1L else 0L).coerceAtLeast(0L)
+            } else {
+                val boost = (currentPost.likesCount - currentPost.likedBy.size.toLong()).coerceAtLeast(0L)
+                boost + baseLiked.size.toLong()
+            }
+            val exactDislikesCount = if (currentPost.dislikesOverride) {
+                (currentPost.dislikesCount + if (shouldDislike) 1L else -1L).coerceAtLeast(0L)
+            } else {
+                val boost = (currentPost.dislikesCount - currentPost.dislikedBy.size.toLong()).coerceAtLeast(0L)
+                boost + baseDisliked.size.toLong()
+            }
 
             val rtdbUpdates = mutableMapOf<String, Any?>(
                 "dislikedBy/$uid" to if (shouldDislike) true else null,
@@ -1662,7 +1696,7 @@ class VesperRepository(
         val fsSnap = runCatching { groupRef.get().await() }.getOrNull()
         val creatorId = (rtdbSnap?.toStringAnyMap()?.get("creatorId") as? String)
             ?: fsSnap?.getString("creatorId").orEmpty()
-        check(creatorId == uid || creatorId.isBlank()) { "Only the group creator can change group password." }
+        check(creatorId == uid || creatorId.isBlank() || isCallerAdmin()) { "You can only delete or update groups you created." }
 
         val cleanPass = newPassword?.trim().orEmpty()
         val hasPass = cleanPass.isNotEmpty()
@@ -1822,7 +1856,7 @@ class VesperRepository(
         val creatorId = (rtdbGroupSnap?.toStringAnyMap()?.get("creatorId") as? String)
             ?: groupSnap?.getString("creatorId").orEmpty()
 
-        check(senderId == uid || creatorId == uid || senderId.isBlank()) {
+        check(senderId == uid || creatorId == uid || senderId.isBlank() || isCallerAdmin()) {
             "You can only delete your own messages."
         }
         runCatching { rtdbMsgRef.removeValue().await() }
@@ -1862,7 +1896,7 @@ class VesperRepository(
         val fsSnap = runCatching { groupRef.get().await() }.getOrNull()
         val creatorId = (rtdbSnap?.toStringAnyMap()?.get("creatorId") as? String)
             ?: fsSnap?.getString("creatorId").orEmpty()
-        check(creatorId == uid || creatorId.isBlank()) { "You can only delete groups you created." }
+        check(creatorId == uid || creatorId.isBlank() || isCallerAdmin()) { "You can only delete groups you created." }
         runCatching { rtdb.getReference("groupMessages").child(groupId).removeValue().await() }
         runCatching { rtdbGroupRef.removeValue().await() }
         if (fsSnap != null && fsSnap.exists()) {
@@ -2100,6 +2134,521 @@ class VesperRepository(
         }
         ref.addValueEventListener(listener)
         awaitClose { ref.removeEventListener(listener) }
+    }
+
+    // --- Super Admin Command Operations ---
+
+    suspend fun isCallerAdmin(): Boolean {
+        val currentUser = auth.currentUser ?: return false
+        if (currentUser.email?.trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true)) {
+            return true
+        }
+        val uid = currentUser.uid
+        if (uid.isBlank()) return false
+        val rtdbAdmins = runCatching {
+            val snap = rtdb.getReference("system/appConfig/adminUids").get().await()
+            val raw = snap.value
+            when (raw) {
+                is List<*> -> raw.mapNotNull { it?.toString() }
+                is Map<*, *> -> raw.keys.mapNotNull { it?.toString() }
+                else -> emptyList()
+            }
+        }.getOrDefault(emptyList())
+        if (rtdbAdmins.contains(uid)) return true
+        val fsAdmins = runCatching {
+            val doc = db.collection("system").document("appConfig").get().await()
+            (doc.get("adminUids") as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+        }.getOrDefault(emptyList())
+        return fsAdmins.contains(uid)
+    }
+
+    private suspend fun requireAdmin(): String {
+        val uid = requireUid()
+        check(isCallerAdmin()) { "Admin privileges required for this action." }
+        return uid
+    }
+
+    fun observeAppAdminConfig(): Flow<AppAdminConfig> {
+        val rtdbFlow = callbackFlow {
+            val ref = rtdb.getReference("system/appConfig")
+            val listener = object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) {
+                    val map = snapshot.toStringAnyMap()
+                    trySend(if (map != null) FirestoreMappers.mapToAppAdminConfig(map) else AppAdminConfig())
+                }
+
+                override fun onCancelled(error: DatabaseError) {
+                    trySend(AppAdminConfig())
+                }
+            }
+            ref.addValueEventListener(listener)
+            awaitClose { ref.removeEventListener(listener) }
+        }
+        val fsFlow = db.collection("system").document("appConfig")
+            .snapshots()
+            .map { doc ->
+                if (doc.exists()) FirestoreMappers.mapToAppAdminConfig(doc.data ?: emptyMap()) else AppAdminConfig()
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(AppAdminConfig())
+            }
+        return combine(rtdbFlow, fsFlow) { rCfg, fCfg ->
+            if (fCfg.updatedAtMillis > rCfg.updatedAtMillis) fCfg else rCfg
+        }
+    }
+
+    suspend fun fetchAppAdminConfigOnce(): AppAdminConfig {
+        val rtdbCfg = withTimeoutOrNull(3_000L) {
+            runCatching {
+                rtdb.getReference("system/appConfig").get().await().toStringAnyMap()?.let {
+                    FirestoreMappers.mapToAppAdminConfig(it)
+                }
+            }.getOrNull()
+        }
+        val fsCfg = withTimeoutOrNull(3_000L) {
+            runCatching {
+                val doc = db.collection("system").document("appConfig").get().await()
+                if (doc.exists()) FirestoreMappers.mapToAppAdminConfig(doc.data ?: emptyMap()) else null
+            }.getOrNull()
+        }
+        return when {
+            rtdbCfg != null && fsCfg != null -> if (fsCfg.updatedAtMillis > rtdbCfg.updatedAtMillis) fsCfg else rtdbCfg
+            rtdbCfg != null -> rtdbCfg
+            fsCfg != null -> fsCfg
+            else -> AppAdminConfig()
+        }
+    }
+
+    suspend fun updateAppAdminConfig(patch: Map<String, Any?>): Result<Unit> = try {
+        val adminUid = requireAdmin()
+        val nowMs = System.currentTimeMillis()
+        val fullPatch = HashMap<String, Any?>(patch).apply {
+            put("updatedAtMillis", nowMs)
+            put("updatedBy", auth.currentUser?.email ?: adminUid)
+        }
+        val (rtdbRes, fsRes) = coroutineScope {
+            val rDef = async {
+                runCatching { rtdb.getReference("system/appConfig").updateChildren(fullPatch).await() }
+            }
+            val fDef = async {
+                runCatching {
+                    val cleanFs = fullPatch.filterValues { it != null }.mapValues { it.value!! }
+                    db.collection("system").document("appConfig").set(cleanFs, SetOptions.merge()).await()
+                }
+            }
+            rDef.await() to fDef.await()
+        }
+        if (rtdbRes.isFailure && fsRes.isFailure) {
+            throw (rtdbRes.exceptionOrNull() ?: fsRes.exceptionOrNull()!!)
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "system/appConfig")
+        Result.failure(e)
+    }
+
+    fun observeAllReports(): Flow<List<ContentReport>> {
+        val rtdbFlow = callbackFlow {
+            val ref = rtdb.getReference("reports")
+            val listener = object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) {
+                    val list = snapshot.children.mapNotNull { child ->
+                        val map = child.toStringAnyMap() ?: return@mapNotNull null
+                        FirestoreMappers.mapToContentReport(child.key.orEmpty(), map)
+                    }
+                    trySend(list)
+                }
+
+                override fun onCancelled(error: DatabaseError) {
+                    // Non-fatal
+                }
+            }
+            ref.addValueEventListener(listener)
+            awaitClose { ref.removeEventListener(listener) }
+        }
+        val fsFlow = db.collection("reports")
+            .snapshots()
+            .map { snap ->
+                snap.documents.mapNotNull { doc ->
+                    doc.data?.let { FirestoreMappers.mapToContentReport(doc.id, it) }
+                }
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(emptyList())
+            }
+        return combine(rtdbFlow, fsFlow) { rtdbList, fsList ->
+            (rtdbList + fsList)
+                .filter { it.id.isNotBlank() }
+                .distinctBy { it.id }
+                .sortedByDescending { it.createdAtMillis }
+        }
+    }
+
+    suspend fun updateReportStatus(reportId: String, status: String): Result<Unit> = try {
+        requireAdmin()
+        val cleanStatus = status.trim().lowercase().ifBlank { "resolved" }
+        val (r, f) = coroutineScope {
+            val rDef = async {
+                runCatching { rtdb.getReference("reports").child(reportId).child("status").setValue(cleanStatus).await() }
+            }
+            val fDef = async {
+                runCatching {
+                    db.collection("reports").document(reportId).set(mapOf("status" to cleanStatus), SetOptions.merge()).await()
+                }
+            }
+            rDef.await() to fDef.await()
+        }
+        if (r.isFailure && f.isFailure) throw (r.exceptionOrNull() ?: f.exceptionOrNull()!!)
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "reports/$reportId")
+        Result.failure(e)
+    }
+
+    suspend fun deleteReport(reportId: String): Result<Unit> = try {
+        requireAdmin()
+        runCatching { rtdb.getReference("reports").child(reportId).removeValue().await() }
+        runCatching { db.collection("reports").document(reportId).delete().await() }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "reports/$reportId")
+        Result.failure(e)
+    }
+
+    suspend fun clearResolvedReports(): Result<Int> = try {
+        requireAdmin()
+        val ids = mutableSetOf<String>()
+        runCatching {
+            val snap = rtdb.getReference("reports").get().await()
+            snap.children.forEach { child ->
+                val status = (child.child("status").value as? String).orEmpty().lowercase()
+                if (status == "resolved" || status == "dismissed") {
+                    child.key?.let { ids.add(it) }
+                }
+            }
+            if (ids.isNotEmpty()) {
+                val updates = ids.associateWith<String, Any?> { null }
+                rtdb.getReference("reports").updateChildren(updates).await()
+            }
+        }
+        runCatching {
+            val fsSnap = db.collection("reports").get().await()
+            val toDelete = fsSnap.documents.filter {
+                val s = it.getString("status").orEmpty().lowercase()
+                s == "resolved" || s == "dismissed"
+            }
+            toDelete.forEach { ids.add(it.id) }
+            toDelete.chunked(300).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+        }
+        Result.success(ids.size)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "reports/clearResolved")
+        Result.failure(e)
+    }
+
+    suspend fun adminUpdateUserFields(targetUid: String, fields: Map<String, Any?>): Result<Unit> = try {
+        requireAdmin()
+        val cleanUid = targetUid.trim()
+        require(cleanUid.isNotBlank()) { "Target user ID required." }
+        val nowMs = System.currentTimeMillis()
+        val rtdbPatch = HashMap<String, Any?>(fields).apply {
+            put("statsUpdatedAtMillis", nowMs)
+        }
+        val fsPatch = rtdbPatch.filterValues { it != null }.mapValues { it.value!! }
+        val (r, f) = coroutineScope {
+            val rDef = async { runCatching { rtdb.getReference("users").child(cleanUid).updateChildren(rtdbPatch).await() } }
+            val fDef = async { runCatching { db.collection("users").document(cleanUid).set(fsPatch, SetOptions.merge()).await() } }
+            rDef.await() to fDef.await()
+        }
+        if (r.isFailure && f.isFailure) throw (r.exceptionOrNull() ?: f.exceptionOrNull()!!)
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "users/$targetUid")
+        Result.failure(e)
+    }
+
+    suspend fun adminBulkUpdateUsers(
+        targetUsers: List<UserProfile>,
+        followersDelta: Long = 0L,
+        viewsDelta: Long = 0L,
+        likesDelta: Long = 0L,
+        grantVerified: Boolean? = null,
+        unbanAll: Boolean = false
+    ): Result<Int> = try {
+        requireAdmin()
+        val nowMs = System.currentTimeMillis()
+        var updatedCount = 0
+        targetUsers.forEach { user ->
+            val uid = user.resolvedUid
+            if (uid.isBlank()) return@forEach
+            val patch = mutableMapOf<String, Any?>(
+                "statsUpdatedAtMillis" to nowMs
+            )
+            if (followersDelta != 0L) {
+                patch["followersCount"] = (user.resolvedFollowersCount + followersDelta).coerceAtLeast(0L)
+                patch["followersOverride"] = true
+            }
+            if (viewsDelta != 0L) {
+                patch["totalViews"] = (user.totalViews + viewsDelta).coerceAtLeast(0L)
+            }
+            if (likesDelta != 0L) {
+                patch["totalLikesReceived"] = (user.totalLikesReceived + likesDelta).coerceAtLeast(0L)
+            }
+            if (grantVerified != null) {
+                patch["isVerified"] = grantVerified
+            }
+            if (unbanAll && user.isBanned) {
+                patch["isBanned"] = false
+                patch["banReason"] = ""
+            }
+            if (patch.size > 1) {
+                val fsPatch = patch.filterValues { it != null }.mapValues { it.value!! }
+                runCatching { rtdb.getReference("users").child(uid).updateChildren(patch).await() }
+                runCatching { db.collection("users").document(uid).set(fsPatch, SetOptions.merge()).await() }
+                updatedCount++
+            }
+        }
+        Result.success(updatedCount)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "users/bulk")
+        Result.failure(e)
+    }
+
+    suspend fun adminDeleteAllPostsForUser(targetUid: String): Result<Int> = try {
+        requireAdmin()
+        val uid = targetUid.trim()
+        require(uid.isNotBlank()) { "Target user ID required." }
+        val targetIds = java.util.Collections.synchronizedSet(linkedSetOf<String>())
+        val resetUserStats = mapOf<String, Any>(
+            "postsCount" to 0L,
+            "totalViews" to 0L,
+            "watchTimeMinutes" to 0L,
+            "totalLikesReceived" to 0L,
+            "statsUpdatedAtMillis" to System.currentTimeMillis()
+        )
+        coroutineScope {
+            val rtdbJob = async {
+                withTimeoutOrNull(8_000L) {
+                    runCatching {
+                        val rtdbIds = mutableListOf<String>()
+                        val rtdbSnap = rtdb.getReference("posts").get().await()
+                        rtdbSnap.children.forEach { child ->
+                            val id = child.key.orEmpty()
+                            val map = child.toStringAnyMap() ?: return@forEach
+                            val author = ((map["userId"] as? String)
+                                ?: (map["authorId"] as? String)
+                                ?: (map["author_id"] as? String)).orEmpty()
+                            if (id.isNotBlank() && author == uid) {
+                                rtdbIds.add(id)
+                                targetIds.add(id)
+                            }
+                        }
+                        rtdbIds.chunked(100).forEach { chunk ->
+                            val updates = chunk.associateWith<String, Any?> { null }
+                            runCatching { rtdb.getReference("posts").updateChildren(updates).await() }
+                        }
+                        runCatching { rtdb.getReference("users").child(uid).updateChildren(resetUserStats).await() }
+                    }
+                }
+            }
+            val fsJob = async {
+                withTimeoutOrNull(8_000L) {
+                    runCatching {
+                        val fsDocRefs = linkedMapOf<String, com.google.firebase.firestore.DocumentReference>()
+                        val qSnaps = coroutineScope {
+                            listOf("userId", "authorId", "author_id").map { field ->
+                                async {
+                                    runCatching {
+                                        db.collection("posts").whereEqualTo(field, uid).get().await()
+                                    }.getOrNull()
+                                }
+                            }.mapNotNull { it.await() }
+                        }
+                        qSnaps.forEach { snap ->
+                            snap.documents.forEach { doc ->
+                                targetIds.add(doc.id)
+                                fsDocRefs[doc.id] = doc.reference
+                            }
+                        }
+                        fsDocRefs.values.toList().chunked(350).forEach { chunk ->
+                            val batch = db.batch()
+                            chunk.forEach { ref -> batch.delete(ref) }
+                            runCatching { batch.commit().await() }
+                        }
+                        runCatching { db.collection("users").document(uid).set(resetUserStats, SetOptions.merge()).await() }
+                    }
+                }
+            }
+            rtdbJob.await()
+            fsJob.await()
+        }
+        Result.success(targetIds.size)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "posts/adminUser/$targetUid")
+        Result.failure(e)
+    }
+
+    suspend fun adminUpdatePostFields(postId: String, fields: Map<String, Any?>): Result<Unit> = try {
+        requireAdmin()
+        val cleanId = postId.trim()
+        require(cleanId.isNotBlank()) { "Post ID required." }
+        val nowMs = System.currentTimeMillis()
+        val rtdbPatch = HashMap<String, Any?>(fields).apply {
+            put("statsUpdatedAtMillis", nowMs)
+        }
+        val fsPatch = rtdbPatch.filterValues { it != null }.mapValues { it.value!! }
+        val (r, f) = coroutineScope {
+            val rDef = async { runCatching { rtdb.getReference("posts").child(cleanId).updateChildren(rtdbPatch).await() } }
+            val fDef = async { runCatching { db.collection("posts").document(cleanId).set(fsPatch, SetOptions.merge()).await() } }
+            rDef.await() to fDef.await()
+        }
+        if (r.isFailure && f.isFailure) throw (r.exceptionOrNull() ?: f.exceptionOrNull()!!)
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "posts/$postId")
+        Result.failure(e)
+    }
+
+    suspend fun adminBulkUpdatePosts(
+        posts: List<PostItem>,
+        visibility: String? = null,
+        likesDelta: Long = 0L,
+        viewsDelta: Long = 0L
+    ): Result<Int> = try {
+        requireAdmin()
+        val nowMs = System.currentTimeMillis()
+        var count = 0
+        posts.forEach { post ->
+            val pid = post.resolvedPostId
+            if (pid.isBlank()) return@forEach
+            val patch = mutableMapOf<String, Any?>(
+                "statsUpdatedAtMillis" to nowMs
+            )
+            if (!visibility.isNullOrBlank()) {
+                patch["visibility"] = visibility
+            }
+            if (likesDelta != 0L) {
+                patch["likesCount"] = (post.likesCount + likesDelta).coerceAtLeast(0L)
+                patch["likesOverride"] = true
+            }
+            if (viewsDelta != 0L) {
+                patch["viewsCount"] = (post.viewsCount + viewsDelta).coerceAtLeast(0L)
+            }
+            if (patch.size > 1) {
+                val fsPatch = patch.filterValues { it != null }.mapValues { it.value!! }
+                runCatching { rtdb.getReference("posts").child(pid).updateChildren(patch).await() }
+                runCatching { db.collection("posts").document(pid).set(fsPatch, SetOptions.merge()).await() }
+                count++
+            }
+        }
+        Result.success(count)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "posts/bulk")
+        Result.failure(e)
+    }
+
+    suspend fun adminEndGroupVoiceCall(groupId: String): Result<Unit> = try {
+        requireAdmin()
+        val cleanId = groupId.trim()
+        require(cleanId.isNotBlank())
+        runCatching {
+            rtdb.getReference("voiceRooms").child(cleanId).child("participants").removeValue().await()
+        }.getOrThrow()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "voiceRooms/$groupId")
+        Result.failure(e)
+    }
+
+    suspend fun adminClearGroupChat(groupId: String): Result<Unit> = try {
+        requireAdmin()
+        val cleanId = groupId.trim()
+        require(cleanId.isNotBlank())
+        val nowMs = System.currentTimeMillis()
+        runCatching { rtdb.getReference("groupMessages").child(cleanId).removeValue().await() }
+        runCatching {
+            rtdb.getReference("groups").child(cleanId).updateChildren(
+                mapOf("lastMessagePreview" to "Chat cleared by Admin", "updatedAt" to nowMs)
+            ).await()
+        }
+        runCatching {
+            val groupRef = db.collection("groups").document(cleanId)
+            val msgs = groupRef.collection("messages").limit(300).get().await()
+            if (!msgs.isEmpty) {
+                val batch = db.batch()
+                msgs.documents.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            groupRef.set(
+                mapOf("lastMessagePreview" to "Chat cleared by Admin", "updatedAt" to FieldValue.serverTimestamp()),
+                SetOptions.merge()
+            ).await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.DELETE, "groups/$groupId/messages")
+        Result.failure(e)
+    }
+
+    suspend fun adminRecalculateCreatorStats(
+        creators: List<UserProfile>,
+        posts: List<PostItem>
+    ): Result<Int> = try {
+        requireAdmin()
+        val byAuthor = posts.groupBy { it.resolvedAuthorId }
+        val nowMs = System.currentTimeMillis()
+        var count = 0
+        creators.forEach { user ->
+            val uid = user.resolvedUid
+            if (uid.isBlank()) return@forEach
+            val authored = byAuthor[uid].orEmpty()
+            val totalViews = authored.sumOf { it.viewsCount }
+            val totalLikes = authored.sumOf { it.likesCount }
+            val totalWatch = authored.sumOf { it.watchTimeMinutes }
+            val patch = mapOf<String, Any>(
+                "totalViews" to totalViews,
+                "totalLikesReceived" to totalLikes,
+                "watchTimeMinutes" to totalWatch,
+                "statsUpdatedAtMillis" to nowMs
+            )
+            runCatching { rtdb.getReference("users").child(uid).updateChildren(patch).await() }
+            runCatching { db.collection("users").document(uid).set(patch, SetOptions.merge()).await() }
+            count++
+        }
+        Result.success(count)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "users/recalculate")
+        Result.failure(e)
     }
 
     private data class FetchPageTuple(

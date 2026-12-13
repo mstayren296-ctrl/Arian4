@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1032,7 +1033,7 @@ private fun ShortsEditorStep(
             }
         }
 
-        // Top Bar: Circular Back + "Add sound" Pill
+        // Top Bar: Circular Back + "Add sound" Pill + Top Right "Next" Button
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -1066,24 +1067,55 @@ private fun ShortsEditorStep(
                     .testTag("editor_add_sound_pill")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 18.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.MusicNote,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                     Text(
                         text = soundLabel.ifBlank { "Add sound" },
                         color = Color.White,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.width(if (soundLabel.length > 18) 140.dp else androidx.compose.ui.unit.Dp.Unspecified)
+                        modifier = Modifier.widthIn(max = 130.dp)
+                    )
+                }
+            }
+
+            // High-visibility Top-Right "Next" Button (Like YouTube Shorts & TikTok!)
+            Surface(
+                onClick = onNext,
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .height(38.dp)
+                    .testTag("editor_top_next_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Next",
+                        color = Color.Black,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = "Next",
+                        tint = Color.Black,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -1167,22 +1199,23 @@ private fun ShortsEditorStep(
             }
         }
 
-        // Bottom Area: "Help me edit" Pill + [ Edit ] [ Next ] Bar
+        // Bottom Area: "Help me edit" Pill + [ Edit ] [ Next ] Bar (Elevated high above Navigation Bar!)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 36.dp, top = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Surface(
                 onClick = onOpenHelpEdit,
                 shape = RoundedCornerShape(24.dp),
                 color = Color.Black.copy(alpha = 0.58f),
                 modifier = Modifier
-                    .height(42.dp)
+                    .height(40.dp)
                     .testTag("editor_help_me_edit_pill")
             ) {
                 Row(
@@ -1194,7 +1227,7 @@ private fun ShortsEditorStep(
                         imageVector = Icons.Outlined.ContentCut,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                     Text(
                         text = "Help me edit",
@@ -1211,11 +1244,11 @@ private fun ShortsEditorStep(
             ) {
                 Surface(
                     onClick = onOpenHelpEdit,
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(25.dp),
                     color = Color(0xFF27272A),
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp)
+                        .height(50.dp)
                         .testTag("editor_edit_button")
                 ) {
                     Row(
@@ -1241,22 +1274,31 @@ private fun ShortsEditorStep(
 
                 Surface(
                     onClick = onNext,
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(25.dp),
                     color = Color.White,
+                    shadowElevation = 8.dp,
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp)
+                        .height(50.dp)
                         .testTag("editor_next_button")
                 ) {
-                    Box(
+                    Row(
                         modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "Next",
                             color = Color.Black,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 16.sp
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = null,
+                            tint = Color.Black,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -1340,11 +1382,11 @@ private fun AddDetailsStep(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // Top Header: Back arrow + "Add details"
+            // Top Header: Back arrow + "Add details" + Top Upload Button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
@@ -1361,8 +1403,29 @@ private fun AddDetailsStep(
                 Text(
                     text = "Add details",
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = textColor
+                    color = textColor,
+                    modifier = Modifier.weight(1f)
                 )
+                Button(
+                    onClick = onPublishClick,
+                    colors = ButtonDefaults.buttonColors(containerColor = YoutubeRed, contentColor = Color.White),
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .padding(end = 6.dp)
+                        .testTag("details_top_publish_button")
+                ) {
+                    Text(
+                        text = when (targetType) {
+                            UploadTargetType.SHORT_VIDEO -> "Upload"
+                            UploadTargetType.LONG_VIDEO -> "Upload"
+                            UploadTargetType.BANNER -> "Publish"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
             }
 
             Column(
@@ -1575,15 +1638,16 @@ private fun AddDetailsStep(
                 Spacer(Modifier.height(16.dp))
             }
 
-            // Bottom Pinned Black "Upload Short" Button (Exact Screenshot 3 Match!)
+            // Bottom Pinned Black "Upload Short" Button (Elevated above navigation bar!)
             Surface(
                 onClick = onPublishClick,
                 shape = RoundedCornerShape(26.dp),
                 color = Color(0xFF0F0F12),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .height(50.dp)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 32.dp, top = 8.dp)
+                    .height(52.dp)
                     .testTag("studio_publish_button")
             ) {
                 Box(

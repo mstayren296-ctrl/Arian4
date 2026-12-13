@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.DarkMode
@@ -177,6 +178,8 @@ fun ProfileScreen(
     blockedUserIds: Set<String> = emptySet(),
     onUnblockUser: (String) -> Unit = {},
     onWipeAllUsersVideos: () -> Unit = {},
+    isAdmin: Boolean = false,
+    onOpenAdminPanel: () -> Unit = {},
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -220,7 +223,7 @@ fun ProfileScreen(
     val isOfficialVerified = userProfile?.isOfficialAccount == true ||
         authUser?.email.orEmpty().trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true)
 
-    val followersTotal = if (isOfficialVerified) {
+    val followersTotal = if (isOfficialVerified && userProfile?.followersOverride != true) {
         maxOf(userProfile?.resolvedFollowersCount ?: 0L, OFFICIAL_MINIMUM_FOLLOWERS)
     } else {
         userProfile?.resolvedFollowersCount ?: 0L
@@ -592,6 +595,17 @@ fun ProfileScreen(
                                         onDismissRequest = { showChannelOverflowMenu = false },
                                         containerColor = ObsidianSurface
                                     ) {
+                                        if (isAdmin) {
+                                            DropdownMenuItem(
+                                                text = { Text("Super Admin Panel", color = YoutubeRed, fontWeight = FontWeight.Bold) },
+                                                leadingIcon = { Icon(Icons.Outlined.AdminPanelSettings, contentDescription = null, tint = YoutubeRed) },
+                                                onClick = {
+                                                    showChannelOverflowMenu = false
+                                                    onOpenAdminPanel()
+                                                },
+                                                modifier = Modifier.testTag("profile_menu_admin_panel")
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             text = { Text("Creator Analytics", color = IvoryText) },
                                             leadingIcon = { Icon(Icons.Outlined.Analytics, contentDescription = null, tint = YoutubeRed) },
@@ -633,6 +647,40 @@ fun ProfileScreen(
                                                 onDeleteAllMyPosts()
                                             },
                                             modifier = Modifier.testTag("profile_menu_delete_all_posts")
+                                        )
+                                    }
+                                }
+                            }
+                            if (isAdmin) {
+                                Spacer(Modifier.height(10.dp))
+                                Surface(
+                                    color = YoutubeRed.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, YoutubeRed.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable(onClick = onOpenAdminPanel)
+                                        .testTag("profile_admin_panel_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AdminPanelSettings,
+                                            contentDescription = null,
+                                            tint = YoutubeRed,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "Super Admin Panel (92 Controls)",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = IvoryText
                                         )
                                     }
                                 }
@@ -914,11 +962,16 @@ fun ProfileScreen(
     if (showSettingsDialog) {
         ChannelSettingsDialog(
             isDarkMode = isDarkMode,
+            isAdmin = isAdmin,
             grantedPermCount = grantedPermCount,
             totalPermCount = permSpecs.size,
             blockedUsersCount = blockedUserIds.size,
             isWipingData = isWipingData,
             onToggleDarkMode = onToggleDarkMode,
+            onOpenAdminPanel = {
+                showSettingsDialog = false
+                onOpenAdminPanel()
+            },
             onOpenPermissions = {
                 showSettingsDialog = false
                 onOpenPermissions()
@@ -1356,11 +1409,13 @@ private fun ChannelBannerItemCard(
 @Composable
 private fun ChannelSettingsDialog(
     isDarkMode: Boolean,
+    isAdmin: Boolean,
     grantedPermCount: Int,
     totalPermCount: Int,
     blockedUsersCount: Int,
     isWipingData: Boolean,
     onToggleDarkMode: (Boolean) -> Unit,
+    onOpenAdminPanel: () -> Unit,
     onOpenPermissions: () -> Unit,
     onOpenBlockedUsers: () -> Unit,
     onOpenTerms: () -> Unit,
@@ -1380,6 +1435,32 @@ private fun ChannelSettingsDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isAdmin) {
+                    Surface(
+                        color = YoutubeRed.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, YoutubeRed.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenAdminPanel)
+                            .testTag("settings_admin_panel_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Outlined.AdminPanelSettings, contentDescription = null, tint = YoutubeRed, modifier = Modifier.size(20.dp))
+                            Text(
+                                text = "Super Admin Panel (92 Controls)",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = IvoryText
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = GlassBorderSubtle)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

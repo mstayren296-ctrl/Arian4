@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Movie
@@ -126,6 +127,10 @@ import com.example.media.VideoCompressionEngine
 import com.example.ui.UploadStatus
 import com.example.ui.UploadTargetType
 import com.example.ui.VesperViewModel
+import com.example.ui.admin.AdminAnnouncementBanner
+import com.example.ui.admin.AdminPanelModal
+import com.example.ui.admin.AppMaintenanceGateScreen
+import com.example.ui.admin.BannedAccountGateScreen
 import com.example.ui.auth.AuthScreen
 import com.example.ui.components.ActivePlayerCoordinator
 import com.example.ui.components.AnimatedVoiceOrb
@@ -332,6 +337,15 @@ private fun VesperAuthenticatedShell(
     val voiceError by viewModel.voiceError.collectAsStateWithLifecycle()
     val isRecordingVoiceNote by viewModel.isRecordingVoiceNote.collectAsStateWithLifecycle()
 
+    val appAdminConfig by viewModel.appAdminConfig.collectAsStateWithLifecycle()
+    val reportsState by viewModel.reportsState.collectAsStateWithLifecycle()
+    val isCurrentUserAdmin by viewModel.isCurrentUserAdmin.collectAsStateWithLifecycle()
+    val adminAllPostsState by viewModel.adminAllPostsState.collectAsStateWithLifecycle()
+
+    val uiScope = rememberCoroutineScope()
+    var showAdminPanel by remember { mutableStateOf(false) }
+    var dismissedAnnouncementUpdatedAt by remember { mutableLongStateOf(-1L) }
+
     var showUploadStudio by remember { mutableStateOf(false) }
     var uploadInitialType by remember { mutableStateOf(UploadTargetType.LONG_VIDEO) }
     var uploadInitialSoundSpec by remember { mutableStateOf<SoundSpec?>(null) }
@@ -342,7 +356,39 @@ private fun VesperAuthenticatedShell(
     var activeBlockTarget by remember { mutableStateOf<BlockTarget?>(null) }
     var showDeleteAllMyPostsConfirm by remember { mutableStateOf(false) }
 
-    val openReportForPost: (PostItem) -> Unit = { post ->
+    // Global Maintenance / App Shutdown Gate (Admin bypasses automatically)
+    if (!isCurrentUserAdmin && appAdminConfig.isAppShutdown) {
+        AppMaintenanceGateScreen(
+            config = appAdminConfig,
+            onRetrySync = viewModel::refreshFeed,
+            onSignOut = onSignOut
+        )
+        return
+    }
+    // Account Suspension Gate
+    val currentBanProfile = userProfile
+    if (!isCurrentUserAdmin && currentBanProfile?.isBanned == true) {
+        BannedAccountGateScreen(
+            userProfile = currentBanProfile,
+            onSignOut = onSignOut
+        )
+        return
+    }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(actionMessage) {
+        val msg = actionMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearActionMessage()
+        }
+    }
+
+    val openReportForPost: (PostItem) -> Unit = openReport@{ post ->
+        if (!isCurrentUserAdmin && appAdminConfig.reportsDisabled) {
+            uiScope.launch { snackbarHostState.showSnackbar("Reporting is currently paused by Admin.") }
+            return@openReport
+        }
         val typeLabel = when {
             post.isBannerPost -> "banner"
             post.isShortVideo -> "short"
@@ -370,22 +416,45 @@ private fun VesperAuthenticatedShell(
     val watchOrMiniPostId = activeWatchPost?.resolvedPostId ?: minimizedWatchPost?.resolvedPostId ?: ""
     var watchPlaybackPositionMs by remember(watchOrMiniPostId) { mutableLongStateOf(0L) }
 
-    val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(actionMessage) {
-        val msg = actionMessage
-        if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearActionMessage()
+    val openUpload: (UploadTargetType, SoundSpec?) -> Unit = openUpload@{ type, soundSpec ->
+        if (!isCurrentUserAdmin) {
+            when {
+                appAdminConfig.readOnlyMode -> {
+                    uiScope.launch { snackbarHostState.showSnackbar("App is in Read-Only mode.") }
+                    return@openUpload
+                }
+                appAdminConfig.uploadsDisabled -> {
+                    uiScope.launch { snackbarHostState.showSnackbar("Uploads are temporarily paused by Admin.") }
+                    return@openUpload
+                }
+                userProfile?.isUploadBlocked == true -> {
+                    uiScope.launch { snackbarHostState.showSnackbar("Your account is restricted from uploading.") }
+                    return@openUpload
+                }
+                type == UploadTargetType.SHORT_VIDEO && appAdminConfig.shortsDisabled -> {
+                    uiScope.launch { snackbarHostState.showSnackbar("Shorts uploads are currently disabled by Admin.") }
+                    return@openUpload
+                }
+                type == UploadTargetType.BANNER && appAdminConfig.photoPostsDisabled -> {
+                    uiScope.launch { snackbarHostState.showSnackbar("Photo posts are currently disabled by Admin.") }
+                    return@openUpload
+                }
+            }
         }
-    }
-
-    val openUpload: (UploadTargetType, SoundSpec?) -> Unit = { type, soundSpec ->
         ActivePlayerCoordinator.stopAllExcept()
         viewModel.setWatchPlayerPaused(true)
         viewModel.resetUploadStatus()
         uploadInitialType = type
         uploadInitialSoundSpec = soundSpec
         showUploadStudio = true
+    }
+
+    val openSearchSafe: () -> Unit = {
+        if (!isCurrentUserAdmin && appAdminConfig.searchDisabled) {
+            uiScope.launch { snackbarHostState.showSnackbar("Search is temporarily paused by Admin.") }
+        } else {
+            showSearchScreen = true
+        }
     }
 
     val togglePostVisibility: (PostItem) -> Unit = { post ->
@@ -482,7 +551,8 @@ private fun VesperAuthenticatedShell(
         val isReelsRoute = currentRoute == ROUTE_REELS
 
         BackHandler(
-            enabled = activeSoundSpec != null ||
+            enabled = showAdminPanel ||
+                activeSoundSpec != null ||
                 activeWatchPost != null ||
                 selectedCreatorChannel != null ||
                 showSearchScreen ||
@@ -493,6 +563,7 @@ private fun VesperAuthenticatedShell(
                 currentRoute != ROUTE_FEED
         ) {
             when {
+                showAdminPanel -> showAdminPanel = false
                 activeSoundSpec != null -> viewModel.closeSoundPage()
                 activeWatchPost != null -> viewModel.minimizeWatchPost()
                 selectedCreatorChannel != null -> viewModel.closeCreatorChannel()
@@ -532,8 +603,10 @@ private fun VesperAuthenticatedShell(
                 if (!isReelsRoute) {
                     YouTubeTopAppBar(
                         notificationCount = recentActivityCount,
+                        isAdmin = isCurrentUserAdmin,
+                        onOpenAdminPanel = { showAdminPanel = true },
                         onNotificationsClick = { showNotificationsSheet = true },
-                        onSearchClick = { showSearchScreen = true }
+                        onSearchClick = openSearchSafe
                     )
                 }
             },
@@ -732,6 +805,19 @@ private fun VesperAuthenticatedShell(
                         }
                     }
 
+                    val showBanner = (appAdminConfig.announcementEnabled &&
+                        appAdminConfig.announcementText.isNotBlank() &&
+                        appAdminConfig.updatedAtMillis != dismissedAnnouncementUpdatedAt) ||
+                        (isCurrentUserAdmin && (appAdminConfig.isAppShutdown || appAdminConfig.readOnlyMode))
+                    if (showBanner) {
+                        AdminAnnouncementBanner(
+                            config = appAdminConfig,
+                            isAdmin = isCurrentUserAdmin,
+                            onOpenAdminPanel = { showAdminPanel = true },
+                            onDismissLocal = { dismissedAnnouncementUpdatedAt = appAdminConfig.updatedAtMillis }
+                        )
+                    }
+
                     NavHost(
                         navController = navController,
                         startDestination = ROUTE_FEED,
@@ -784,6 +870,7 @@ private fun VesperAuthenticatedShell(
                                 reelsState = reelsState,
                                 currentUserId = viewModel.currentUserId,
                                 isScreenActive = currentRoute == ROUTE_REELS &&
+                                    !showAdminPanel &&
                                     activeWatchPost == null &&
                                     activeSoundSpec == null &&
                                     !showUploadStudio &&
@@ -808,7 +895,7 @@ private fun VesperAuthenticatedShell(
                                         fallbackAvatar = post.userAvatarUrl
                                     )
                                 },
-                                onOpenSearch = { showSearchScreen = true },
+                                onOpenSearch = openSearchSafe,
                                 onWatchMinuteTick = { post, mins -> viewModel.recordWatchMinutes(post, mins) },
                                 onViewQualified30s = viewModel::recordQualifiedView,
                                 onLikeReel = viewModel::toggleLike,
@@ -901,6 +988,8 @@ private fun VesperAuthenticatedShell(
                                 blockedUserIds = blockedUserIds,
                                 onUnblockUser = viewModel::unblockUser,
                                 onWipeAllUsersVideos = viewModel::wipeAllUsersVideosAndData,
+                                isAdmin = isCurrentUserAdmin,
+                                onOpenAdminPanel = { showAdminPanel = true },
                                 onSignOut = onSignOut
                             )
                         }
@@ -1074,7 +1163,7 @@ private fun VesperAuthenticatedShell(
                         )
                     }
                 },
-                onOpenSearch = { showSearchScreen = true },
+                onOpenSearch = openSearchSafe,
                 onDismiss = viewModel::closeCreatorChannel
             )
         }
@@ -1209,12 +1298,57 @@ private fun VesperAuthenticatedShell(
                 onDismiss = { showDeleteAllMyPostsConfirm = false }
             )
         }
+
+        if (showAdminPanel && isCurrentUserAdmin) {
+            AdminPanelModal(
+                appConfig = appAdminConfig,
+                users = (allCreatorsState as? UiState.Success)?.data.orEmpty(),
+                posts = (adminAllPostsState as? UiState.Success)?.data.orEmpty(),
+                reports = (reportsState as? UiState.Success)?.data.orEmpty(),
+                groups = (groupsState as? UiState.Success)?.data.orEmpty(),
+                currentUserId = viewModel.currentUserId,
+                isWipingData = isWipingData,
+                onUpdateConfig = viewModel::adminUpdateConfig,
+                onToggleConfigFlag = viewModel::adminToggleConfigFlag,
+                onApplyPreset = viewModel::adminApplySystemPreset,
+                onAddBlockedKeyword = viewModel::adminAddBlockedKeyword,
+                onRemoveBlockedKeyword = viewModel::adminRemoveBlockedKeyword,
+                onClearBlockedKeywords = viewModel::adminClearBlockedKeywords,
+                onAdjustFollowers = viewModel::adminAdjustUserFollowers,
+                onAdjustUserStats = viewModel::adminAdjustUserStats,
+                onUpdateUserModeration = viewModel::adminUpdateUserModeration,
+                onToggleCoAdmin = viewModel::adminToggleCoAdmin,
+                onWipeUserPosts = viewModel::adminWipeUserPosts,
+                onBulkUsersAction = viewModel::adminBulkUsersAction,
+                onAdjustLikes = viewModel::adminAdjustPostLikes,
+                onAdjustDislikes = viewModel::adminAdjustPostDislikes,
+                onAdjustViews = viewModel::adminAdjustPostViews,
+                onAdjustComments = viewModel::adminAdjustPostCommentsCount,
+                onUpdatePostModeration = viewModel::adminUpdatePostModeration,
+                onTogglePinnedPost = viewModel::adminTogglePinnedPost,
+                onDeletePost = viewModel::deletePost,
+                onBulkPostsAction = viewModel::adminBulkPostsAction,
+                onResolveReport = viewModel::adminResolveReport,
+                onDeleteReport = viewModel::adminDeleteReport,
+                onClearResolvedReports = viewModel::adminClearResolvedReports,
+                onEndGroupCall = viewModel::adminEndGroupVoiceCall,
+                onUpdateGroupPassword = viewModel::updateGroupPassword,
+                onClearGroupChat = viewModel::adminClearGroupChat,
+                onDeleteGroup = viewModel::deleteGroup,
+                onRecalculateCreatorStats = viewModel::adminRecalculateAllCreatorStats,
+                onForceSyncAll = viewModel::adminForceSyncEverything,
+                onWipeAllUsersVideos = viewModel::wipeAllUsersVideosAndData,
+                onDismiss = { showAdminPanel = false }
+            )
+        }
     }
 }
 
 @Composable
 private fun YouTubeTopAppBar(
     notificationCount: Int,
+    isAdmin: Boolean = false,
+    onOpenAdminPanel: () -> Unit = {},
     onNotificationsClick: () -> Unit,
     onSearchClick: () -> Unit
 ) {
@@ -1245,6 +1379,23 @@ private fun YouTubeTopAppBar(
                     color = IvoryText,
                     modifier = Modifier.weight(1f)
                 )
+
+                if (isAdmin) {
+                    IconButton(
+                        onClick = onOpenAdminPanel,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("top_admin_panel_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AdminPanelSettings,
+                            contentDescription = "Super Admin Panel",
+                            tint = YoutubeRed,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(2.dp))
+                }
 
                 IconButton(
                     onClick = onNotificationsClick,

@@ -5,12 +5,15 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.GroupVoiceEngine
+import com.example.data.AppAdminConfig
 import com.example.data.CommentItem
 import com.example.data.ContentReport
 import com.example.data.FeedRecommendationEngine
+import com.example.data.FirebaseBootstrap
 import com.example.data.GroupMessage
 import com.example.data.GroupRoom
 import com.example.data.LikeDebounceGate
+import com.example.data.OFFICIAL_ACCOUNT_EMAIL
 import com.example.data.PostItem
 import com.example.data.ReportReason
 import com.example.data.SoundSpec
@@ -88,6 +91,30 @@ class VesperViewModel(
     val allCreatorsState: StateFlow<UiState<List<UserProfile>>> = repository.observeAllCreators()
         .toUiState("creators")
 
+    val appAdminConfig: StateFlow<AppAdminConfig> = repository.observeAppAdminConfig()
+        .catch { err ->
+            unwrapOrThrowCancellation(err, "appAdminConfig")
+            emit(AppAdminConfig())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppAdminConfig())
+
+    val reportsState: StateFlow<UiState<List<ContentReport>>> = repository.observeAllReports()
+        .toUiState("reports")
+
+    val isCurrentUserAdmin: StateFlow<Boolean> = combine(
+        userProfile,
+        appAdminConfig
+    ) { own, config ->
+        val authEmail = FirebaseBootstrap.auth.currentUser?.email.orEmpty().trim()
+        authEmail.equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true) ||
+            own?.isOwnerAccount == true ||
+            config.adminUids.contains(currentUserId)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000L),
+        FirebaseBootstrap.auth.currentUser?.email.orEmpty().trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true)
+    )
+
     val verifiedUserIds: StateFlow<Set<String>> = combine(
         userProfile,
         allCreatorsState
@@ -101,6 +128,17 @@ class VesperViewModel(
             ?.forEach { out.add(it.resolvedUid) }
         out.toSet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    private val shadowBannedAuthorIds: StateFlow<Set<String>> = allCreatorsState
+        .map { state ->
+            (state as? UiState.Success)?.data
+                ?.filter { it.isShadowBanned || it.isBanned }
+                ?.map { it.resolvedUid }
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+                .orEmpty()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
     private val _optimisticFollowingOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
@@ -118,6 +156,7 @@ class VesperViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
     private val _rawPostsState = MutableStateFlow<UiState<List<PostItem>>>(UiState.Loading)
+    val adminAllPostsState: StateFlow<UiState<List<PostItem>>> = _rawPostsState.asStateFlow()
     private val _optimisticallyDeletedPostIds = MutableStateFlow<Set<String>>(emptySet())
     private val _optimisticVisibilityOverrides = MutableStateFlow<Map<String, String>>(emptyMap())
     private val _refreshEpoch = MutableStateFlow(0)
@@ -186,11 +225,21 @@ class VesperViewModel(
         watchHistoryPostIds,
         followingUserIds,
         blockedUserIds,
-        combine(_optimisticallyDeletedPostIds, _optimisticVisibilityOverrides, _refreshEpoch) { del, vis, epoch ->
-            Triple(del, vis, epoch)
+        combine(
+            _optimisticallyDeletedPostIds,
+            _optimisticVisibilityOverrides,
+            _refreshEpoch,
+            shadowBannedAuthorIds,
+            appAdminConfig
+        ) { del, vis, epoch, shadowIds, cfg ->
+            FeedFilterMeta(del, vis, epoch, shadowIds, cfg)
         }
-    ) { rawState, historyIds, followingIds, blockedIds, overridesTriple ->
-        val (deletedIds, visOverrides, epoch) = overridesTriple
+    ) { rawState, historyIds, followingIds, blockedIds, meta ->
+        val deletedIds = meta.deletedIds
+        val visOverrides = meta.visOverrides
+        val epoch = meta.epoch
+        val hiddenAuthors = blockedIds + if (isCurrentUserAdmin.value) emptySet() else (meta.shadowIds - currentUserId)
+        val pinnedGlobalId = meta.config.pinnedPostId
         when (rawState) {
             is UiState.Loading -> UiState.Loading
             is UiState.Error -> rawState
@@ -199,15 +248,18 @@ class VesperViewModel(
                     .filterNot { deletedIds.contains(it.resolvedPostId) }
                     .map { applyOptimisticPostOverrides(it, visOverrides) }
                     .filter { post ->
-                        post.isVisibleTo(currentUserId) && !blockedIds.contains(post.resolvedAuthorId)
+                        post.isVisibleTo(currentUserId) && !hiddenAuthors.contains(post.resolvedAuthorId)
                     }
+                val adminPinned = visible.filter {
+                    it.isPinned || (pinnedGlobalId.isNotBlank() && it.resolvedPostId == pinnedGlobalId)
+                }
                 val banners = visible.filter { it.isBannerPost }
                 val rankedVideos = FeedRecommendationEngine.rankLongFormVideos(
                     posts = visible,
                     currentUserId = currentUserId,
                     watchHistoryIds = historyIds,
                     followingUserIds = followingIds,
-                    blockedUserIds = blockedIds,
+                    blockedUserIds = hiddenAuthors,
                     refreshEpoch = epoch
                 )
                 val rankedShorts = FeedRecommendationEngine.rankShortsFeed(
@@ -215,11 +267,11 @@ class VesperViewModel(
                     currentUserId = currentUserId,
                     watchHistoryIds = historyIds,
                     followingUserIds = followingIds,
-                    blockedUserIds = blockedIds,
+                    blockedUserIds = hiddenAuthors,
                     refreshEpoch = epoch
                 )
                 val pinnedNewVideos = visible.filter { sessionUploadedIds.contains(it.resolvedPostId) && it.isLongVideo }
-                val combined = (pinnedNewVideos + rankedVideos + rankedShorts + banners)
+                val combined = (adminPinned + pinnedNewVideos + rankedVideos + rankedShorts + banners)
                     .distinctBy { it.resolvedPostId }
                 UiState.Success(combined)
             }
@@ -347,7 +399,9 @@ class VesperViewModel(
         combine(_rawPostsState, _pendingShortPost) { st, pend -> st to pend },
         watchHistoryPostIds,
         followingUserIds,
-        blockedUserIds,
+        combine(blockedUserIds, shadowBannedAuthorIds) { blocked, shadow ->
+            blocked + if (isCurrentUserAdmin.value) emptySet() else (shadow - currentUserId)
+        },
         combine(_optimisticallyDeletedPostIds, _optimisticVisibilityOverrides, _refreshEpoch) { del, vis, epoch ->
             Triple(del, vis, epoch)
         }
@@ -912,6 +966,11 @@ class VesperViewModel(
     }
 
     fun toggleLike(post: PostItem, forceLike: Boolean? = null) {
+        val cfg = appAdminConfig.value
+        if (!isCurrentUserAdmin.value && (cfg.readOnlyMode || cfg.likesDisabled)) {
+            _actionMessage.value = "Reactions are temporarily disabled by the administrator."
+            return
+        }
         val postId = post.resolvedPostId
         if (postId.isBlank()) return
         val latestPost = findLoadedPost(postId) ?: post
@@ -932,11 +991,23 @@ class VesperViewModel(
             } else {
                 item.dislikedBy
             }
+            val nextLikesCount = if (item.likesOverride) {
+                (item.likesCount + if (shouldLike) 1L else -1L).coerceAtLeast(0L)
+            } else {
+                val boost = (item.likesCount - item.likedBy.size.toLong()).coerceAtLeast(0L)
+                boost + updatedLikes.size.toLong()
+            }
+            val nextDislikesCount = if (item.dislikesOverride) {
+                (item.dislikesCount + if (currentlyDisliked && shouldLike) -1L else 0L).coerceAtLeast(0L)
+            } else {
+                val boost = (item.dislikesCount - item.dislikedBy.size.toLong()).coerceAtLeast(0L)
+                boost + updatedDislikes.size.toLong()
+            }
             val next = item.copy(
                 likedBy = updatedLikes,
-                likesCount = updatedLikes.size.toLong(),
+                likesCount = nextLikesCount,
                 dislikedBy = updatedDislikes,
-                dislikesCount = updatedDislikes.size.toLong()
+                dislikesCount = nextDislikesCount
             )
             optimisticLikeSnapshot[postId] = next
             next
@@ -954,6 +1025,11 @@ class VesperViewModel(
     }
 
     fun toggleDislike(post: PostItem) {
+        val cfg = appAdminConfig.value
+        if (!isCurrentUserAdmin.value && (cfg.readOnlyMode || cfg.likesDisabled)) {
+            _actionMessage.value = "Reactions are temporarily disabled by the administrator."
+            return
+        }
         val postId = post.resolvedPostId
         if (postId.isBlank()) return
         val latestPost = findLoadedPost(postId) ?: post
@@ -973,11 +1049,23 @@ class VesperViewModel(
             } else {
                 item.likedBy
             }
+            val nextLikesCount = if (item.likesOverride) {
+                (item.likesCount + if (currentlyLiked && shouldDislike) -1L else 0L).coerceAtLeast(0L)
+            } else {
+                val boost = (item.likesCount - item.likedBy.size.toLong()).coerceAtLeast(0L)
+                boost + updatedLikes.size.toLong()
+            }
+            val nextDislikesCount = if (item.dislikesOverride) {
+                (item.dislikesCount + if (shouldDislike) 1L else -1L).coerceAtLeast(0L)
+            } else {
+                val boost = (item.dislikesCount - item.dislikedBy.size.toLong()).coerceAtLeast(0L)
+                boost + updatedDislikes.size.toLong()
+            }
             val next = item.copy(
                 likedBy = updatedLikes,
-                likesCount = updatedLikes.size.toLong(),
+                likesCount = nextLikesCount,
                 dislikedBy = updatedDislikes,
-                dislikesCount = updatedDislikes.size.toLong()
+                dislikesCount = nextDislikesCount
             )
             optimisticLikeSnapshot[postId] = next
             next
@@ -995,6 +1083,11 @@ class VesperViewModel(
     }
 
     fun toggleFollowUser(targetUserId: String) {
+        val cfg = appAdminConfig.value
+        if (!isCurrentUserAdmin.value && (cfg.readOnlyMode || cfg.followActionsDisabled)) {
+            _actionMessage.value = "Following creators is temporarily paused by Admin."
+            return
+        }
         if (targetUserId.isBlank() || targetUserId == currentUserId) return
         val wasFollowing = followingUserIds.value.contains(targetUserId)
         val optimisticFollowing = !wasFollowing
@@ -1086,7 +1179,37 @@ class VesperViewModel(
         onResult: (Result<Unit>) -> Unit = {}
     ) {
         val profile = currentResolvedProfile()
+        val cfg = appAdminConfig.value
+        val targetPost = findLoadedPost(postId)
         val trimmed = text.trim()
+        if (!isCurrentUserAdmin.value) {
+            when {
+                cfg.readOnlyMode || cfg.commentsDisabled -> {
+                    val msg = "Comments are currently disabled by Admin."
+                    _actionMessage.value = msg
+                    onResult(Result.failure(IllegalStateException(msg)))
+                    return
+                }
+                profile.isCommentBlocked -> {
+                    val msg = "Your account is restricted from commenting."
+                    _actionMessage.value = msg
+                    onResult(Result.failure(IllegalStateException(msg)))
+                    return
+                }
+                targetPost?.commentsLocked == true -> {
+                    val msg = "Comments are locked on this post by Admin."
+                    _actionMessage.value = msg
+                    onResult(Result.failure(IllegalStateException(msg)))
+                    return
+                }
+                containsBlockedKeyword(trimmed, cfg.blockedKeywords) -> {
+                    val msg = "Comment contains a restricted keyword."
+                    _actionMessage.value = msg
+                    onResult(Result.failure(IllegalArgumentException(msg)))
+                    return
+                }
+            }
+        }
         if (trimmed.isEmpty() && mediaUri == null) {
             onResult(Result.failure(IllegalArgumentException("Enter a comment or attach media.")))
             return
@@ -1228,6 +1351,13 @@ class VesperViewModel(
         details: String,
         onResult: (Result<Unit>) -> Unit = {}
     ) {
+        val cfg = appAdminConfig.value
+        if (!isCurrentUserAdmin.value && (cfg.reportsDisabled || cfg.readOnlyMode)) {
+            val msg = "Reporting is temporarily paused by Admin."
+            _actionMessage.value = msg
+            onResult(Result.failure(IllegalStateException(msg)))
+            return
+        }
         val profile = currentResolvedProfile()
         viewModelScope.launch {
             val report = ContentReport(
@@ -1303,12 +1433,25 @@ class VesperViewModel(
         password: String? = null,
         onResult: (Result<String>) -> Unit
     ) {
+        val cfg = appAdminConfig.value
+        if (!isCurrentUserAdmin.value && (cfg.readOnlyMode || cfg.groupCreationDisabled)) {
+            val msg = "Creating new groups is currently disabled by Admin."
+            _actionMessage.value = msg
+            onResult(Result.failure(IllegalStateException(msg)))
+            return
+        }
         val cleanName = name.trim()
         if (cleanName.isBlank()) {
             onResult(Result.failure(IllegalArgumentException("Enter a group name.")))
             return
         }
         val cleanTopic = topic.trim().ifBlank { "Community Lounge & Voice" }
+        if (!isCurrentUserAdmin.value && containsBlockedKeyword("$cleanName $cleanTopic", cfg.blockedKeywords)) {
+            val msg = "Group name or topic contains a restricted keyword."
+            _actionMessage.value = msg
+            onResult(Result.failure(IllegalArgumentException(msg)))
+            return
+        }
         val cleanPass = password?.trim().orEmpty()
         val hasPass = cleanPass.isNotEmpty()
         val passHash = if (hasPass) com.example.data.hashGroupPassword(cleanPass) else ""
@@ -1389,6 +1532,19 @@ class VesperViewModel(
         mediaTypeHint: String = "",
         onResult: (Result<Unit>) -> Unit = {}
     ) {
+        val cfg = appAdminConfig.value
+        if (!isCurrentUserAdmin.value && cfg.readOnlyMode) {
+            val msg = "App is in Read-Only mode."
+            _actionMessage.value = msg
+            onResult(Result.failure(IllegalStateException(msg)))
+            return
+        }
+        if (!isCurrentUserAdmin.value && containsBlockedKeyword(text, cfg.blockedKeywords)) {
+            val msg = "Message contains a restricted keyword."
+            _actionMessage.value = msg
+            onResult(Result.failure(IllegalArgumentException(msg)))
+            return
+        }
         val profile = currentResolvedProfile()
         viewModelScope.launch {
             var uploadedMediaRef = ""
@@ -1429,6 +1585,11 @@ class VesperViewModel(
     }
 
     fun startVoiceNoteRecording(): Boolean {
+        val cfg = appAdminConfig.value
+        if (!isCurrentUserAdmin.value && (cfg.readOnlyMode || cfg.voiceNotesDisabled)) {
+            _actionMessage.value = "Voice notes are currently disabled by Admin."
+            return false
+        }
         val started = voiceEngine.startVoiceNoteRecording()
         _isRecordingVoiceNote.value = started
         if (!started) {
@@ -1474,7 +1635,17 @@ class VesperViewModel(
     }
 
     fun joinVoiceRoom(groupId: String) {
-        voiceEngine.joinVoiceRoom(groupId, currentUserId, currentResolvedProfile())
+        val cfg = appAdminConfig.value
+        val profile = currentResolvedProfile()
+        if (!isCurrentUserAdmin.value && (cfg.readOnlyMode || cfg.groupCallsDisabled || profile.isCallBlocked)) {
+            _actionMessage.value = if (profile.isCallBlocked) {
+                "Your account is restricted from group calls."
+            } else {
+                "Group voice calls are currently paused by Admin."
+            }
+            return
+        }
+        voiceEngine.joinVoiceRoom(groupId, currentUserId, profile)
     }
 
     fun clearVoiceError() = voiceEngine.clearVoiceError()
@@ -1504,6 +1675,30 @@ class VesperViewModel(
         aspectRatio: Float,
         soundSpec: SoundSpec? = null
     ) {
+        val cfg = appAdminConfig.value
+        val activeProfile = currentResolvedProfile()
+        if (!isCurrentUserAdmin.value) {
+            val blockedReason = when {
+                cfg.readOnlyMode -> "App is currently in Read-Only mode."
+                cfg.uploadsDisabled -> "All uploads are temporarily disabled by Admin."
+                activeProfile.isUploadBlocked -> "Your account is restricted from uploading."
+                targetType == UploadTargetType.SHORT_VIDEO && cfg.shortsDisabled -> "Shorts uploads are currently disabled by Admin."
+                targetType == UploadTargetType.BANNER && cfg.photoPostsDisabled -> "Photo/Banner uploads are currently disabled by Admin."
+                containsBlockedKeyword("$title $captionOrDescription", cfg.blockedKeywords) -> "Upload title or caption contains a restricted keyword."
+                else -> null
+            }
+            if (blockedReason != null) {
+                _uploadStatus.value = UploadStatus.Error(blockedReason)
+                _actionMessage.value = blockedReason
+                return
+            }
+        }
+        val effectiveTitle = title.take(cfg.maxUploadTitleLength.coerceIn(30, 300))
+        val effectiveVisibility = if (!isCurrentUserAdmin.value && cfg.defaultPostVisibility.equals("Private", true)) {
+            "Private"
+        } else {
+            visibility
+        }
         val stagedFrameThumbFile = selectedFrameThumbFile?.let { compressor.stageThumbFileSynchronously(it) }
         _actionMessage.value = "Uploading in background..."
 
@@ -1613,10 +1808,10 @@ class VesperViewModel(
                         mediaType = finalMediaType,
                         isReel = isShort,
                         postType = postTypeTag,
-                        title = title.ifBlank { captionOrDescription.take(60) },
+                        title = effectiveTitle.ifBlank { captionOrDescription.take(60) },
                         caption = captionOrDescription,
                         category = category,
-                        visibility = visibility,
+                        visibility = effectiveVisibility,
                         durationSec = durationSec,
                         aspectRatio = when {
                             isShort -> 9f / 16f
@@ -1687,6 +1882,13 @@ class VesperViewModel(
         newBannerUri: Uri? = null,
         onResult: (Result<Unit>) -> Unit
     ) {
+        val cfg = appAdminConfig.value
+        if (!isCurrentUserAdmin.value && (cfg.readOnlyMode || cfg.profileEditsDisabled)) {
+            val msg = "Profile editing is currently disabled by Admin."
+            _actionMessage.value = msg
+            onResult(Result.failure(IllegalStateException(msg)))
+            return
+        }
         viewModelScope.launch {
             try {
                 var newProfilePicFileId: String? = null
@@ -1830,6 +2032,444 @@ class VesperViewModel(
         Log.w(TAG, "Error observing $streamName", rootError)
         return friendlyNetworkMessage(rootError, "Unable to sync $streamName.")
     }
+
+    private fun containsBlockedKeyword(text: String, keywords: List<String>): Boolean {
+        if (text.isBlank() || keywords.isEmpty()) return false
+        val lower = text.lowercase()
+        return keywords.any { kw -> kw.isNotBlank() && lower.contains(kw.trim().lowercase()) }
+    }
+
+    // --- Admin Panel Command Actions (Strictly Guarded) ---
+
+    fun adminUpdateConfig(patch: Map<String, Any?>, feedback: String = "Admin setting applied.") {
+        if (!isCurrentUserAdmin.value) return
+        viewModelScope.launch {
+            repository.updateAppAdminConfig(patch)
+                .onSuccess { _actionMessage.value = feedback }
+                .onFailure { err -> _actionMessage.value = friendlyNetworkMessage(err, "Failed to save admin config.") }
+        }
+    }
+
+    fun adminToggleConfigFlag(key: String, newValue: Boolean, featureLabel: String) {
+        adminUpdateConfig(
+            patch = mapOf(key to newValue),
+            feedback = "$featureLabel: ${if (newValue) "ON" else "OFF"}"
+        )
+    }
+
+    fun adminApplySystemPreset(preset: String) {
+        if (!isCurrentUserAdmin.value) return
+        val patch: Map<String, Any?>
+        val message: String
+        when (preset) {
+            "LOCKDOWN" -> {
+                patch = mapOf(
+                    "isAppShutdown" to true,
+                    "shutdownTitle" to "Emergency Maintenance Lock",
+                    "shutdownMessage" to "Vesper is locked by the administrator. Services will resume shortly.",
+                    "signupsDisabled" to true,
+                    "uploadsDisabled" to true,
+                    "commentsDisabled" to true,
+                    "groupCallsDisabled" to true
+                )
+                message = "Emergency Lockdown activated across entire app."
+            }
+            "READ_ONLY" -> {
+                patch = mapOf(
+                    "isAppShutdown" to false,
+                    "readOnlyMode" to true,
+                    "uploadsDisabled" to true,
+                    "commentsDisabled" to true,
+                    "signupsDisabled" to true,
+                    "groupCreationDisabled" to true
+                )
+                message = "Read-Only Freeze Mode enabled."
+            }
+            else -> {
+                patch = mapOf(
+                    "isAppShutdown" to false,
+                    "readOnlyMode" to false,
+                    "uploadsDisabled" to false,
+                    "shortsDisabled" to false,
+                    "photoPostsDisabled" to false,
+                    "commentsDisabled" to false,
+                    "likesDisabled" to false,
+                    "signupsDisabled" to false,
+                    "groupCallsDisabled" to false,
+                    "groupCreationDisabled" to false,
+                    "voiceNotesDisabled" to false,
+                    "searchDisabled" to false,
+                    "reportsDisabled" to false,
+                    "profileEditsDisabled" to false,
+                    "followActionsDisabled" to false,
+                    "autoPlayFeedDisabled" to false
+                )
+                message = "All app features restored to normal!"
+            }
+        }
+        adminUpdateConfig(patch, message)
+    }
+
+    fun adminAddBlockedKeyword(keyword: String) {
+        val clean = keyword.trim().lowercase()
+        if (clean.isBlank() || !isCurrentUserAdmin.value) return
+        val next = (appAdminConfig.value.blockedKeywords + clean).distinct()
+        adminUpdateConfig(mapOf("blockedKeywords" to next), "Added '$clean' to blocked keywords.")
+    }
+
+    fun adminRemoveBlockedKeyword(keyword: String) {
+        if (!isCurrentUserAdmin.value) return
+        val next = appAdminConfig.value.blockedKeywords.filterNot { it.equals(keyword, ignoreCase = true) }
+        adminUpdateConfig(mapOf("blockedKeywords" to next), "Removed '$keyword' from blocked keywords.")
+    }
+
+    fun adminClearBlockedKeywords() {
+        if (!isCurrentUserAdmin.value) return
+        adminUpdateConfig(mapOf("blockedKeywords" to emptyList<String>()), "Cleared all blocked keywords.")
+    }
+
+    fun adminAdjustUserFollowers(user: UserProfile, delta: Long? = null, exact: Long? = null) {
+        if (!isCurrentUserAdmin.value) return
+        val uid = user.resolvedUid
+        if (uid.isBlank()) return
+        val target = (exact ?: (user.resolvedFollowersCount + (delta ?: 0L))).coerceAtLeast(0L)
+        viewModelScope.launch {
+            repository.adminUpdateUserFields(
+                targetUid = uid,
+                fields = mapOf(
+                    "followersCount" to target,
+                    "followersOverride" to true
+                )
+            ).onSuccess {
+                _actionMessage.value = "@${user.username.ifBlank { "user" }} followers set to ${com.example.data.formatYouTubeCount(target)}"
+            }.onFailure { err ->
+                _actionMessage.value = friendlyNetworkMessage(err, "Failed to adjust followers.")
+            }
+        }
+    }
+
+    fun adminAdjustUserStats(
+        user: UserProfile,
+        viewsDelta: Long = 0L,
+        exactViews: Long? = null,
+        likesDelta: Long = 0L,
+        exactLikes: Long? = null,
+        watchMinutesDelta: Long = 0L,
+        resetAll: Boolean = false
+    ) {
+        if (!isCurrentUserAdmin.value) return
+        val uid = user.resolvedUid
+        if (uid.isBlank()) return
+        val patch = if (resetAll) {
+            mapOf<String, Any?>(
+                "followersCount" to 0L,
+                "followersOverride" to true,
+                "totalViews" to 0L,
+                "totalLikesReceived" to 0L,
+                "watchTimeMinutes" to 0L
+            )
+        } else {
+            val nextViews = (exactViews ?: (user.totalViews + viewsDelta)).coerceAtLeast(0L)
+            val nextLikes = (exactLikes ?: (user.totalLikesReceived + likesDelta)).coerceAtLeast(0L)
+            val nextWatch = (user.watchTimeMinutes + watchMinutesDelta).coerceAtLeast(0L)
+            mapOf<String, Any?>(
+                "totalViews" to nextViews,
+                "totalLikesReceived" to nextLikes,
+                "watchTimeMinutes" to nextWatch
+            )
+        }
+        viewModelScope.launch {
+            repository.adminUpdateUserFields(uid, patch)
+                .onSuccess {
+                    _actionMessage.value = if (resetAll) {
+                        "Reset stats to 0 for @${user.username}"
+                    } else {
+                        "Updated metrics for @${user.username}"
+                    }
+                }
+                .onFailure { err ->
+                    _actionMessage.value = friendlyNetworkMessage(err, "Failed to update user metrics.")
+                }
+        }
+    }
+
+    fun adminUpdateUserModeration(targetUid: String, fields: Map<String, Any?>, feedback: String) {
+        if (!isCurrentUserAdmin.value || targetUid.isBlank()) return
+        viewModelScope.launch {
+            repository.adminUpdateUserFields(targetUid, fields)
+                .onSuccess { _actionMessage.value = feedback }
+                .onFailure { err -> _actionMessage.value = friendlyNetworkMessage(err, "Failed to update user.") }
+        }
+    }
+
+    fun adminToggleCoAdmin(user: UserProfile, makeAdmin: Boolean) {
+        if (!isCurrentUserAdmin.value) return
+        val uid = user.resolvedUid
+        if (uid.isBlank()) return
+        val currentAdmins = appAdminConfig.value.adminUids
+        val nextAdmins = if (makeAdmin) (currentAdmins + uid).distinct() else currentAdmins.filterNot { it == uid }
+        viewModelScope.launch {
+            repository.updateAppAdminConfig(mapOf("adminUids" to nextAdmins))
+            repository.adminUpdateUserFields(uid, mapOf("roleLabel" to if (makeAdmin) "admin" else ""))
+                .onSuccess {
+                    _actionMessage.value = if (makeAdmin) "@${user.username} promoted to Co-Admin" else "@${user.username} demoted"
+                }
+                .onFailure { err ->
+                    _actionMessage.value = friendlyNetworkMessage(err, "Failed to update role.")
+                }
+        }
+    }
+
+    fun adminWipeUserPosts(targetUid: String, username: String) {
+        if (!isCurrentUserAdmin.value || targetUid.isBlank()) return
+        val current = (_rawPostsState.value as? UiState.Success)?.data.orEmpty()
+        val wipedIds = current.filter { it.resolvedAuthorId == targetUid }.map { it.resolvedPostId }.toSet()
+        if (wipedIds.isNotEmpty()) {
+            _optimisticallyDeletedPostIds.value = _optimisticallyDeletedPostIds.value + wipedIds
+        }
+        _rawPostsState.value = UiState.Success(current.filterNot { it.resolvedAuthorId == targetUid })
+        viewModelScope.launch {
+            repository.adminDeleteAllPostsForUser(targetUid)
+                .onSuccess { count -> _actionMessage.value = "Wiped $count posts from @$username." }
+                .onFailure { err ->
+                    _optimisticallyDeletedPostIds.value = _optimisticallyDeletedPostIds.value - wipedIds
+                    _actionMessage.value = friendlyNetworkMessage(err, "Failed to wipe user posts.")
+                }
+        }
+    }
+
+    fun adminBulkUsersAction(
+        followersDelta: Long = 0L,
+        viewsDelta: Long = 0L,
+        likesDelta: Long = 0L,
+        grantVerified: Boolean? = null,
+        unbanAll: Boolean = false,
+        label: String
+    ) {
+        if (!isCurrentUserAdmin.value) return
+        val users = (allCreatorsState.value as? UiState.Success)?.data.orEmpty()
+        if (users.isEmpty()) {
+            _actionMessage.value = "No creators loaded yet."
+            return
+        }
+        viewModelScope.launch {
+            repository.adminBulkUpdateUsers(
+                targetUsers = users,
+                followersDelta = followersDelta,
+                viewsDelta = viewsDelta,
+                likesDelta = likesDelta,
+                grantVerified = grantVerified,
+                unbanAll = unbanAll
+            ).onSuccess { count ->
+                _actionMessage.value = "$label applied to $count accounts."
+            }.onFailure { err ->
+                _actionMessage.value = friendlyNetworkMessage(err, "Bulk user operation failed.")
+            }
+        }
+    }
+
+    fun adminAdjustPostLikes(post: PostItem, delta: Long? = null, exact: Long? = null) {
+        if (!isCurrentUserAdmin.value) return
+        val postId = post.resolvedPostId
+        if (postId.isBlank()) return
+        val target = (exact ?: (post.likesCount + (delta ?: 0L))).coerceAtLeast(0L)
+        updatePostInLoadedFeed(postId) { it.copy(likesCount = target, likesOverride = true) }
+        viewModelScope.launch {
+            repository.adminUpdatePostFields(
+                postId,
+                mapOf("likesCount" to target, "likesOverride" to true)
+            ).onSuccess {
+                _actionMessage.value = "Post likes set to ${com.example.data.formatYouTubeCount(target)}"
+            }.onFailure { err ->
+                _actionMessage.value = friendlyNetworkMessage(err, "Failed to update likes.")
+            }
+        }
+    }
+
+    fun adminAdjustPostDislikes(post: PostItem, delta: Long? = null, exact: Long? = null) {
+        if (!isCurrentUserAdmin.value) return
+        val postId = post.resolvedPostId
+        if (postId.isBlank()) return
+        val target = (exact ?: (post.dislikesCount + (delta ?: 0L))).coerceAtLeast(0L)
+        updatePostInLoadedFeed(postId) { it.copy(dislikesCount = target, dislikesOverride = true) }
+        viewModelScope.launch {
+            repository.adminUpdatePostFields(
+                postId,
+                mapOf("dislikesCount" to target, "dislikesOverride" to true)
+            ).onSuccess {
+                _actionMessage.value = "Post dislikes set to ${com.example.data.formatYouTubeCount(target)}"
+            }.onFailure { err ->
+                _actionMessage.value = friendlyNetworkMessage(err, "Failed to update dislikes.")
+            }
+        }
+    }
+
+    fun adminAdjustPostViews(post: PostItem, delta: Long? = null, exact: Long? = null) {
+        if (!isCurrentUserAdmin.value) return
+        val postId = post.resolvedPostId
+        if (postId.isBlank()) return
+        val target = (exact ?: (post.viewsCount + (delta ?: 0L))).coerceAtLeast(0L)
+        updatePostInLoadedFeed(postId) { it.copy(viewsCount = target) }
+        viewModelScope.launch {
+            repository.adminUpdatePostFields(postId, mapOf("viewsCount" to target))
+                .onSuccess {
+                    _actionMessage.value = "Post views set to ${com.example.data.formatYouTubeCount(target)}"
+                }
+                .onFailure { err ->
+                    _actionMessage.value = friendlyNetworkMessage(err, "Failed to update views.")
+                }
+        }
+    }
+
+    fun adminAdjustPostCommentsCount(post: PostItem, delta: Long? = null, exact: Long? = null) {
+        if (!isCurrentUserAdmin.value) return
+        val postId = post.resolvedPostId
+        if (postId.isBlank()) return
+        val target = (exact ?: (post.commentsCount + (delta ?: 0L))).coerceAtLeast(0L)
+        updatePostInLoadedFeed(postId) { it.copy(commentsCount = target) }
+        viewModelScope.launch {
+            repository.adminUpdatePostFields(postId, mapOf("commentsCount" to target))
+                .onSuccess {
+                    _actionMessage.value = "Comments count set to ${com.example.data.formatYouTubeCount(target)}"
+                }
+                .onFailure { err ->
+                    _actionMessage.value = friendlyNetworkMessage(err, "Failed to update comments count.")
+                }
+        }
+    }
+
+    fun adminUpdatePostModeration(postId: String, fields: Map<String, Any?>, feedback: String) {
+        if (!isCurrentUserAdmin.value || postId.isBlank()) return
+        updatePostInLoadedFeed(postId) { item ->
+            item.copy(
+                title = (fields["title"] as? String) ?: item.title,
+                caption = (fields["caption"] as? String) ?: item.caption,
+                category = (fields["category"] as? String) ?: item.category,
+                visibility = (fields["visibility"] as? String) ?: item.visibility,
+                isPinned = (fields["isPinned"] as? Boolean) ?: item.isPinned,
+                isFeatured = (fields["isFeatured"] as? Boolean) ?: item.isFeatured,
+                isAgeRestricted = (fields["isAgeRestricted"] as? Boolean) ?: item.isAgeRestricted,
+                commentsLocked = (fields["commentsLocked"] as? Boolean) ?: item.commentsLocked
+            )
+        }
+        (fields["visibility"] as? String)?.let { vis ->
+            _optimisticVisibilityOverrides.value = _optimisticVisibilityOverrides.value + (postId to vis)
+        }
+        viewModelScope.launch {
+            repository.adminUpdatePostFields(postId, fields)
+                .onSuccess { _actionMessage.value = feedback }
+                .onFailure { err -> _actionMessage.value = friendlyNetworkMessage(err, "Failed to update post.") }
+        }
+    }
+
+    fun adminTogglePinnedPost(post: PostItem) {
+        if (!isCurrentUserAdmin.value) return
+        val postId = post.resolvedPostId
+        val nextPinned = !post.isPinned && appAdminConfig.value.pinnedPostId != postId
+        adminUpdatePostModeration(
+            postId = postId,
+            fields = mapOf("isPinned" to nextPinned),
+            feedback = if (nextPinned) "Pinned post to top of feed." else "Unpinned post."
+        )
+        adminUpdateConfig(
+            patch = mapOf("pinnedPostId" to if (nextPinned) postId else ""),
+            feedback = if (nextPinned) "Pinned post to top of Home Feed." else "Post unpinned."
+        )
+    }
+
+    fun adminBulkPostsAction(
+        posts: List<PostItem>,
+        visibility: String? = null,
+        likesDelta: Long = 0L,
+        viewsDelta: Long = 0L,
+        label: String
+    ) {
+        if (!isCurrentUserAdmin.value || posts.isEmpty()) return
+        viewModelScope.launch {
+            repository.adminBulkUpdatePosts(posts, visibility, likesDelta, viewsDelta)
+                .onSuccess { count ->
+                    _actionMessage.value = "$label applied to $count posts."
+                    refreshFeed()
+                }
+                .onFailure { err ->
+                    _actionMessage.value = friendlyNetworkMessage(err, "Bulk post update failed.")
+                }
+        }
+    }
+
+    fun adminResolveReport(reportId: String, status: String) {
+        if (!isCurrentUserAdmin.value || reportId.isBlank()) return
+        viewModelScope.launch {
+            repository.updateReportStatus(reportId, status)
+                .onSuccess { _actionMessage.value = "Report marked as $status." }
+                .onFailure { err -> _actionMessage.value = friendlyNetworkMessage(err, "Failed to update report.") }
+        }
+    }
+
+    fun adminDeleteReport(reportId: String) {
+        if (!isCurrentUserAdmin.value || reportId.isBlank()) return
+        viewModelScope.launch {
+            repository.deleteReport(reportId)
+                .onSuccess { _actionMessage.value = "Report removed." }
+                .onFailure { err -> _actionMessage.value = friendlyNetworkMessage(err, "Failed to delete report.") }
+        }
+    }
+
+    fun adminClearResolvedReports() {
+        if (!isCurrentUserAdmin.value) return
+        viewModelScope.launch {
+            repository.clearResolvedReports()
+                .onSuccess { count -> _actionMessage.value = "Cleared $count resolved/dismissed reports." }
+                .onFailure { err -> _actionMessage.value = friendlyNetworkMessage(err, "Failed to clear reports.") }
+        }
+    }
+
+    fun adminEndGroupVoiceCall(groupId: String) {
+        if (!isCurrentUserAdmin.value || groupId.isBlank()) return
+        if (voiceEngine.activeGroupId.value == groupId) {
+            voiceEngine.leaveVoiceRoom()
+        }
+        viewModelScope.launch {
+            repository.adminEndGroupVoiceCall(groupId)
+                .onSuccess { _actionMessage.value = "Force-ended active call in group." }
+                .onFailure { err -> _actionMessage.value = friendlyNetworkMessage(err, "Failed to end group call.") }
+        }
+    }
+
+    fun adminClearGroupChat(groupId: String) {
+        if (!isCurrentUserAdmin.value || groupId.isBlank()) return
+        viewModelScope.launch {
+            repository.adminClearGroupChat(groupId)
+                .onSuccess { _actionMessage.value = "Group chat messages cleared." }
+                .onFailure { err -> _actionMessage.value = friendlyNetworkMessage(err, "Failed to clear chat.") }
+        }
+    }
+
+    fun adminRecalculateAllCreatorStats() {
+        if (!isCurrentUserAdmin.value) return
+        val users = (allCreatorsState.value as? UiState.Success)?.data.orEmpty()
+        val posts = (_rawPostsState.value as? UiState.Success)?.data.orEmpty()
+        viewModelScope.launch {
+            repository.adminRecalculateCreatorStats(users, posts)
+                .onSuccess { count -> _actionMessage.value = "Synced stats across $count creator channels." }
+                .onFailure { err -> _actionMessage.value = friendlyNetworkMessage(err, "Stats sync failed.") }
+        }
+    }
+
+    fun adminForceSyncEverything() {
+        if (!isCurrentUserAdmin.value) return
+        refreshFeed()
+        refreshGroups()
+        _actionMessage.value = "Cloud data, feed, groups & telemetry refreshed."
+    }
+
+    private data class FeedFilterMeta(
+        val deletedIds: Set<String>,
+        val visOverrides: Map<String, String>,
+        val epoch: Int,
+        val shadowIds: Set<String>,
+        val config: AppAdminConfig
+    )
 
     private companion object {
         const val TAG = "VesperVM"
