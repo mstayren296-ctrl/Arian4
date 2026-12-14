@@ -577,7 +577,7 @@ private fun YouTubeFeedVideoCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (isAuthorVerified) {
-                        OfficialVerifiedBadge(size = 13.dp)
+                        OfficialVerifiedBadge(size = 17.dp)
                     }
                     Text(
                         text = " •  $metricPart  •  $ageLabel$categorySuffix",

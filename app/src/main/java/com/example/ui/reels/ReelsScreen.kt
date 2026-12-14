@@ -590,7 +590,7 @@ private fun ReelPageItem(
                         indication = null
                     ) {
                         val now = System.currentTimeMillis()
-                        if (now - lastLikeTapMs >= 650L) {
+                        if (now - lastLikeTapMs >= 150L) {
                             lastLikeTapMs = now
                             onToggleLike()
                         }
@@ -625,7 +625,7 @@ private fun ReelPageItem(
                         indication = null
                     ) {
                         val now = System.currentTimeMillis()
-                        if (now - lastLikeTapMs >= 650L) {
+                        if (now - lastLikeTapMs >= 150L) {
                             lastLikeTapMs = now
                             onDislike()
                         }

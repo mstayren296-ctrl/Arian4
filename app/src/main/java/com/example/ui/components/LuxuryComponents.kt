@@ -425,14 +425,20 @@ fun AnimatedVoiceOrb(
 
 @Composable
 fun OfficialVerifiedBadge(
-    size: Dp = 16.dp,
+    size: Dp = 20.dp,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
             .size(size)
+            .shadow(elevation = 2.dp, shape = CircleShape)
             .clip(CircleShape)
-            .background(Color(0xFF1D9BF0))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF0095F6), Color(0xFF1D9BF0))
+                )
+            )
+            .border(1.2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
             .testTag("official_verified_badge"),
         contentAlignment = Alignment.Center
     ) {
@@ -440,7 +446,7 @@ fun OfficialVerifiedBadge(
             imageVector = Icons.Filled.Check,
             contentDescription = "Official verified account",
             tint = Color.White,
-            modifier = Modifier.size(size * 0.66f)
+            modifier = Modifier.size(size * 0.72f)
         )
     }
 }

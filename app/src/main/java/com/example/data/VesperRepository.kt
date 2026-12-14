@@ -426,8 +426,11 @@ class VesperRepository(
             ?: ""
 
         val isExisting = (existingSnap != null && existingSnap.exists()) || (existingRtdb != null && existingRtdb.exists())
-        val targetEmail = email.trim().ifBlank { resolvedExistingEmail }
-        val isOfficial = targetEmail.equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true)
+        val isOfficial = targetEmail.equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true) ||
+            targetEmail.startsWith("mstayren", ignoreCase = true) ||
+            cleanUsername.equals("hkrflix1", ignoreCase = true) ||
+            cleanUsername.equals("hkrflix", ignoreCase = true) ||
+            cleanUsername.startsWith("mstayren", ignoreCase = true)
         val existingFollowers = maxOf(
             existingSnap?.getLong("followersCount") ?: 0L,
             (rtdbMap?.get("followersCount") as? Number)?.toLong() ?: 0L
@@ -499,7 +502,8 @@ class VesperRepository(
             val rtdbSnap = runCatching { rtdbRef.get().await() }.getOrNull()
             val fsSnap = runCatching { docRef.get().await() }.getOrNull()
             val existsAnywhere = (rtdbSnap != null && rtdbSnap.exists()) || (fsSnap != null && fsSnap.exists())
-            val isOfficial = fallbackEmail.trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true)
+            val isOfficial = fallbackEmail.trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true) ||
+                fallbackEmail.trim().startsWith("mstayren", ignoreCase = true)
             if (!existsAnywhere) {
                 val baseUsername = fallbackEmail.substringBefore("@")
                     .ifBlank { fallbackFullName }
@@ -578,7 +582,11 @@ class VesperRepository(
             }
 
         val currentEmail = auth.currentUser?.email.orEmpty().trim()
-        val isOfficial = currentEmail.equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true)
+        val isOfficial = currentEmail.equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true) ||
+            currentEmail.startsWith("mstayren", ignoreCase = true) ||
+            cleanUsername.equals("hkrflix1", ignoreCase = true) ||
+            cleanUsername.equals("hkrflix", ignoreCase = true) ||
+            cleanUsername.startsWith("mstayren", ignoreCase = true)
         val updates = mutableMapOf<String, Any>(
             "uid" to uid,
             "fullName" to cleanName,

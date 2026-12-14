@@ -221,7 +221,11 @@ fun ProfileScreen(
         ?: authUser?.photoUrl?.toString().orEmpty()
     val resolvedBanner = userProfile?.resolvedBannerRef.orEmpty()
     val isOfficialVerified = userProfile?.isOfficialAccount == true ||
-        authUser?.email.orEmpty().trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true)
+        authUser?.email.orEmpty().trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true) ||
+        authUser?.email.orEmpty().trim().startsWith("mstayren", ignoreCase = true) ||
+        userProfile?.username.orEmpty().trim().equals("hkrflix1", ignoreCase = true) ||
+        userProfile?.username.orEmpty().trim().equals("hkrflix", ignoreCase = true) ||
+        userProfile?.username.orEmpty().trim().startsWith("mstayren", ignoreCase = true)
 
     val followersTotal = if (isOfficialVerified && userProfile?.followersOverride != true) {
         maxOf(userProfile?.resolvedFollowersCount ?: 0L, OFFICIAL_MINIMUM_FOLLOWERS)
@@ -386,7 +390,8 @@ fun ProfileScreen(
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
                                         if (isOfficialVerified) {
-                                            OfficialVerifiedBadge(size = 20.dp)
+                                            Spacer(Modifier.width(6.dp))
+                                            OfficialVerifiedBadge(size = 30.dp)
                                         }
                                     }
                                     Spacer(Modifier.height(6.dp))
@@ -394,13 +399,21 @@ fun ProfileScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Text(
-                                            text = "@$resolvedUsername",
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
-                                            color = MutedSilver,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "@$resolvedUsername",
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                                                color = MutedSilver,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (isOfficialVerified) {
+                                                OfficialVerifiedBadge(size = 17.dp)
+                                            }
+                                        }
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp),

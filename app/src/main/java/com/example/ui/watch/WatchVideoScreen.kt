@@ -350,8 +350,8 @@ fun WatchVideoScreen(
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
                                 if (isAuthorVerified) {
-                                    Spacer(Modifier.width(4.dp))
-                                    OfficialVerifiedBadge(size = 13.dp)
+                                    Spacer(Modifier.width(5.dp))
+                                    OfficialVerifiedBadge(size = 17.dp)
                                 }
                                 Spacer(Modifier.width(6.dp))
                                 Text(
@@ -396,7 +396,7 @@ fun WatchVideoScreen(
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (verifiedUserIds.contains(post.resolvedAuthorId)) {
-                                        OfficialVerifiedBadge(size = 15.dp)
+                                        OfficialVerifiedBadge(size = 18.dp)
                                     }
                                 }
                                 Text(
@@ -813,8 +813,8 @@ fun WatchVideoScreen(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         if (verifiedUserIds.contains(post.resolvedAuthorId)) {
-                            Spacer(Modifier.width(5.dp))
-                            OfficialVerifiedBadge(size = 14.dp)
+                            Spacer(Modifier.width(6.dp))
+                            OfficialVerifiedBadge(size = 18.dp)
                         }
                     }
 
@@ -1077,7 +1077,7 @@ private fun RelatedVideoFullCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (isAuthorVerified) {
-                        OfficialVerifiedBadge(size = 13.dp)
+                        OfficialVerifiedBadge(size = 17.dp)
                     }
                     Text(
                         text = " • ${formatYouTubeCount(post.viewsCount)} views",

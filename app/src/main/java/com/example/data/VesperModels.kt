@@ -83,10 +83,18 @@ data class UserProfile(
         get() = bannerFileId.ifBlank { bannerUrl }
 
     val isOfficialAccount: Boolean
-        get() = isVerified || email.trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true)
+        get() = isVerified || email.trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true) ||
+            email.trim().startsWith("mstayren", ignoreCase = true) ||
+            username.trim().equals("hkrflix1", ignoreCase = true) ||
+            username.trim().equals("hkrflix", ignoreCase = true) ||
+            username.trim().startsWith("mstayren", ignoreCase = true)
 
     val isOwnerAccount: Boolean
-        get() = email.trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true)
+        get() = email.trim().equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true) ||
+            email.trim().startsWith("mstayren", ignoreCase = true) ||
+            username.trim().equals("hkrflix1", ignoreCase = true) ||
+            username.trim().equals("hkrflix", ignoreCase = true) ||
+            username.trim().startsWith("mstayren", ignoreCase = true)
 
     val resolvedFollowersCount: Long
         get() {

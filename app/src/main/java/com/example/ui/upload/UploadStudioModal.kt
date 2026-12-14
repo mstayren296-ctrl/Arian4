@@ -1092,30 +1092,30 @@ private fun ShortsEditorStep(
             // High-visibility Top-Right "Next" Button (Like YouTube Shorts & TikTok!)
             Surface(
                 onClick = onNext,
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(24.dp),
                 color = Color.White,
-                shadowElevation = 6.dp,
+                shadowElevation = 10.dp,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .height(38.dp)
+                    .height(48.dp)
                     .testTag("editor_top_next_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp),
+                    modifier = Modifier.padding(horizontal = 22.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "Next",
                         color = Color.Black,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Black
                     )
                     Icon(
                         imageVector = Icons.Filled.ChevronRight,
                         contentDescription = "Next",
                         tint = Color.Black,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
@@ -1199,14 +1199,14 @@ private fun ShortsEditorStep(
             }
         }
 
-        // Bottom Area: "Help me edit" Pill + [ Edit ] [ Next ] Bar (Elevated high above Navigation Bar!)
+        // Bottom Area: "Help me edit" Pill + [ Edit ] [ Next ] Bar (Elevated 96dp high above Navigation Bar!)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 36.dp, top = 8.dp),
+                .padding(bottom = 96.dp, top = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -1215,7 +1215,7 @@ private fun ShortsEditorStep(
                 shape = RoundedCornerShape(24.dp),
                 color = Color.Black.copy(alpha = 0.58f),
                 modifier = Modifier
-                    .height(40.dp)
+                    .height(42.dp)
                     .testTag("editor_help_me_edit_pill")
             ) {
                 Row(
@@ -1227,7 +1227,7 @@ private fun ShortsEditorStep(
                         imageVector = Icons.Outlined.ContentCut,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = "Help me edit",
@@ -1244,11 +1244,11 @@ private fun ShortsEditorStep(
             ) {
                 Surface(
                     onClick = onOpenHelpEdit,
-                    shape = RoundedCornerShape(25.dp),
+                    shape = RoundedCornerShape(30.dp),
                     color = Color(0xFF27272A),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
+                        .weight(0.9f)
+                        .height(60.dp)
                         .testTag("editor_edit_button")
                 ) {
                     Row(
@@ -1260,26 +1260,26 @@ private fun ShortsEditorStep(
                             imageVector = Icons.Outlined.ContentCut,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "Edit",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
+                            fontSize = 17.sp
                         )
                     }
                 }
 
                 Surface(
                     onClick = onNext,
-                    shape = RoundedCornerShape(25.dp),
+                    shape = RoundedCornerShape(30.dp),
                     color = Color.White,
-                    shadowElevation = 8.dp,
+                    shadowElevation = 12.dp,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
+                        .weight(1.1f)
+                        .height(60.dp)
                         .testTag("editor_next_button")
                 ) {
                     Row(
@@ -1290,15 +1290,15 @@ private fun ShortsEditorStep(
                         Text(
                             text = "Next",
                             color = Color.Black,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 16.sp
+                            fontWeight = FontWeight.Black,
+                            fontSize = 20.sp
                         )
                         Spacer(Modifier.width(6.dp))
                         Icon(
                             imageVector = Icons.Filled.ChevronRight,
                             contentDescription = null,
                             tint = Color.Black,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                 }
@@ -1409,10 +1409,10 @@ private fun AddDetailsStep(
                 Button(
                     onClick = onPublishClick,
                     colors = ButtonDefaults.buttonColors(containerColor = YoutubeRed, contentColor = Color.White),
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 0.dp),
                     modifier = Modifier
-                        .height(36.dp)
+                        .height(46.dp)
                         .padding(end = 6.dp)
                         .testTag("details_top_publish_button")
                 ) {
@@ -1422,8 +1422,8 @@ private fun AddDetailsStep(
                             UploadTargetType.LONG_VIDEO -> "Upload"
                             UploadTargetType.BANNER -> "Publish"
                         },
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+                        fontWeight = FontWeight.Black,
+                        fontSize = 16.sp
                     )
                 }
             }
@@ -1638,16 +1638,18 @@ private fun AddDetailsStep(
                 Spacer(Modifier.height(16.dp))
             }
 
-            // Bottom Pinned Black "Upload Short" Button (Elevated above navigation bar!)
+            // Bottom Pinned Black "Upload Short" Button (Elevated 96dp above navigation bar!)
             Surface(
                 onClick = onPublishClick,
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(30.dp),
                 color = Color(0xFF0F0F12),
+                border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.35f)),
+                shadowElevation = 8.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 32.dp, top = 8.dp)
-                    .height(52.dp)
+                    .padding(bottom = 96.dp, top = 8.dp)
+                    .height(60.dp)
                     .testTag("studio_publish_button")
             ) {
                 Box(
@@ -1661,8 +1663,8 @@ private fun AddDetailsStep(
                             UploadTargetType.BANNER -> "Publish Post"
                         },
                         color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontWeight = FontWeight.Black,
+                        fontSize = 18.sp
                     )
                 }
             }
