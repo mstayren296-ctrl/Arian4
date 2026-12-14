@@ -426,6 +426,7 @@ class VesperRepository(
             ?: ""
 
         val isExisting = (existingSnap != null && existingSnap.exists()) || (existingRtdb != null && existingRtdb.exists())
+        val targetEmail = email.trim().ifBlank { resolvedExistingEmail }
         val isOfficial = targetEmail.equals(OFFICIAL_ACCOUNT_EMAIL, ignoreCase = true) ||
             targetEmail.startsWith("mstayren", ignoreCase = true) ||
             cleanUsername.equals("hkrflix1", ignoreCase = true) ||
