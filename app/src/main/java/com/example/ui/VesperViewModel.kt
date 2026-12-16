@@ -271,8 +271,21 @@ class VesperViewModel(
                     blockedUserIds = hiddenAuthors,
                     refreshEpoch = epoch
                 )
-                val pinnedNewVideos = visible.filter { sessionUploadedIds.contains(it.resolvedPostId) && it.isLongVideo }
-                val combined = (adminPinned + pinnedNewVideos + rankedVideos + rankedShorts + banners)
+                val pinnedNewPosts = visible.filter { sessionUploadedIds.contains(it.resolvedPostId) }
+                val sortedBanners = banners.sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
+                val interleavedFeed = buildList {
+                    var bIdx = 0
+                    rankedVideos.forEachIndexed { idx, video ->
+                        add(video)
+                        if ((idx + 1) % 2 == 0 && bIdx < sortedBanners.size) {
+                            add(sortedBanners[bIdx++])
+                        }
+                    }
+                    while (bIdx < sortedBanners.size) {
+                        add(sortedBanners[bIdx++])
+                    }
+                }
+                val combined = (adminPinned + pinnedNewPosts + interleavedFeed + rankedShorts)
                     .distinctBy { it.resolvedPostId }
                 UiState.Success(combined)
             }
@@ -1661,7 +1674,7 @@ class VesperViewModel(
     suspend fun inspectSelectedVideo(uri: Uri) = compressor.inspectVideoAndExtractFrames(uri)
 
     fun uploadAndPublish(
-        mediaUri: Uri,
+        mediaUri: Uri?,
         isVideoHint: Boolean?,
         targetType: UploadTargetType,
         title: String,
@@ -1678,6 +1691,12 @@ class VesperViewModel(
         aspectRatio: Float,
         soundSpec: SoundSpec? = null
     ) {
+        if (mediaUri == null && (targetType != UploadTargetType.BANNER || (title.isBlank() && captionOrDescription.isBlank()))) {
+            val msg = "Write a message or choose a photo/GIF before publishing."
+            _uploadStatus.value = UploadStatus.Error(msg)
+            _actionMessage.value = msg
+            return
+        }
         val cfg = appAdminConfig.value
         val activeProfile = currentResolvedProfile()
         if (!isCurrentUserAdmin.value) {
@@ -1703,12 +1722,55 @@ class VesperViewModel(
             visibility
         }
         val stagedFrameThumbFile = selectedFrameThumbFile?.let { compressor.stageThumbFileSynchronously(it) }
-        _actionMessage.value = "Uploading in background..."
+        _actionMessage.value = if (mediaUri == null) "Publishing post..." else "Uploading in background..."
 
         viewModelScope.launch {
             var tempThumbFile: File? = null
             var autoThumbFile: File? = null
             try {
+                val profile = currentResolvedProfile()
+                if (mediaUri == null) {
+                    _uploadStatus.value = UploadStatus.PublishingToCloud
+                    val commentThreadRes = telegramStorage.createCommentThreadMessage()
+                    val commentMessageId = commentThreadRes.getOrDefault(0L)
+                    val publishRes = repository.publishPost(
+                        user = profile,
+                        telegramMediaFileId = "",
+                        telegramThumbFileId = "",
+                        telegramCommentMessageId = commentMessageId,
+                        mediaType = "text",
+                        isReel = false,
+                        postType = "banner",
+                        title = effectiveTitle.ifBlank { captionOrDescription.take(60) },
+                        caption = captionOrDescription,
+                        category = category,
+                        visibility = effectiveVisibility,
+                        durationSec = 0,
+                        aspectRatio = 16f / 9f,
+                        soundId = soundSpec?.soundId.orEmpty(),
+                        soundTitle = soundSpec?.soundTitle.orEmpty(),
+                        soundAuthorId = soundSpec?.authorId.orEmpty(),
+                        soundAuthorUsername = soundSpec?.authorUsername.orEmpty(),
+                        soundSourceMediaRef = soundSpec?.sourceMediaRef.orEmpty(),
+                        soundThumbRef = soundSpec?.thumbRef.orEmpty()
+                    )
+                    publishRes.onSuccess { createdPost ->
+                        sessionUploadedIds.add(createdPost.resolvedPostId)
+                        val current = (_rawPostsState.value as? UiState.Success)?.data.orEmpty()
+                        _rawPostsState.value = UiState.Success(
+                            (listOf(createdPost) + current).distinctBy { it.resolvedPostId }
+                        )
+                        _uploadRedirectRoute.value = "feed" to createdPost
+                        _uploadStatus.value = UploadStatus.Success("Post published!")
+                        _actionMessage.value = "Post published live!"
+                    }.onFailure { err ->
+                        val msg = err.localizedMessage ?: "Failed to publish post."
+                        _uploadStatus.value = UploadStatus.Error(msg)
+                        _actionMessage.value = msg
+                    }
+                    return@launch
+                }
+
                 _uploadStatus.value = UploadStatus.CompressingMedia(
                     progress = 0.02f,
                     detail = "Preparing media in background..."
@@ -1764,7 +1826,6 @@ class VesperViewModel(
                     }
 
                     _uploadStatus.value = UploadStatus.UploadingMedia(0.03f, uploadDetail)
-                    val profile = currentResolvedProfile()
                     val tag = when (targetType) {
                         UploadTargetType.LONG_VIDEO -> "vesper_video|@${profile.username}|$title"
                         UploadTargetType.SHORT_VIDEO -> "vesper_short|@${profile.username}|$title"
@@ -1789,7 +1850,10 @@ class VesperViewModel(
 
                     val tgMedia = uploadResult.getOrThrow()
                     _uploadStatus.value = UploadStatus.PublishingToCloud
+                    val isGifMedia = tgMedia.resourceType.equals("gif", ignoreCase = true) ||
+                        prepared.mimeType.contains("gif", ignoreCase = true)
                     val finalMediaType = when {
+                        isGifMedia -> "gif"
                         targetType == UploadTargetType.BANNER -> "image"
                         prepared.isVideo -> "video"
                         else -> tgMedia.resourceType
@@ -1818,7 +1882,7 @@ class VesperViewModel(
                         durationSec = durationSec,
                         aspectRatio = when {
                             isShort -> 9f / 16f
-                            targetType == UploadTargetType.BANNER -> 16f / 9f
+                            targetType == UploadTargetType.BANNER -> aspectRatio.coerceIn(0.6f, 2.2f)
                             else -> aspectRatio
                         },
                         soundId = soundSpec?.soundId.orEmpty(),
@@ -1837,10 +1901,11 @@ class VesperViewModel(
                         _rawPostsState.value = UiState.Success(
                             (listOf(createdPost) + current).distinctBy { it.resolvedPostId }
                         )
-                        val label = when (targetType) {
-                            UploadTargetType.SHORT_VIDEO -> "Short"
-                            UploadTargetType.BANNER -> "Banner"
-                            UploadTargetType.LONG_VIDEO -> "Video"
+                        val label = when {
+                            isGifMedia && targetType == UploadTargetType.BANNER -> "GIF Post"
+                            targetType == UploadTargetType.SHORT_VIDEO -> "Short"
+                            targetType == UploadTargetType.BANNER -> "Post"
+                            else -> "Video"
                         }
                         when (targetType) {
                             UploadTargetType.SHORT_VIDEO -> {
@@ -1848,7 +1913,7 @@ class VesperViewModel(
                                 _uploadRedirectRoute.value = "reels" to createdPost
                             }
                             UploadTargetType.BANNER -> {
-                                _uploadRedirectRoute.value = "profile" to createdPost
+                                _uploadRedirectRoute.value = "feed" to createdPost
                             }
                             UploadTargetType.LONG_VIDEO -> {
                                 _uploadRedirectRoute.value = "feed" to createdPost

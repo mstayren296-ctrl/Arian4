@@ -974,6 +974,7 @@ private fun VesperAuthenticatedShell(
                                 onRefreshProfile = viewModel::refreshProfileAndChannel,
                                 onOpenPermissions = { showPermissionsSheet = true },
                                 onOpenUpload = { openUpload(UploadTargetType.LONG_VIDEO, null) },
+                                onOpenCreatePost = { openUpload(UploadTargetType.BANNER, null) },
                                 onOpenWatchPost = { post ->
                                     if (post.isShortVideo) openShortDirect(post)
                                     else viewModel.openWatchPost(post)

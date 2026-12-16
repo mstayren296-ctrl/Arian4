@@ -1,6 +1,7 @@
 package com.example.ui.upload
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.GifBox
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Lock
@@ -153,7 +155,7 @@ fun UploadStudioModal(
     onDismiss: () -> Unit,
     onResetStatus: () -> Unit,
     onPublish: (
-        mediaUri: Uri,
+        mediaUri: Uri?,
         isVideoHint: Boolean?,
         targetType: UploadTargetType,
         title: String,
@@ -182,7 +184,9 @@ fun UploadStudioModal(
     var targetType by remember(initialTargetType) { mutableStateOf(initialTargetType) }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var selectedIsVideo by remember { mutableStateOf(false) }
+    var selectedIsGif by remember { mutableStateOf(false) }
     var isPreviewMuted by remember { mutableStateOf(false) }
+    var detailsValidationError by remember { mutableStateOf<String?>(null) }
 
     var videoDurationMs by remember { mutableLongStateOf(0L) }
     var detectedAspectRatio by remember { mutableFloatStateOf(if (initialTargetType == UploadTargetType.SHORT_VIDEO) 9f / 16f else 16f / 9f) }
@@ -225,8 +229,11 @@ fun UploadStudioModal(
     val handlePickedUri: (Uri?, Boolean?) -> Unit = { uri, hintedVideo ->
         if (uri != null) {
             selectedUri = uri
-            val isVid = hintedVideo ?: detectIsVideo(context, uri)
+            val isGif = detectIsGif(context, uri)
+            val isVid = if (isGif) false else (hintedVideo ?: detectIsVideo(context, uri))
             selectedIsVideo = isVid
+            selectedIsGif = isGif
+            detailsValidationError = null
             customThumbUri = null
             selectedFrameIdx = 0
             if (uploadStatus is UploadStatus.Error) {
@@ -265,8 +272,32 @@ fun UploadStudioModal(
                 videoDurationMs = 0L
                 extractedFrameFiles = emptyList()
                 targetType = UploadTargetType.BANNER
-                detectedAspectRatio = 16f / 9f
+                detectedAspectRatio = detectImageAspectRatio(context, uri)
             }
+        }
+    }
+
+    val postPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            selectedUri = uri
+            selectedIsGif = detectIsGif(context, uri)
+            selectedIsVideo = false
+            detectedAspectRatio = detectImageAspectRatio(context, uri)
+            detailsValidationError = null
+        }
+    }
+
+    val postGifPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            selectedUri = uri
+            selectedIsGif = true
+            selectedIsVideo = false
+            detectedAspectRatio = detectImageAspectRatio(context, uri)
+            detailsValidationError = null
         }
     }
 
@@ -308,7 +339,7 @@ fun UploadStudioModal(
     ) {
         BackHandler {
             when (currentStep) {
-                StudioStep.DETAILS -> currentStep = StudioStep.EDITOR
+                StudioStep.DETAILS -> currentStep = if (selectedUri == null) StudioStep.CAMERA else StudioStep.EDITOR
                 StudioStep.EDITOR -> {
                     ActivePlayerCoordinator.stopAllExcept()
                     currentStep = StudioStep.CAMERA
@@ -329,6 +360,18 @@ fun UploadStudioModal(
                         },
                         onClose = handleCloseStudio,
                         onOpenSoundPicker = { activeToolSheet = EditorToolSheet.SOUND },
+                        onCreateTextPost = {
+                            selectedUri = null
+                            selectedIsVideo = false
+                            selectedIsGif = false
+                            videoDurationMs = 0L
+                            extractedFrameFiles = emptyList()
+                            customThumbUri = null
+                            detailsValidationError = null
+                            targetType = UploadTargetType.BANNER
+                            detectedAspectRatio = 16f / 9f
+                            currentStep = StudioStep.DETAILS
+                        },
                         onMediaCaptured = { uri, isVideoHint ->
                             handlePickedUri(uri, isVideoHint)
                         }
@@ -339,6 +382,7 @@ fun UploadStudioModal(
                     ShortsEditorStep(
                         mediaUri = selectedUri,
                         isVideo = selectedIsVideo,
+                        isGif = selectedIsGif,
                         isShort = targetType == UploadTargetType.SHORT_VIDEO,
                         isPreviewActive = isPreviewActive && currentStep == StudioStep.EDITOR,
                         isMuted = isPreviewMuted,
@@ -383,6 +427,7 @@ fun UploadStudioModal(
                         targetType = targetType,
                         userProfile = userProfile,
                         mediaUri = selectedUri,
+                        isGif = selectedIsGif,
                         customThumbUri = customThumbUri,
                         frameThumbFile = activeFrameFile,
                         durationSec = durationSec,
@@ -392,11 +437,31 @@ fun UploadStudioModal(
                         isMadeForKids = isMadeForKids,
                         category = category,
                         soundLabel = pickedMusicName.ifBlank { activeSoundSpec?.soundTitle.orEmpty() },
-                        onTitleChange = { title = it },
+                        validationError = detailsValidationError,
+                        onTitleChange = {
+                            title = it
+                            detailsValidationError = null
+                        },
                         onAppendHashtag = { tag ->
                             caption = if (caption.isBlank()) tag else if (caption.contains(tag)) caption else "$caption $tag"
                         },
-                        onBack = { currentStep = StudioStep.EDITOR },
+                        onPickPostPhoto = {
+                            postPhotoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onPickPostGif = {
+                            postGifPickerLauncher.launch(arrayOf("image/gif"))
+                        },
+                        onClearMedia = {
+                            selectedUri = null
+                            selectedIsGif = false
+                            selectedIsVideo = false
+                            customThumbUri = null
+                        },
+                        onBack = {
+                            currentStep = if (selectedUri == null) StudioStep.CAMERA else StudioStep.EDITOR
+                        },
                         onEditThumbnail = { activeToolSheet = EditorToolSheet.THUMBNAIL },
                         onOpenVisibility = { activeToolSheet = EditorToolSheet.VISIBILITY },
                         onOpenAudience = { activeToolSheet = EditorToolSheet.AUDIENCE },
@@ -405,11 +470,15 @@ fun UploadStudioModal(
                         onOpenFormat = { activeToolSheet = EditorToolSheet.FORMAT },
                         onOpenSound = { activeToolSheet = EditorToolSheet.SOUND },
                         onPublishClick = {
-                            val uri = selectedUri ?: return@AddDetailsStep
-                            val trimStartMs = if (selectedIsVideo && videoDurationMs > 2000L) {
+                            val uri = selectedUri
+                            if (uri == null && (targetType != UploadTargetType.BANNER || (title.isBlank() && caption.isBlank()))) {
+                                detailsValidationError = "Write a post caption or choose a photo/GIF first."
+                                return@AddDetailsStep
+                            }
+                            val trimStartMs = if (uri != null && selectedIsVideo && videoDurationMs > 2000L) {
                                 (trimRangeSec.start * 1000f).toLong()
                             } else null
-                            val trimEndMs = if (selectedIsVideo && videoDurationMs > 2000L) {
+                            val trimEndMs = if (uri != null && selectedIsVideo && videoDurationMs > 2000L) {
                                 (trimRangeSec.endInclusive * 1000f).toLong()
                             } else null
                             submittedFrameFile = activeFrameFile
@@ -432,7 +501,7 @@ fun UploadStudioModal(
                                 durationSec,
                                 when (targetType) {
                                     UploadTargetType.SHORT_VIDEO -> 9f / 16f
-                                    UploadTargetType.BANNER -> 16f / 9f
+                                    UploadTargetType.BANNER -> detectedAspectRatio
                                     UploadTargetType.LONG_VIDEO -> 16f / 9f
                                 },
                                 activeSoundSpec
@@ -907,6 +976,7 @@ fun UploadStudioModal(
 private fun ShortsEditorStep(
     mediaUri: Uri?,
     isVideo: Boolean,
+    isGif: Boolean = false,
     isShort: Boolean,
     isPreviewActive: Boolean,
     isMuted: Boolean,
@@ -951,10 +1021,28 @@ private fun ShortsEditorStep(
             } else {
                 AsyncImage(
                     model = mediaUri,
-                    contentDescription = "Selected photo preview",
-                    contentScale = ContentScale.Crop,
+                    contentDescription = if (isGif) "Selected GIF preview" else "Selected photo preview",
+                    contentScale = if (isGif || !isShort) ContentScale.Fit else ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (isGif) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .statusBarsPadding()
+                            .padding(start = 14.dp, top = 64.dp)
+                    ) {
+                        Text(
+                            text = "GIF",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -1345,6 +1433,7 @@ private fun AddDetailsStep(
     targetType: UploadTargetType,
     userProfile: UserProfile?,
     mediaUri: Uri?,
+    isGif: Boolean = false,
     customThumbUri: Uri?,
     frameThumbFile: File?,
     durationSec: Int,
@@ -1354,8 +1443,12 @@ private fun AddDetailsStep(
     isMadeForKids: Boolean,
     category: String,
     soundLabel: String,
+    validationError: String? = null,
     onTitleChange: (String) -> Unit,
     onAppendHashtag: (String) -> Unit,
+    onPickPostPhoto: () -> Unit = {},
+    onPickPostGif: () -> Unit = {},
+    onClearMedia: () -> Unit = {},
     onBack: () -> Unit,
     onEditThumbnail: () -> Unit,
     onOpenVisibility: () -> Unit,
@@ -1382,7 +1475,7 @@ private fun AddDetailsStep(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // Top Header: Back arrow + "Add details" + Top Upload Button
+            // Top Header: Back arrow + Title + Top Upload/Publish Button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1395,13 +1488,13 @@ private fun AddDetailsStep(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back to editor",
+                        contentDescription = "Back",
                         tint = textColor
                     )
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Add details",
+                    text = if (targetType == UploadTargetType.BANNER) "Create post" else "Add details",
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = textColor,
                     modifier = Modifier.weight(1f)
@@ -1433,7 +1526,7 @@ private fun AddDetailsStep(
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
             ) {
-                // Thumbnail + Caption your Short Row (Exact Screenshot 3 layout!)
+                // Thumbnail + Caption Row
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1442,39 +1535,102 @@ private fun AddDetailsStep(
                 ) {
                     val thumbModel: Any? = customThumbUri ?: frameThumbFile ?: mediaUri
                     val thumbWidth = if (targetType == UploadTargetType.SHORT_VIDEO) 94.dp else 128.dp
-                    val thumbHeight = if (targetType == UploadTargetType.SHORT_VIDEO) 136.dp else 82.dp
+                    val thumbHeight = if (targetType == UploadTargetType.SHORT_VIDEO) 136.dp else 88.dp
 
                     Box(
                         modifier = Modifier
                             .size(width = thumbWidth, height = thumbHeight)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFF1E1E24))
-                            .clickable(onClick = onEditThumbnail)
-                            .testTag("details_edit_thumbnail_box")
+                            .clickable {
+                                if (mediaUri == null && targetType == UploadTargetType.BANNER) {
+                                    onPickPostPhoto()
+                                } else {
+                                    onEditThumbnail()
+                                }
+                            }
+                            .testTag("details_edit_thumbnail_box"),
+                        contentAlignment = Alignment.Center
                     ) {
                         if (thumbModel != null) {
                             AsyncImage(
                                 model = thumbModel,
-                                contentDescription = "Video thumbnail",
+                                contentDescription = if (isGif) "GIF preview" else "Thumbnail",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(6.dp)
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.62f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = "Edit thumbnail",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            if (targetType == UploadTargetType.BANNER) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.7f))
+                                        .clickable(onClick = onClearMedia)
+                                        .testTag("details_clear_media_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Remove photo or GIF",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(6.dp)
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.62f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = "Edit thumbnail",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            if (isGif) {
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.76f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(6.dp)
+                                ) {
+                                    Text(
+                                        text = "GIF",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AddPhotoAlternate,
+                                    contentDescription = "Add Photo or GIF",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Text(
+                                    text = "Photo / GIF",
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                         if (durationSec > 0) {
                             Surface(
@@ -1503,11 +1659,11 @@ private fun AddDetailsStep(
                                 Text(
                                     text = when (targetType) {
                                         UploadTargetType.SHORT_VIDEO -> "Caption your Short"
-                                        UploadTargetType.BANNER -> "Caption your post"
+                                        UploadTargetType.BANNER -> "Share an update, photo, or GIF..."
                                         UploadTargetType.LONG_VIDEO -> "Create a title"
                                     },
                                     color = secondaryColor,
-                                    fontSize = 17.sp
+                                    fontSize = 16.sp
                                 )
                             }
                             BasicTextField(
@@ -1525,7 +1681,43 @@ private fun AddDetailsStep(
                             )
                         }
 
-                        Spacer(Modifier.height(14.dp))
+                        if (targetType == UploadTargetType.BANNER) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Surface(
+                                    onClick = onPickPostPhoto,
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.testTag("details_attach_photo_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = "Attach photo", tint = textColor, modifier = Modifier.size(15.dp))
+                                        Text("Photo", color = textColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                Surface(
+                                    onClick = onPickPostGif,
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.testTag("details_attach_gif_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.GifBox, contentDescription = "Attach GIF", tint = textColor, modifier = Modifier.size(15.dp))
+                                        Text("GIF", color = textColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
 
                         Row(
                             modifier = Modifier
@@ -1587,7 +1779,7 @@ private fun AddDetailsStep(
                     }
                 }
 
-                // Details Settings Rows (Matching Screenshot 3)
+                // Details Settings Rows
                 DetailsSettingRow(
                     icon = if (visibility.equals("Private", ignoreCase = true)) Icons.Outlined.Lock else Icons.Outlined.Public,
                     label = "Visibility",
@@ -1615,7 +1807,11 @@ private fun AddDetailsStep(
                     value = when (targetType) {
                         UploadTargetType.SHORT_VIDEO -> "Short (9:16)"
                         UploadTargetType.LONG_VIDEO -> "Video (16:9)"
-                        UploadTargetType.BANNER -> "Post (Photo)"
+                        UploadTargetType.BANNER -> when {
+                            mediaUri == null -> "Post (Text)"
+                            isGif -> "Post (GIF)"
+                            else -> "Post (Photo)"
+                        }
                     },
                     onClick = onOpenFormat,
                     testTag = "details_format_row"
@@ -1638,7 +1834,17 @@ private fun AddDetailsStep(
                 Spacer(Modifier.height(16.dp))
             }
 
-            // Bottom Pinned Black "Upload Short" Button (Elevated 96dp above navigation bar!)
+            if (!validationError.isNullOrBlank()) {
+                Text(
+                    text = validationError,
+                    color = YoutubeRed,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+            }
+
+            // Bottom Pinned Publish/Upload Button (Elevated 96dp above navigation bar!)
             Surface(
                 onClick = onPublishClick,
                 shape = RoundedCornerShape(30.dp),
@@ -1660,7 +1866,7 @@ private fun AddDetailsStep(
                         text = when (targetType) {
                             UploadTargetType.SHORT_VIDEO -> "Upload Short"
                             UploadTargetType.LONG_VIDEO -> "Upload Video"
-                            UploadTargetType.BANNER -> "Publish Post"
+                            UploadTargetType.BANNER -> if (isGif) "Publish GIF Post" else "Publish Post"
                         },
                         color = Color.White,
                         fontWeight = FontWeight.Black,
@@ -1737,12 +1943,33 @@ private fun formatSec(totalSec: Int): String {
     return "%d:%02d".format(mins, secs)
 }
 
+private fun detectIsGif(context: Context, uri: Uri): Boolean {
+    val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+    if (mime.contains("gif")) return true
+    val name = resolveDisplayName(context, uri).lowercase()
+    return name.endsWith(".gif")
+}
+
+private fun detectImageAspectRatio(context: Context, uri: Uri): Float {
+    return runCatching {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, opts)
+        }
+        val w = opts.outWidth
+        val h = opts.outHeight
+        if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.65f, 2.0f) else (4f / 3f)
+    }.getOrDefault(4f / 3f)
+}
+
 private fun detectIsVideo(context: Context, uri: Uri): Boolean {
     val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+    if (mime.contains("gif")) return false
     if (mime.startsWith("video")) return true
     if (mime.startsWith("image")) return false
 
     val name = resolveDisplayName(context, uri).lowercase()
+    if (name.endsWith(".gif")) return false
     if (name.endsWith(".mp4") || name.endsWith(".mov") || name.endsWith(".mkv") ||
         name.endsWith(".webm") || name.endsWith(".3gp") || name.endsWith(".m4v")
     ) {

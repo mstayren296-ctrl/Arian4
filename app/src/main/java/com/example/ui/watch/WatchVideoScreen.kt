@@ -204,92 +204,114 @@ fun WatchVideoScreen(
                 )
         ) {
             // Edge-to-Edge YouTube Player (Preserved seamlessly across portrait & fullscreen landscape!)
-            Box(
-                modifier = if (isFullscreen && !isPhoto) {
-                    Modifier
-                        .fillMaxSize()
-                        .zIndex(20f)
-                        .background(Color.Black)
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .background(
-                            if (ambientMode && !isPhoto) {
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color(0xFF281012),
-                                        Color(0xFF1A0F12),
-                                        ObsidianVoid
-                                    )
-                                )
-                            } else {
-                                Brush.verticalGradient(listOf(Color.Black, Color.Black))
-                            }
-                        )
-                }
-            ) {
-                if (isPhoto) {
-                    val photoModel = rememberResolvedMediaModel(post.resolvedMediaRef, defaultExt = "jpg")
-                    AsyncImage(
-                        model = photoModel,
-                        contentDescription = post.resolvedTitle.ifBlank { "Post photo" },
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
+            if (!isPhoto || post.hasMedia) {
+                Box(
+                    modifier = if (isFullscreen && !isPhoto) {
+                        Modifier
+                            .fillMaxSize()
+                            .zIndex(20f)
+                            .background(Color.Black)
+                    } else {
+                        Modifier
                             .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                    )
-                } else {
-                    Box(
-                        modifier = if (isFullscreen) {
-                            Modifier
-                                .fillMaxSize()
-                                .background(Color.Black)
-                        } else {
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = if (ambientMode) 10.dp else 0.dp)
-                                .background(Color.Black)
-                        }
-                    ) {
-                        VesperVideoPlayer(
-                            videoUrl = post.resolvedMediaRef,
-                            isActive = true,
-                            keepPlayerAlive = true,
-                            playerOwnerTag = "watch_${post.resolvedPostId}",
-                            isMuted = isMuted,
-                            onToggleMute = onToggleMute,
-                            showControls = true,
-                            showFullYouTubeControls = true,
-                            cropToFill = false,
-                            allowBackgroundAudio = true,
-                            captionsText = post.resolvedTitle.ifBlank { post.caption },
-                            isFullscreen = isFullscreen,
-                            onToggleFullscreen = { isFullscreen = !isFullscreen },
-                            onMinimize = {
-                                if (isFullscreen) {
-                                    isFullscreen = false
+                            .background(
+                                if (ambientMode && !isPhoto) {
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color(0xFF281012),
+                                            Color(0xFF1A0F12),
+                                            ObsidianVoid
+                                        )
+                                    )
                                 } else {
-                                    onMinimize()
+                                    Brush.verticalGradient(listOf(Color.Black, Color.Black))
                                 }
-                            },
-                            ambientModeEnabled = ambientMode,
-                            onToggleAmbientMode = { ambientMode = !ambientMode },
-                            externalPaused = externalPaused,
-                            onPausedChanged = onPausedChanged,
-                            initialPositionMs = initialPositionMs,
-                            onPositionUpdate = onPositionUpdate,
-                            seekToRequestMs = seekToRequestMs,
-                            onSeekConsumed = onSeekConsumed,
-                            onWatchMinuteTick = onWatchMinuteTick,
-                            onViewQualified30s = onViewQualified30s,
+                            )
+                    }
+                ) {
+                    if (isPhoto) {
+                        val photoModel = rememberResolvedMediaModel(
+                            post.resolvedMediaRef,
+                            defaultExt = if (post.isGifPost) "gif" else "jpg"
+                        )
+                        val isLegacyMp4Gif = photoModel?.toString()?.lowercase()?.endsWith(".mp4") == true
+                        if (isLegacyMp4Gif) {
+                            VesperVideoPlayer(
+                                videoUrl = (photoModel as? java.io.File)?.absolutePath ?: photoModel.toString(),
+                                isActive = true,
+                                keepPlayerAlive = false,
+                                playerOwnerTag = "watch_gif_${post.resolvedPostId}",
+                                isMuted = true,
+                                showControls = false,
+                                cropToFill = false,
+                                allowBackgroundAudio = false,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(post.aspectRatio.coerceIn(0.6f, 2.2f))
+                            )
+                        } else {
+                            AsyncImage(
+                                model = photoModel,
+                                contentDescription = post.resolvedTitle.ifBlank { if (post.isGifPost) "Post GIF" else "Post photo" },
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(post.aspectRatio.coerceIn(0.6f, 2.2f))
+                            )
+                        }
+                    } else {
+                        Box(
                             modifier = if (isFullscreen) {
-                                Modifier.fillMaxSize()
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black)
                             } else {
                                 Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(16f / 9f)
+                                    .padding(bottom = if (ambientMode) 10.dp else 0.dp)
+                                    .background(Color.Black)
                             }
-                        )
+                        ) {
+                            VesperVideoPlayer(
+                                videoUrl = post.resolvedMediaRef,
+                                isActive = true,
+                                keepPlayerAlive = true,
+                                playerOwnerTag = "watch_${post.resolvedPostId}",
+                                isMuted = isMuted,
+                                onToggleMute = onToggleMute,
+                                showControls = true,
+                                showFullYouTubeControls = true,
+                                cropToFill = false,
+                                allowBackgroundAudio = true,
+                                captionsText = post.resolvedTitle.ifBlank { post.caption },
+                                isFullscreen = isFullscreen,
+                                onToggleFullscreen = { isFullscreen = !isFullscreen },
+                                onMinimize = {
+                                    if (isFullscreen) {
+                                        isFullscreen = false
+                                    } else {
+                                        onMinimize()
+                                    }
+                                },
+                                ambientModeEnabled = ambientMode,
+                                onToggleAmbientMode = { ambientMode = !ambientMode },
+                                externalPaused = externalPaused,
+                                onPausedChanged = onPausedChanged,
+                                initialPositionMs = initialPositionMs,
+                                onPositionUpdate = onPositionUpdate,
+                                seekToRequestMs = seekToRequestMs,
+                                onSeekConsumed = onSeekConsumed,
+                                onWatchMinuteTick = onWatchMinuteTick,
+                                onViewQualified30s = onViewQualified30s,
+                                modifier = if (isFullscreen) {
+                                    Modifier.fillMaxSize()
+                                } else {
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 9f)
+                                }
+                            )
+                        }
                     }
                 }
             }

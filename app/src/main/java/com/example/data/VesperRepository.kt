@@ -170,7 +170,7 @@ class VesperRepository(
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
                 val list = snapshot.children.mapNotNull { safeRtdbPost(it) }
-                    .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
+                    .filter { it.resolvedPostId.isNotBlank() && (it.resolvedMediaRef.isNotBlank() || it.isBannerPost) }
                 trySend(list)
             }
 
@@ -792,7 +792,7 @@ class VesperRepository(
                 tgPosts
             }
             (rtdbPosts + fsPosts + fsUnordered + freshTgPosts)
-                .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
+                .filter { it.resolvedPostId.isNotBlank() && (it.resolvedMediaRef.isNotBlank() || it.isBannerPost) }
                 .distinctBy { it.resolvedPostId }
                 .filter { it.isVisibleTo(uid) }
                 .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
@@ -868,7 +868,7 @@ class VesperRepository(
         }
 
         val mergedPosts = (rtdbPosts + primaryPosts + tgPosts)
-            .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
+            .filter { it.resolvedPostId.isNotBlank() && (it.resolvedMediaRef.isNotBlank() || it.isBannerPost) }
             .distinctBy { it.resolvedPostId }
             .filter { it.isVisibleTo(uid) }
             .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
@@ -913,7 +913,7 @@ class VesperRepository(
         return combine(rtdbUserPostsFlow, byUserIdFlow, byAuthorIdFlow) { rtdbPosts, byUser, byAuthor ->
             val uid = auth.currentUser?.uid.orEmpty()
             (rtdbPosts + byUser + byAuthor)
-                .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
+                .filter { it.resolvedPostId.isNotBlank() && (it.resolvedMediaRef.isNotBlank() || it.isBannerPost) }
                 .distinctBy { it.resolvedPostId }
                 .filter { it.isVisibleTo(uid) }
                 .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
@@ -946,7 +946,7 @@ class VesperRepository(
         val byUser = byUserRes.getOrNull()?.let { safeToPosts(it) }.orEmpty()
         val byAuthor = byAuthorRes.getOrNull()?.let { safeToPosts(it) }.orEmpty()
         val merged = (rtdbPosts + byUser + byAuthor)
-            .filter { it.resolvedPostId.isNotBlank() && it.resolvedMediaRef.isNotBlank() }
+            .filter { it.resolvedPostId.isNotBlank() && (it.resolvedMediaRef.isNotBlank() || it.isBannerPost) }
             .distinctBy { it.resolvedPostId }
             .filter { it.isVisibleTo(uid) }
             .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
@@ -965,7 +965,11 @@ class VesperRepository(
         telegramCommentMessageId: Long,
         mediaType: String,
         isReel: Boolean,
-        postType: String = if (isReel) "short" else if (mediaType.equals("image", ignoreCase = true)) "banner" else "video",
+        postType: String = if (isReel) "short" else if (
+            mediaType.equals("image", ignoreCase = true) ||
+            mediaType.equals("gif", ignoreCase = true) ||
+            mediaType.equals("text", ignoreCase = true)
+        ) "banner" else "video",
         title: String,
         caption: String,
         category: String = "General",
@@ -982,7 +986,7 @@ class VesperRepository(
         val uid = requireUid()
         val docRef = db.collection("posts").document()
         val postId = rtdb.getReference("posts").push().key?.takeIf { it.isNotBlank() } ?: docRef.id
-        val storageRef = TelegramMediaRefs.toStorageRef(telegramMediaFileId)
+        val storageRef = if (telegramMediaFileId.isNotBlank()) TelegramMediaRefs.toStorageRef(telegramMediaFileId) else ""
         val cleanTitle = title.trim()
         val cleanCaption = caption.trim()
         val normalizedPostType = postType.trim().lowercase().takeIf {

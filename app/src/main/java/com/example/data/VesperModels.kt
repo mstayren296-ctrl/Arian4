@@ -192,7 +192,9 @@ data class PostItem(
 
     val resolvedThumbRef: String
         get() = telegramThumbFileId.ifBlank {
-            if (resolvedMediaType == "image") resolvedMediaRef else ""
+            if (resolvedMediaType.equals("image", ignoreCase = true) ||
+                resolvedMediaType.equals("gif", ignoreCase = true)
+            ) resolvedMediaRef else ""
         }
 
     val resolvedTitle: String
@@ -206,10 +208,18 @@ data class PostItem(
             else -> when {
                 isReel || (resolvedMediaType.equals("video", ignoreCase = true) && aspectRatio < 1f) -> "short"
                 resolvedMediaType.equals("video", ignoreCase = true) -> "video"
-                resolvedMediaType.equals("image", ignoreCase = true) -> "banner"
+                resolvedMediaType.equals("image", ignoreCase = true) ||
+                    resolvedMediaType.equals("gif", ignoreCase = true) ||
+                    resolvedMediaType.equals("text", ignoreCase = true) -> "banner"
                 else -> "video"
             }
         }
+
+    val isGifPost: Boolean
+        get() = resolvedMediaType.equals("gif", ignoreCase = true)
+
+    val hasMedia: Boolean
+        get() = resolvedMediaRef.isNotBlank() || resolvedThumbRef.isNotBlank()
 
     val isBannerPost: Boolean
         get() = resolvedPostType == "banner"

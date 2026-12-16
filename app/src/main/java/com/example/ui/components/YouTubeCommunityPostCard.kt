@@ -137,10 +137,16 @@ fun YouTubeCommunityPostCard(
     var showPhotoViewer by remember(post.resolvedPostId) { mutableStateOf(false) }
     var lastVoteTapMs by remember(post.resolvedPostId) { mutableLongStateOf(0L) }
 
-    val photoModel = rememberResolvedMediaModel(
-        post.resolvedMediaRef.ifBlank { post.resolvedThumbRef },
-        defaultExt = "jpg"
-    )
+    val photoModel = if (post.hasMedia) {
+        rememberResolvedMediaModel(
+            post.resolvedMediaRef.ifBlank { post.resolvedThumbRef },
+            defaultExt = if (post.isGifPost) "gif" else "jpg"
+        )
+    } else {
+        null
+    }
+    val isMp4Animation = (photoModel as? java.io.File)?.extension?.equals("mp4", ignoreCase = true) == true ||
+        (photoModel as? String)?.substringBefore('?')?.endsWith(".mp4", ignoreCase = true) == true
     val sharePost: () -> Unit = {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -344,24 +350,54 @@ fun YouTubeCommunityPostCard(
             }
         }
 
-        // 3. Full-width crisp photo (edge-to-edge like YouTube Community Feed, tap to expand)
-        val safeAspect = if (post.aspectRatio in 0.5f..2.5f) post.aspectRatio else (4f / 3f)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp)
-                .aspectRatio(safeAspect)
-                .background(Color(0xFF141418))
-                .clickable { showPhotoViewer = true },
-            contentAlignment = Alignment.Center
-        ) {
-            if (photoModel != null) {
-                AsyncImage(
-                    model = photoModel,
-                    contentDescription = post.resolvedTitle.ifBlank { "Community photo" },
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+        // 3. Full-width crisp photo or animated GIF (hidden for text-only posts, tap to expand)
+        if (post.hasMedia) {
+            val safeAspect = if (post.aspectRatio in 0.5f..2.5f) post.aspectRatio else (4f / 3f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .aspectRatio(safeAspect)
+                    .background(Color(0xFF141418))
+                    .clickable { showPhotoViewer = true },
+                contentAlignment = Alignment.Center
+            ) {
+                if (isMp4Animation) {
+                    VesperVideoPlayer(
+                        videoUrl = (photoModel as? java.io.File)?.absolutePath ?: photoModel.toString(),
+                        isActive = !showPhotoViewer,
+                        keepPlayerAlive = false,
+                        playerOwnerTag = "gif_post_${post.resolvedPostId}",
+                        isMuted = true,
+                        showControls = false,
+                        cropToFill = true,
+                        allowBackgroundAudio = false,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (photoModel != null) {
+                    AsyncImage(
+                        model = photoModel,
+                        contentDescription = post.resolvedTitle.ifBlank { "Community post media" },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (post.isGifPost) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = "GIF",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -533,7 +569,19 @@ fun YouTubeCommunityPostCard(
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (photoModel != null) {
+                    if (isMp4Animation) {
+                        VesperVideoPlayer(
+                            videoUrl = (photoModel as? java.io.File)?.absolutePath ?: photoModel.toString(),
+                            isActive = true,
+                            keepPlayerAlive = true,
+                            playerOwnerTag = "gif_viewer_${post.resolvedPostId}",
+                            isMuted = true,
+                            showControls = false,
+                            cropToFill = false,
+                            allowBackgroundAudio = false,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (photoModel != null) {
                         AsyncImage(
                             model = photoModel,
                             contentDescription = post.resolvedTitle.ifBlank { "Community photo" },
@@ -671,7 +719,7 @@ fun YouTubeVideoRow(
 ) {
     val thumbModel = rememberResolvedMediaModel(
         post.resolvedThumbRef.ifBlank { if (post.resolvedMediaType != "video") post.resolvedMediaRef else "" },
-        defaultExt = "jpg"
+        defaultExt = if (post.isGifPost) "gif" else "jpg"
     )
     var menuOpen by remember { mutableStateOf(false) }
 
@@ -856,7 +904,7 @@ fun YouTubeShortGridTile(
 ) {
     val thumbModel = rememberResolvedMediaModel(
         post.resolvedThumbRef.ifBlank { post.resolvedMediaRef },
-        defaultExt = "jpg"
+        defaultExt = if (post.isGifPost) "gif" else "jpg"
     )
     var menuOpen by remember { mutableStateOf(false) }
 

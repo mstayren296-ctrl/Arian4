@@ -499,9 +499,14 @@ class TelegramStorageService(context: Context) {
         try {
             val resolver = appContext.contentResolver
             val mimeType = resolver.getType(uri) ?: if (isVideoHint == true) "video/mp4" else "image/jpeg"
-            val isGif = mimeType.contains("gif", ignoreCase = true)
+            val candidateName = resolveFileName(resolver, uri, mimeType, isVideoHint == true, mimeType.contains("gif", ignoreCase = true))
+            val isGif = mimeType.contains("gif", ignoreCase = true) || candidateName.endsWith(".gif", ignoreCase = true)
             val isVideo = if (isGif) false else (isVideoHint ?: mimeType.startsWith("video/"))
-            val fileName = resolveFileName(resolver, uri, mimeType, isVideo, isGif)
+            val fileName = if (isGif && !candidateName.endsWith(".gif", ignoreCase = true)) {
+                candidateName.substringBeforeLast('.', candidateName) + ".gif"
+            } else {
+                candidateName
+            }
             val totalBytes = resolveFileSize(resolver, uri)
 
             val fileRequestBody = object : RequestBody() {
@@ -653,13 +658,13 @@ class TelegramStorageService(context: Context) {
 
         val endpointMethod = when {
             isAudio -> "sendAudio"
-            isGif -> "sendAnimation"
+            isGif -> "sendDocument"
             isVideo -> "sendVideo"
             else -> "sendPhoto"
         }
         val partFieldName = when {
             isAudio -> "audio"
-            isGif -> "animation"
+            isGif -> "document"
             isVideo -> "video"
             else -> "photo"
         }
@@ -719,10 +724,12 @@ class TelegramStorageService(context: Context) {
                         Triple(fid, "", "audio")
                     }
                     isGif -> {
+                        val docObj = resultObj.optJSONObject("document")
                         val animObj = resultObj.optJSONObject("animation")
-                        val fid = animObj?.optString("file_id").orEmpty()
-                            .ifBlank { resultObj.optJSONObject("document")?.optString("file_id").orEmpty() }
-                        val thumb = animObj?.optJSONObject("thumbnail")?.optString("file_id").orEmpty()
+                        val fid = docObj?.optString("file_id").orEmpty()
+                            .ifBlank { animObj?.optString("file_id").orEmpty() }
+                        val thumb = docObj?.optJSONObject("thumbnail")?.optString("file_id").orEmpty()
+                            .ifBlank { animObj?.optJSONObject("thumbnail")?.optString("file_id").orEmpty() }
                         Triple(fid, thumb.ifBlank { fid }, "gif")
                     }
                     isVideo -> {

@@ -213,7 +213,9 @@ class VideoCompressionEngine(context: Context) {
         val isVideo = isVideoHint ?: detectIsVideo(uri)
         val resolver = appContext.contentResolver
         val detectedMime = resolver.getType(uri).orEmpty()
-        val isGif = detectedMime.contains("gif", ignoreCase = true)
+        val displayName = resolveUriDisplayName(uri)
+        val isGif = detectedMime.contains("gif", ignoreCase = true) ||
+            displayName.endsWith(".gif", ignoreCase = true)
         if (isGif) {
             return copyUriToCacheFile(uri, isVideo = false, overrideMime = "image/gif")
         }
@@ -603,6 +605,27 @@ class VideoCompressionEngine(context: Context) {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun resolveUriDisplayName(uri: Uri): String {
+        runCatching {
+            appContext.contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment.orEmpty()
     }
 
     private fun resolveUriSizeBytes(uri: Uri): Long {

@@ -167,6 +167,7 @@ fun ProfileScreen(
     onRefreshProfile: () -> Unit = {},
     onOpenPermissions: () -> Unit,
     onOpenUpload: () -> Unit,
+    onOpenCreatePost: () -> Unit = onOpenUpload,
     onOpenWatchPost: (PostItem) -> Unit,
     onOpenShort: (PostItem) -> Unit = onOpenWatchPost,
     onLikePost: (PostItem) -> Unit = {},
@@ -930,11 +931,55 @@ fun ProfileScreen(
                     }
 
                     ProfileTab.POSTS -> {
+                        item(key = "create_post_quick_bar") {
+                            Surface(
+                                color = ObsidianElevated,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, GlassBorderSubtle),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(onClick = onOpenCreatePost)
+                                    .testTag("profile_create_post_quick_bar")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    VesperAvatar(
+                                        avatarUrl = userProfile?.resolvedAvatarRef.orEmpty(),
+                                        fallbackName = resolvedName,
+                                        size = 34.dp
+                                    )
+                                    Text(
+                                        text = "Share a post, photo, or GIF...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MutedSilver,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(
+                                        color = YoutubeRed,
+                                        shape = RoundedCornerShape(16.dp)
+                                    ) {
+                                        Text(
+                                            text = "Post / GIF",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (bannerPosts.isEmpty()) {
                             item(key = "empty_posts_tab") {
                                 YouTubeEmptyChannelState(
-                                    message = "No community posts yet.",
-                                    onUploadClick = onOpenUpload
+                                    message = "No community posts yet. Share text, photos, or GIFs.",
+                                    onUploadClick = onOpenCreatePost
                                 )
                             }
                         } else {
@@ -1308,7 +1353,14 @@ private fun ChannelBannerItemCard(
     onToggleVisibility: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val thumbModel = rememberResolvedMediaModel(post.resolvedMediaRef.ifBlank { post.resolvedThumbRef }, defaultExt = "jpg")
+    val thumbModel = if (post.hasMedia) {
+        rememberResolvedMediaModel(
+            post.resolvedMediaRef.ifBlank { post.resolvedThumbRef },
+            defaultExt = if (post.isGifPost) "gif" else "jpg"
+        )
+    } else {
+        null
+    }
     var menuOpen by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
@@ -1318,20 +1370,37 @@ private fun ChannelBannerItemCard(
             .background(ObsidianElevated)
             .clickable(onClick = onPreview)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 7f)
-                .background(Color(0xFF141418))
-        ) {
-            if (thumbModel != null) {
-                AsyncImage(
-                    model = thumbModel,
-                    contentDescription = post.resolvedTitle,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+        if (post.hasMedia) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 7f)
+                    .background(Color(0xFF141418))
+            ) {
+                if (thumbModel != null) {
+                    AsyncImage(
+                        model = thumbModel,
+                        contentDescription = post.resolvedTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (post.isGifPost) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.74f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = "GIF",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             if (post.visibility.equals("Private", ignoreCase = true)) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.78f),
@@ -1348,72 +1417,74 @@ private fun ChannelBannerItemCard(
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-            ) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.65f),
-                    shape = CircleShape,
+                Box(
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .clickable { menuOpen = true }
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Banner options", tint = Color.White, modifier = Modifier.size(18.dp))
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.65f),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable { menuOpen = true }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "Banner options", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
                     }
-                }
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                    containerColor = ObsidianSurface
-                ) {
-                    if (onToggleVisibility != null) {
-                        val isPrivate = post.visibility.equals("Private", ignoreCase = true)
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        containerColor = ObsidianSurface
+                    ) {
+                        if (onToggleVisibility != null) {
+                            val isPrivate = post.visibility.equals("Private", ignoreCase = true)
+                            DropdownMenuItem(
+                                text = { Text(if (isPrivate) "Make Public" else "Make Private", color = IvoryText) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isPrivate) Icons.Outlined.Public else Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                        tint = IvoryText
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    onToggleVisibility()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
-                            text = { Text(if (isPrivate) "Make Public" else "Make Private", color = IvoryText) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (isPrivate) Icons.Outlined.Public else Icons.Outlined.Lock,
-                                    contentDescription = null,
-                                    tint = IvoryText
-                                )
-                            },
+                            text = { Text("Delete", color = RubyError) },
+                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
                             onClick = {
                                 menuOpen = false
-                                onToggleVisibility()
+                                onDelete()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete all my videos & photos", color = RubyError) },
+                            leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = RubyError) },
+                            onClick = {
+                                menuOpen = false
+                                onDeleteAllMyPosts()
                             }
                         )
                     }
-                    DropdownMenuItem(
-                        text = { Text("Delete", color = RubyError) },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
-                        onClick = {
-                            menuOpen = false
-                            onDelete()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Delete all my videos & photos", color = RubyError) },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = RubyError) },
-                        onClick = {
-                            menuOpen = false
-                            onDeleteAllMyPosts()
-                        }
-                    )
                 }
             }
         }
-        if (post.resolvedTitle.isNotBlank()) {
+        val displayTitle = post.resolvedTitle.ifBlank { post.caption }
+        if (displayTitle.isNotBlank()) {
             Text(
-                text = post.resolvedTitle,
+                text = displayTitle,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = IvoryText,
-                maxLines = 1,
+                maxLines = if (post.hasMedia) 1 else 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
             )
         }
     }
@@ -1806,8 +1877,11 @@ private fun ProfileMediaPreviewDialog(
                     cropToFill = false,
                     modifier = Modifier.fillMaxSize()
                 )
-            } else {
-                val previewImageModel = rememberResolvedMediaModel(post.resolvedMediaRef, defaultExt = "jpg")
+            } else if (post.hasMedia) {
+                val previewImageModel = rememberResolvedMediaModel(
+                    post.resolvedMediaRef,
+                    defaultExt = if (post.isGifPost) "gif" else "jpg"
+                )
                 AsyncImage(
                     model = previewImageModel,
                     contentDescription = post.resolvedTitle.ifBlank { "Creation preview" },

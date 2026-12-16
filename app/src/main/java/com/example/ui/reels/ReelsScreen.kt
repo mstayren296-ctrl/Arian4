@@ -354,7 +354,10 @@ private fun ReelPageItem(
                     }
                 }
             } else {
-                val photoModel = rememberResolvedMediaModel(mediaRef, defaultExt = "jpg")
+                val photoModel = rememberResolvedMediaModel(
+                    mediaRef,
+                    defaultExt = if (reel.isGifPost) "gif" else "jpg"
+                )
                 AsyncImage(
                     model = photoModel,
                     contentDescription = reel.resolvedTitle,

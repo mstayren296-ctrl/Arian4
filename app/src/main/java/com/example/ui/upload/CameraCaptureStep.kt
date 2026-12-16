@@ -11,6 +11,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
@@ -49,7 +51,9 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Cameraswitch
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.GifBox
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Timer
@@ -100,6 +104,7 @@ fun CameraCaptureStep(
     onTargetTypeChange: (UploadTargetType) -> Unit,
     onClose: () -> Unit,
     onOpenSoundPicker: () -> Unit,
+    onCreateTextPost: () -> Unit = {},
     onMediaCaptured: (uri: Uri, isVideoHint: Boolean?) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -132,6 +137,7 @@ fun CameraCaptureStep(
     var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var videoCaptureUseCase by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    var imageCaptureUseCase by remember { mutableStateOf<ImageCapture?>(null) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -159,6 +165,14 @@ fun CameraCaptureStep(
         }
     }
 
+    val gifPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onMediaCaptured(uri, false)
+        }
+    }
+
     LaunchedEffect(Unit) {
         if (!hasCameraPermission || !hasAudioPermission) {
             val missing = buildList {
@@ -182,7 +196,8 @@ fun CameraCaptureStep(
         }
     }
 
-    LaunchedEffect(hasCameraPermission, useFrontCamera, lifecycleOwner) {
+    val isPhotoPostMode = targetType == UploadTargetType.BANNER
+    LaunchedEffect(hasCameraPermission, useFrontCamera, isPhotoPostMode, lifecycleOwner) {
         if (!hasCameraPermission) return@LaunchedEffect
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
@@ -192,16 +207,6 @@ fun CameraCaptureStep(
                 val preview = Preview.Builder().build().apply {
                     setSurfaceProvider(previewView.surfaceProvider)
                 }
-                val recorder = Recorder.Builder()
-                    .setQualitySelector(
-                        QualitySelector.from(
-                            Quality.HD,
-                            FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
-                        )
-                    )
-                    .build()
-                val videoCapture = VideoCapture.withOutput(recorder)
-                videoCaptureUseCase = videoCapture
 
                 val preferred = if (useFrontCamera) {
                     CameraSelector.DEFAULT_FRONT_CAMERA
@@ -215,17 +220,37 @@ fun CameraCaptureStep(
                     else -> null
                 }
                 if (selector == null) {
-                    cameraError = "No camera hardware detected. Pick a video or photo from Gallery."
+                    cameraError = "No camera hardware detected. Pick a photo, GIF, or video below."
                     return@runCatching
                 }
                 provider.unbindAll()
-                val cam = provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
+                val cam = if (isPhotoPostMode) {
+                    val imgCapture = ImageCapture.Builder()
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                        .build()
+                    imageCaptureUseCase = imgCapture
+                    videoCaptureUseCase = null
+                    provider.bindToLifecycle(lifecycleOwner, selector, preview, imgCapture)
+                } else {
+                    val recorder = Recorder.Builder()
+                        .setQualitySelector(
+                            QualitySelector.from(
+                                Quality.HD,
+                                FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                            )
+                        )
+                        .build()
+                    val videoCapture = VideoCapture.withOutput(recorder)
+                    videoCaptureUseCase = videoCapture
+                    imageCaptureUseCase = null
+                    provider.bindToLifecycle(lifecycleOwner, selector, preview, videoCapture)
+                }
                 boundCamera = cam
                 cam.cameraControl.enableTorch(isFlashOn && !useFrontCamera)
                 cameraError = null
             }.onFailure { err ->
                 Log.w("CameraCaptureStep", "Camera bind failed", err)
-                cameraError = "Camera preview unavailable. Pick from Gallery below."
+                cameraError = "Camera preview unavailable. Pick from Gallery or GIF below."
             }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -283,13 +308,43 @@ fun CameraCaptureStep(
         }
     }
 
+    fun captureStillPhoto() {
+        val ic = imageCaptureUseCase
+        if (ic == null) {
+            captureStatusNote = "Camera is still initializing..."
+            return
+        }
+        val outDir = File(context.cacheDir, "camera_capture").apply { mkdirs() }
+        val outFile = File(outDir, "vesper_photo_${System.currentTimeMillis()}.jpg")
+        val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).build()
+        captureStatusNote = null
+        ic.takePicture(
+            outputOptions,
+            ContextCompat.getMainExecutor(context),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    if (outFile.exists() && outFile.length() > 0L) {
+                        onMediaCaptured(Uri.fromFile(outFile), false)
+                    } else {
+                        captureStatusNote = "Photo capture failed. Pick from Gallery or GIF below."
+                    }
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    runCatching { outFile.delete() }
+                    captureStatusNote = "Photo capture failed. Pick from Gallery or GIF below."
+                }
+            }
+        )
+    }
+
     LaunchedEffect(countdownRemaining) {
         if (countdownRemaining > 0) {
             delay(1000L)
             val next = countdownRemaining - 1
             countdownRemaining = next
             if (next == 0 && !isRecording) {
-                beginActualRecording()
+                if (isPhotoPostMode) captureStillPhoto() else beginActualRecording()
             }
         }
     }
@@ -357,7 +412,7 @@ fun CameraCaptureStep(
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!hasCameraPermission) {
                         Button(
                             onClick = {
@@ -375,7 +430,10 @@ fun CameraCaptureStep(
                     OutlinedButton(
                         onClick = {
                             visualMediaLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                PickVisualMediaRequest(
+                                    if (isPhotoPostMode) ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    else ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                )
                             )
                         },
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
@@ -383,7 +441,16 @@ fun CameraCaptureStep(
                         shape = RoundedCornerShape(20.dp),
                         modifier = Modifier.testTag("camera_fallback_gallery_btn")
                     ) {
-                        Text("Open Gallery")
+                        Text("Gallery")
+                    }
+                    OutlinedButton(
+                        onClick = { gifPickerLauncher.launch(arrayOf("image/gif")) },
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.testTag("camera_fallback_gif_btn")
+                    ) {
+                        Text("GIF")
                     }
                 }
             }
@@ -629,6 +696,72 @@ fun CameraCaptureStep(
                 }
             }
 
+            if (!isRecording) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = { gifPickerLauncher.launch(arrayOf("image/gif")) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xFF1F1F26).copy(alpha = 0.9f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .height(38.dp)
+                            .testTag("camera_gif_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.GifBox,
+                                contentDescription = "Pick GIF",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Add GIF",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (isPhotoPostMode) {
+                        Surface(
+                            onClick = onCreateTextPost,
+                            shape = RoundedCornerShape(20.dp),
+                            color = YoutubeRed.copy(alpha = 0.92f),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("camera_write_text_post_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.EditNote,
+                                    contentDescription = "Write text post",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Write Post",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -673,7 +806,7 @@ fun CameraCaptureStep(
                     Text("Gallery", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
 
-                // Red Ringed Record Shutter
+                // Red Video Shutter (or Crisp White Photo Shutter in Post mode)
                 Box(
                     modifier = Modifier
                         .size(78.dp)
@@ -684,6 +817,14 @@ fun CameraCaptureStep(
                                 permissionLauncher.launch(
                                     arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
                                 )
+                            } else if (isPhotoPostMode) {
+                                if (countdownRemaining > 0) {
+                                    countdownRemaining = 0
+                                } else if (timerSec > 0) {
+                                    countdownRemaining = timerSec
+                                } else {
+                                    captureStillPhoto()
+                                }
                             } else if (isRecording) {
                                 runCatching { activeRecording?.stop() }
                             } else if (countdownRemaining > 0) {
@@ -701,7 +842,7 @@ fun CameraCaptureStep(
                         modifier = Modifier
                             .size(shutterSize)
                             .clip(RoundedCornerShape(shutterCorner))
-                            .background(YoutubeRed)
+                            .background(if (isPhotoPostMode) Color.White else YoutubeRed)
                     )
                 }
 
@@ -711,7 +852,12 @@ fun CameraCaptureStep(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            documentPickerLauncher.launch(arrayOf("video/*", "image/*"))
+                            val mimeTypes = if (isPhotoPostMode) {
+                                arrayOf("image/*", "image/gif")
+                            } else {
+                                arrayOf("video/*", "image/*")
+                            }
+                            documentPickerLauncher.launch(mimeTypes)
                         }
                         .testTag("camera_files_button")
                 ) {
