@@ -453,7 +453,7 @@ fun WatchVideoScreen(
                                         modifier = Modifier
                                             .clickable {
                                                 val now = System.currentTimeMillis()
-                                                if (now - lastLikeTapMs >= 650L) {
+                                                if (now - lastLikeTapMs >= 150L) {
                                                     lastLikeTapMs = now
                                                     onToggleLike(post)
                                                 }
@@ -485,7 +485,7 @@ fun WatchVideoScreen(
                                         modifier = Modifier
                                             .clickable {
                                                 val now = System.currentTimeMillis()
-                                                if (now - lastLikeTapMs >= 650L) {
+                                                if (now - lastLikeTapMs >= 150L) {
                                                     lastLikeTapMs = now
                                                     onToggleDislike(post)
                                                 }

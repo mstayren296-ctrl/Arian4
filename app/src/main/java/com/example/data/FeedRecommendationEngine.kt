@@ -146,7 +146,7 @@ object FeedRecommendationEngine {
  * Enforces a strict click debounce cooldown (500ms default) and in-flight lock per post ID
  * to prevent Shorts double-like / rapid click flickering.
  */
-class LikeDebounceGate(private val cooldownMs: Long = 500L) {
+class LikeDebounceGate(private val cooldownMs: Long = 150L) {
     private val lastTapByPost = HashMap<String, Long>()
     private val lockedUntilMsByPost = HashMap<String, Long>()
     private val inFlightPosts = HashSet<String>()
@@ -154,19 +154,18 @@ class LikeDebounceGate(private val cooldownMs: Long = 500L) {
     @Synchronized
     fun tryAcquire(postId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         if (postId.isBlank()) return false
-        if (inFlightPosts.contains(postId)) return false
         val lastTap = lastTapByPost[postId] ?: 0L
         if (nowMs - lastTap < cooldownMs) return false
         lastTapByPost[postId] = nowMs
         inFlightPosts.add(postId)
-        lockedUntilMsByPost[postId] = nowMs + 2_500L
+        lockedUntilMsByPost[postId] = nowMs + 4_000L
         return true
     }
 
     @Synchronized
     fun release(postId: String, nowMs: Long = System.currentTimeMillis()) {
         inFlightPosts.remove(postId)
-        lockedUntilMsByPost[postId] = nowMs + 2_500L
+        lockedUntilMsByPost[postId] = nowMs + 3_500L
     }
 
     @Synchronized

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -142,20 +143,26 @@ fun FeedScreen(
         loadedPosts.filter { it.isVisibleTo(currentUserId) }
     }
 
-    // Home Feed shows 16:9 Videos and Community Photo Posts (just like YouTube Home Feed).
-    val longFormVideos = remember(visiblePosts, selectedFilter) {
-        val base = visiblePosts.filter { it.isLongVideo || it.isPhotoPost }
+    val filteredPosts = remember(visiblePosts, selectedFilter) {
         if (selectedFilter == "All") {
-            base
+            visiblePosts
         } else {
-            base.filter { it.category.equals(selectedFilter, ignoreCase = true) }
+            visiblePosts.filter { it.category.equals(selectedFilter, ignoreCase = true) }
         }
+    }
+
+    // Home Feed shows both 9:16 Shorts Shelves (2-column YouTube grid) & 16:9 Long Videos / Community Posts.
+    val shortVideos = remember(filteredPosts) {
+        filteredPosts.filter { it.isShortVideo }
+    }
+    val longFormVideos = remember(filteredPosts) {
+        filteredPosts.filter { it.isLongVideo || it.isPhotoPost }
     }
     val pagedVideos = remember(longFormVideos, visibleVideoCount) {
         longFormVideos.take(visibleVideoCount)
     }
 
-    val headerOffset = 1
+    val headerOffset = 1 + if (shortVideos.isNotEmpty()) 1 else 0
     val focusedPostIndex by remember(headerOffset, pagedVideos.size) {
         derivedStateOf {
             val layout = listState.layoutInfo
@@ -295,7 +302,7 @@ fun FeedScreen(
                     }
                 }
                 is UiState.Success -> {
-                    if (pagedVideos.isEmpty()) {
+                    if (pagedVideos.isEmpty() && shortVideos.isEmpty()) {
                         item(key = "feed_empty", contentType = "empty") {
                             Box(
                                 modifier = Modifier
@@ -315,6 +322,22 @@ fun FeedScreen(
                             }
                         }
                     } else {
+                        if (shortVideos.isNotEmpty()) {
+                            val topShorts = if (pagedVideos.isEmpty()) shortVideos else shortVideos.take(4)
+                            item(key = "feed_shorts_shelf_0", contentType = "shorts_shelf") {
+                                YouTubeHomeShortsShelf(
+                                    shorts = topShorts,
+                                    currentUserId = currentUserId,
+                                    onOpenShort = onOpenShort,
+                                    onOpenChannel = onOpenCreatorChannel,
+                                    onToggleLike = { onLikePost(it, null) },
+                                    onDelete = onDeletePost,
+                                    onReport = onReportPost,
+                                    onToggleVisibility = onToggleVisibility
+                                )
+                            }
+                        }
+
                         itemsIndexed(
                             items = pagedVideos,
                             key = { _, post -> post.resolvedPostId.ifBlank { post.resolvedMediaRef } },
@@ -364,6 +387,24 @@ fun FeedScreen(
                                 color = GlassBorderSubtle,
                                 thickness = 0.6.dp
                             )
+
+                            if ((index + 1) % 4 == 0) {
+                                val shelfIndex = (index + 1) / 4
+                                val extraShorts = shortVideos.drop(shelfIndex * 4).take(4)
+                                if (extraShorts.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    YouTubeHomeShortsShelf(
+                                        shorts = extraShorts,
+                                        currentUserId = currentUserId,
+                                        onOpenShort = onOpenShort,
+                                        onOpenChannel = onOpenCreatorChannel,
+                                        onToggleLike = { onLikePost(it, null) },
+                                        onDelete = onDeletePost,
+                                        onReport = onReportPost,
+                                        onToggleVisibility = onToggleVisibility
+                                    )
+                                }
+                            }
                         }
 
                         if (isLoadingMorePosts || visibleVideoCount < longFormVideos.size) {
@@ -439,7 +480,7 @@ private fun YouTubeFeedVideoCard(
                         onTap = { onOpenWatch() },
                         onDoubleTap = {
                             val now = System.currentTimeMillis()
-                            if (now - lastLikeTapMs >= 650L) {
+                            if (now - lastLikeTapMs >= 150L) {
                                 lastLikeTapMs = now
                                 burstTrigger += 1
                                 onDoubleTapLike()
@@ -621,7 +662,7 @@ private fun YouTubeFeedVideoCard(
                         onClick = {
                             menuExpanded = false
                             val now = System.currentTimeMillis()
-                            if (now - lastLikeTapMs >= 650L) {
+                            if (now - lastLikeTapMs >= 150L) {
                                 lastLikeTapMs = now
                                 onToggleLike()
                             }
@@ -733,6 +774,292 @@ private fun YouTubeFeedVideoCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeHomeShortsShelf(
+    shorts: List<PostItem>,
+    currentUserId: String,
+    onOpenShort: (PostItem) -> Unit,
+    onOpenChannel: (PostItem) -> Unit,
+    onToggleLike: (PostItem) -> Unit,
+    onDelete: (PostItem) -> Unit,
+    onReport: (PostItem) -> Unit,
+    onToggleVisibility: ((PostItem) -> Unit)? = null
+) {
+    val rows = remember(shorts) { shorts.chunked(2) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(YoutubeRed),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Whatshot,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = "Shorts",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = IvoryText
+            )
+        }
+
+        rows.forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowItems.forEach { shortPost ->
+                    YouTubeHomeShortCard(
+                        post = shortPost,
+                        currentUserId = currentUserId,
+                        onClick = { onOpenShort(shortPost) },
+                        onOpenChannel = { onOpenChannel(shortPost) },
+                        onToggleLike = { onToggleLike(shortPost) },
+                        onDelete = { onDelete(shortPost) },
+                        onReport = { onReport(shortPost) },
+                        onToggleVisibility = onToggleVisibility?.let { cb -> { cb(shortPost) } },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (rowItems.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeHomeShortCard(
+    post: PostItem,
+    currentUserId: String,
+    onClick: () -> Unit,
+    onOpenChannel: () -> Unit,
+    onToggleLike: () -> Unit,
+    onDelete: () -> Unit,
+    onReport: () -> Unit,
+    onToggleVisibility: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val thumbRef = post.resolvedThumbRef.ifBlank { post.resolvedMediaRef }
+    val posterModel = rememberResolvedMediaModel(thumbRef, defaultExt = "jpg")
+    val isOwner = post.resolvedAuthorId == currentUserId
+    val isLiked = post.likedBy.contains(currentUserId)
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val createdMillis = (post.createdAt ?: post.timestamp)?.toDate()?.time
+    val isNew = createdMillis != null && (System.currentTimeMillis() - createdMillis) < TimeUnit.HOURS.toMillis(24)
+
+    Box(
+        modifier = modifier
+            .aspectRatio(9f / 15.5f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF16161B))
+            .clickable(onClick = onClick)
+            .testTag("home_short_card_${post.resolvedPostId}")
+    ) {
+        if (posterModel != null) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(posterModel)
+                    .crossfade(false)
+                    .size(480, 820)
+                    .build(),
+                contentDescription = post.resolvedTitle.ifBlank { "Short video" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = "Play Short",
+                    tint = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.size(36.dp)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(92.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.84f))
+                    )
+                )
+        )
+
+        if (post.visibility.equals("Private", ignoreCase = true)) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = "Private Short",
+                        tint = Color.White,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = "Private",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                }
+            }
+        } else if (isNew) {
+            Surface(
+                color = Color.White.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+            ) {
+                Text(
+                    text = "New",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.Black,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(2.dp)
+        ) {
+            IconButton(
+                onClick = { menuExpanded = true },
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = "Short options",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                containerColor = ObsidianSurface
+            ) {
+                DropdownMenuItem(
+                    text = { Text(if (isLiked) "Unlike" else "Like", color = IvoryText) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = null,
+                            tint = if (isLiked) YoutubeRed else IvoryText
+                        )
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onToggleLike()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("View Channel", color = IvoryText) },
+                    leadingIcon = { Icon(Icons.Outlined.PersonOutline, contentDescription = null, tint = IvoryText) },
+                    onClick = {
+                        menuExpanded = false
+                        onOpenChannel()
+                    }
+                )
+                if (!isOwner) {
+                    DropdownMenuItem(
+                        text = { Text("Report Short", color = IvoryText) },
+                        leadingIcon = { Icon(Icons.Outlined.Flag, contentDescription = null, tint = IvoryText) },
+                        onClick = {
+                            menuExpanded = false
+                            onReport()
+                        }
+                    )
+                } else {
+                    if (onToggleVisibility != null) {
+                        val isPrivate = post.visibility.equals("Private", ignoreCase = true)
+                        DropdownMenuItem(
+                            text = { Text(if (isPrivate) "Make Public" else "Make Private", color = IvoryText) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isPrivate) Icons.Outlined.Public else Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = IvoryText
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onToggleVisibility()
+                            }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Delete Short", color = RubyError) },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = RubyError) },
+                        onClick = {
+                            menuExpanded = false
+                            onDelete()
+                        }
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 9.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = post.resolvedTitle.ifBlank { post.caption.ifBlank { "@${post.username}" } },
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${formatYouTubeCount(post.viewsCount)} views",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.8f),
+                maxLines = 1
+            )
         }
     }
 }

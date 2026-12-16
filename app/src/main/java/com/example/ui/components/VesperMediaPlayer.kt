@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,7 +118,6 @@ object ActivePlayerCoordinator {
                 runCatching {
                     prev.playWhenReady = false
                     prev.pause()
-                    prev.stop()
                 }
             }
             activePlayer = player
@@ -142,7 +142,6 @@ object ActivePlayerCoordinator {
                 runCatching {
                     prev.playWhenReady = false
                     prev.pause()
-                    prev.stop()
                 }
                 if (ownerTag.isBlank()) {
                     activePlayer = null
@@ -199,9 +198,16 @@ fun VesperVideoPlayer(
 
     var internalPaused by remember(videoUrl) { mutableStateOf(false) }
     val isManuallyPaused = externalPaused ?: internalPaused
+    val latestManuallyPaused by rememberUpdatedState(isManuallyPaused)
+    val latestOnPausedChanged by rememberUpdatedState(onPausedChanged)
+    val latestAllowTapToToggle by rememberUpdatedState(allowTapToTogglePlayPause)
+    val latestOnDoubleTapCenter by rememberUpdatedState(onDoubleTapCenter)
     fun setPaused(paused: Boolean) {
         internalPaused = paused
-        onPausedChanged?.invoke(paused)
+        latestOnPausedChanged?.invoke(paused)
+    }
+    fun togglePaused() {
+        setPaused(!latestManuallyPaused)
     }
 
     var isBuffering by remember(videoUrl) { mutableStateOf(true) }
@@ -319,6 +325,11 @@ fun VesperVideoPlayer(
         val shouldPlay = isActive && !isManuallyPaused
         if (shouldPlay) {
             ActivePlayerCoordinator.claimPlayback(player, playerOwnerTag)
+            if (player.playbackState == Player.STATE_IDLE) {
+                player.prepare()
+            } else if (player.playbackState == Player.STATE_ENDED) {
+                player.seekTo(0L)
+            }
             player.playWhenReady = true
             player.play()
         } else {
@@ -429,8 +440,11 @@ fun VesperVideoPlayer(
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    if (player != null && isActive && !isManuallyPaused) {
+                    if (player != null && isActive && !latestManuallyPaused) {
                         ActivePlayerCoordinator.claimPlayback(player, playerOwnerTag)
+                        if (player.playbackState == Player.STATE_IDLE) {
+                            player.prepare()
+                        }
                         player.playWhenReady = true
                         player.play()
                     }
@@ -481,7 +495,7 @@ fun VesperVideoPlayer(
                                 player.seekTo(target)
                                 seekFeedbackText = "+10s"
                             } else {
-                                setPaused(!isManuallyPaused)
+                                togglePaused()
                             }
                         },
                         onLongPress = {
@@ -495,14 +509,14 @@ fun VesperVideoPlayer(
                             }
                         }
                     )
-                } else if (allowTapToTogglePlayPause || onDoubleTapCenter != null) {
+                } else if (latestAllowTapToToggle || latestOnDoubleTapCenter != null) {
                     detectTapGestures(
                         onTap = {
-                            if (allowTapToTogglePlayPause) {
-                                setPaused(!isManuallyPaused)
+                            if (latestAllowTapToToggle) {
+                                togglePaused()
                             }
                         },
-                        onDoubleTap = { onDoubleTapCenter?.invoke() }
+                        onDoubleTap = { latestOnDoubleTapCenter?.invoke() }
                     )
                 }
             }
@@ -871,7 +885,7 @@ fun VesperVideoPlayer(
                         }
 
                         IconButton(
-                            onClick = { setPaused(!isManuallyPaused) },
+                            onClick = { togglePaused() },
                             modifier = Modifier
                                 .size(52.dp)
                                 .clip(CircleShape)
@@ -976,7 +990,7 @@ fun VesperVideoPlayer(
                     .padding(10.dp)
             ) {
                 IconButton(
-                    onClick = { setPaused(!isManuallyPaused) },
+                    onClick = { togglePaused() },
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
@@ -1014,16 +1028,18 @@ fun VesperVideoPlayer(
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(58.dp)
+                    .size(64.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.56f)),
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .clickable { togglePaused() }
+                    .testTag("player_center_resume_button"),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
                     contentDescription = "Paused, tap to play",
                     tint = Color.White,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(34.dp)
                 )
             }
         }

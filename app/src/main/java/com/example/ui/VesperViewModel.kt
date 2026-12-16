@@ -184,8 +184,9 @@ class VesperViewModel(
     private var lastPostCursor: DocumentSnapshot? = null
     private var isFetchingPosts = false
     private val qualifiedViewPostIds = mutableSetOf<String>()
-    private val likeDebounceGate = LikeDebounceGate(cooldownMs = 700L)
+    private val likeDebounceGate = LikeDebounceGate(cooldownMs = 150L)
     private val optimisticLikeSnapshot = mutableMapOf<String, PostItem>()
+    private val reactionJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
     private val sessionUploadedIds = mutableSetOf<String>()
 
     private val _activeWatchPost = MutableStateFlow<PostItem?>(null)
@@ -1013,7 +1014,8 @@ class VesperViewModel(
             next
         }
 
-        viewModelScope.launch {
+        reactionJobs[postId]?.cancel()
+        reactionJobs[postId] = viewModelScope.launch {
             try {
                 repository.togglePostLike(postId, shouldLike, currentlyDisliked).onFailure { err ->
                     _actionMessage.value = friendlyNetworkMessage(err, "Failed to update like.")
@@ -1071,7 +1073,8 @@ class VesperViewModel(
             next
         }
 
-        viewModelScope.launch {
+        reactionJobs[postId]?.cancel()
+        reactionJobs[postId] = viewModelScope.launch {
             try {
                 repository.togglePostDislike(postId, shouldDislike, currentlyLiked).onFailure { err ->
                     _actionMessage.value = friendlyNetworkMessage(err, "Failed to update dislike.")

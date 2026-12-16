@@ -1414,7 +1414,7 @@ class VesperRepository(
         currentlyDisliked: Boolean = false
     ): Result<Unit> = try {
         val uid = requireUid()
-        val currentPost = withTimeoutOrNull(3_000L) { runCatching { getPostOnce(postId) }.getOrNull() }
+        val currentPost = withTimeoutOrNull(1_200L) { runCatching { getPostOnce(postId) }.getOrNull() }
 
         if (currentPost != null) {
             val baseLiked = currentPost.likedBy.filter { it.isNotBlank() }.toMutableSet()
@@ -1456,8 +1456,16 @@ class VesperRepository(
                 "dislikesCount" to exactDislikesCount
             )
             val (rtdbRes, fsRes) = coroutineScope {
-                val rDef = async { runCatching { rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await() } }
-                val fDef = async { runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() } }
+                val rDef = async {
+                    withTimeoutOrNull(5_000L) {
+                        runCatching { rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await() }
+                    } ?: Result.success(Unit)
+                }
+                val fDef = async {
+                    withTimeoutOrNull(5_000L) {
+                        runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() }
+                    } ?: Result.success(Unit)
+                }
                 rDef.await() to fDef.await()
             }
             if (rtdbRes.isFailure && fsRes.isFailure) {
@@ -1483,8 +1491,16 @@ class VesperRepository(
                 fsUpdates["dislikesCount"] = FieldValue.increment(-1L)
             }
             val (rtdbRes, fsRes) = coroutineScope {
-                val rDef = async { runCatching { rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await() } }
-                val fDef = async { runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() } }
+                val rDef = async {
+                    withTimeoutOrNull(5_000L) {
+                        runCatching { rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await() }
+                    } ?: Result.success(Unit)
+                }
+                val fDef = async {
+                    withTimeoutOrNull(5_000L) {
+                        runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() }
+                    } ?: Result.success(Unit)
+                }
                 rDef.await() to fDef.await()
             }
             if (rtdbRes.isFailure && fsRes.isFailure) {
@@ -1505,7 +1521,7 @@ class VesperRepository(
         currentlyLiked: Boolean = false
     ): Result<Unit> = try {
         val uid = requireUid()
-        val currentPost = withTimeoutOrNull(3_000L) { runCatching { getPostOnce(postId) }.getOrNull() }
+        val currentPost = withTimeoutOrNull(1_200L) { runCatching { getPostOnce(postId) }.getOrNull() }
 
         if (currentPost != null) {
             val baseDisliked = currentPost.dislikedBy.filter { it.isNotBlank() }.toMutableSet()
@@ -1547,8 +1563,16 @@ class VesperRepository(
                 "likesCount" to exactLikesCount
             )
             val (rtdbRes, fsRes) = coroutineScope {
-                val rDef = async { runCatching { rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await() } }
-                val fDef = async { runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() } }
+                val rDef = async {
+                    withTimeoutOrNull(5_000L) {
+                        runCatching { rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await() }
+                    } ?: Result.success(Unit)
+                }
+                val fDef = async {
+                    withTimeoutOrNull(5_000L) {
+                        runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() }
+                    } ?: Result.success(Unit)
+                }
                 rDef.await() to fDef.await()
             }
             if (rtdbRes.isFailure && fsRes.isFailure) {
@@ -1574,8 +1598,16 @@ class VesperRepository(
                 fsUpdates["likesCount"] = FieldValue.increment(-1L)
             }
             val (rtdbRes, fsRes) = coroutineScope {
-                val rDef = async { runCatching { rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await() } }
-                val fDef = async { runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() } }
+                val rDef = async {
+                    withTimeoutOrNull(5_000L) {
+                        runCatching { rtdb.getReference("posts").child(postId).updateChildren(rtdbUpdates).await() }
+                    } ?: Result.success(Unit)
+                }
+                val fDef = async {
+                    withTimeoutOrNull(5_000L) {
+                        runCatching { postRef.set(fsUpdates, SetOptions.merge()).await() }
+                    } ?: Result.success(Unit)
+                }
                 rDef.await() to fDef.await()
             }
             if (rtdbRes.isFailure && fsRes.isFailure) {
