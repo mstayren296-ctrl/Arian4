@@ -2,13 +2,23 @@ package com.example.ui.lounge
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,9 +32,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,6 +46,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -41,6 +55,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
@@ -73,6 +88,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -93,19 +109,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.google.firebase.Timestamp
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import coil.compose.AsyncImage
 import com.example.data.GroupMessage
 import com.example.data.GroupRoom
@@ -132,16 +164,21 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.RubyError
 import com.example.ui.theme.YoutubeRed
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroupLoungeScreen(
     currentUserId: String,
+    currentUserDisplayName: String = "You",
     groupsState: UiState<List<GroupRoom>>,
     isRefreshingGroups: Boolean = false,
     selectedGroup: GroupRoom?,
     messagesState: UiState<List<GroupMessage>>,
+    nameSticker: String = "❄️",
+    typingUsers: List<String> = emptyList(),
     activeVoiceGroupId: String?,
     voiceParticipants: List<VoiceParticipant>,
     isVoiceMuted: Boolean,
@@ -159,6 +196,8 @@ fun GroupLoungeScreen(
     onDeleteGroup: (String) -> Unit = {},
     onSendGroupText: (groupId: String, text: String, mediaUri: Uri?, mediaTypeHint: String, onResult: (Result<Unit>) -> Unit) -> Unit,
     onDeleteGroupMessage: (groupId: String, messageId: String) -> Unit = { _, _ -> },
+    onSelectNameSticker: (String) -> Unit = {},
+    onSetTyping: (groupId: String, isTyping: Boolean) -> Unit = { _, _ -> },
     onStartVoiceNote: () -> Boolean,
     onStopAndSendVoiceNote: (groupId: String) -> Unit,
     onCancelVoiceNote: () -> Unit,
@@ -192,7 +231,10 @@ fun GroupLoungeScreen(
         GroupRoomDetailView(
             group = selectedGroup,
             currentUserId = currentUserId,
+            currentUserDisplayName = currentUserDisplayName,
             messagesState = messagesState,
+            nameSticker = nameSticker,
+            typingUsers = typingUsers,
             isVoiceJoinedHere = activeVoiceGroupId == selectedGroup.id,
             voiceParticipants = if (activeVoiceGroupId == selectedGroup.id) voiceParticipants else emptyList(),
             isVoiceMuted = isVoiceMuted,
@@ -205,6 +247,8 @@ fun GroupLoungeScreen(
             onRequestManagePassword = { groupPendingPasswordEdit = selectedGroup },
             onRequestDeleteGroup = { groupPendingDelete = selectedGroup },
             onClearVoiceError = onClearVoiceError,
+            onSelectNameSticker = onSelectNameSticker,
+            onSetTyping = { isTyping -> onSetTyping(selectedGroup.id, isTyping) },
             onSendText = { text, mediaUri, mediaTypeHint, onResult ->
                 onSendGroupText(selectedGroup.id, text, mediaUri, mediaTypeHint, onResult)
             },
@@ -466,9 +510,7 @@ fun GroupLoungeScreen(
                                                 Box {
                                                     IconButton(
                                                         onClick = { menuExpanded = true },
-                                                        modifier = Modifier
-                                                            .size(32.dp)
-                                                            .testTag("group_menu_${room.id}")
+                                                        modifier = Modifier.testTag("group_menu_${room.id}")
                                                     ) {
                                                         Icon(
                                                             imageVector = Icons.Filled.MoreVert,
@@ -585,11 +627,31 @@ fun GroupLoungeScreen(
     }
 }
 
+private val DiscordChatBg = Color(0xFF313338)
+private val DiscordHeaderBg = Color(0xFF2B2D31)
+private val DiscordComposerBg = Color(0xFF383A40)
+private val DiscordDividerColor = Color(0xFF232428)
+private val DiscordNameWhite = Color(0xFFF2F3F5)
+private val DiscordTextPrimary = Color(0xFFDBDEE1)
+private val DiscordMutedMeta = Color(0xFF949BA4)
+private val DiscordTypingColor = Color(0xFFB5BAC1)
+private val DiscordAccentBlurple = Color(0xFF5865F2)
+
+private val GroupNameStickers = listOf(
+    "", "❄️", "🔥", "👑", "⭐", "💎",
+    "🍀", "⚡", "🦋", "🎮", "🎧", "🌸",
+    "🐉", "🌙", "❤️", "✨", "🚀", "💀",
+    "🎯", "🎵", "🐺", "🧊", "🏆", "💫"
+)
+
 @Composable
 private fun GroupRoomDetailView(
     group: GroupRoom,
     currentUserId: String,
+    currentUserDisplayName: String = "You",
     messagesState: UiState<List<GroupMessage>>,
+    nameSticker: String = "❄️",
+    typingUsers: List<String> = emptyList(),
     isVoiceJoinedHere: Boolean,
     voiceParticipants: List<VoiceParticipant>,
     isVoiceMuted: Boolean,
@@ -602,6 +664,8 @@ private fun GroupRoomDetailView(
     onRequestManagePassword: () -> Unit = {},
     onRequestDeleteGroup: () -> Unit = {},
     onClearVoiceError: () -> Unit,
+    onSelectNameSticker: (String) -> Unit = {},
+    onSetTyping: (Boolean) -> Unit = {},
     onSendText: (String, Uri?, String, (Result<Unit>) -> Unit) -> Unit,
     onDeleteMessage: (String) -> Unit,
     onStartVoiceNote: () -> Boolean,
@@ -620,10 +684,13 @@ private fun GroupRoomDetailView(
     var attachedUri by remember { mutableStateOf<Uri?>(null) }
     var attachedType by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
+    var sendError by remember { mutableStateOf<String?>(null) }
     var micPermissionError by remember { mutableStateOf<String?>(null) }
     var pendingPermissionAction by remember { mutableStateOf<String?>(null) }
     var useFrontCamera by remember { mutableStateOf(true) }
     var showCallChatMode by remember(group.id, isVoiceJoinedHere) { mutableStateOf(false) }
+    var showStickerPicker by remember { mutableStateOf(false) }
+    var showAttachmentTray by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -761,40 +828,78 @@ private fun GroupRoomDetailView(
         }
     }
 
+    // Live typing indicator broadcast: clear automatically after 3.5s idle or leaving room
+    LaunchedEffect(group.id, messageDraft) {
+        if (messageDraft.isNotBlank()) {
+            onSetTyping(true)
+            delay(3_500L)
+            onSetTyping(false)
+        } else {
+            onSetTyping(false)
+        }
+    }
+    DisposableEffect(group.id) {
+        onDispose { onSetTyping(false) }
+    }
+
+    val channelSlug = remember(group.name) {
+        group.name.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "-").ifBlank { "general" }
+    }
+
     BackHandler(enabled = isVoiceJoinedHere && showCallChatMode) {
         showCallChatMode = false
+    }
+
+    if (showStickerPicker) {
+        NameStickerPickerDialog(
+            displayName = currentUserDisplayName,
+            selectedSticker = nameSticker,
+            onSelectSticker = { sticker ->
+                onSelectNameSticker(sticker)
+            },
+            onDismiss = { showStickerPicker = false }
+        )
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianVoid)
+            .background(DiscordChatBg)
             .imePadding()
     ) {
-        // Top Header
+        // Discord-style Dark Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .background(DiscordHeaderBg)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PremiumGlassIconButton(
+            IconButton(
                 onClick = onBack,
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back to groups",
-                size = 38.dp,
-                testTag = "group_back_button"
-            )
-            Spacer(Modifier.width(10.dp))
+                modifier = Modifier.testTag("group_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back to groups",
+                    tint = DiscordNameWhite
+                )
+            }
+            Spacer(Modifier.width(2.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    Text(
+                        text = "#",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = DiscordMutedMeta
+                    )
                     Text(
                         text = group.name,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = IvoryText,
+                        color = DiscordNameWhite,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -806,38 +911,66 @@ private fun GroupRoomDetailView(
                         modifier = Modifier.size(14.dp)
                     )
                 }
-                Text(
-                    text = group.topic,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MutedSilver,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (group.topic.isNotBlank()) {
+                    Text(
+                        text = group.topic,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DiscordMutedMeta,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            // Name Sticker Badge Picker (48dp touch target)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(DiscordComposerBg)
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                    .clickable { showStickerPicker = true }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .semantics { contentDescription = "Choose name sticker" }
+                    .testTag("group_sticker_picker_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = nameSticker.ifBlank { "✨" },
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        text = "Badge",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = DiscordTextPrimary
+                    )
+                }
             }
             if (group.creatorId == currentUserId || group.creatorId.isBlank()) {
                 var detailMenuOpen by remember { mutableStateOf(false) }
                 Box {
                     IconButton(
                         onClick = { detailMenuOpen = true },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("group_detail_menu_button")
+                        modifier = Modifier.testTag("group_detail_menu_button")
                     ) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Group options", tint = IvoryText)
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Group options", tint = DiscordNameWhite)
                     }
                     DropdownMenu(
                         expanded = detailMenuOpen,
                         onDismissRequest = { detailMenuOpen = false },
-                        containerColor = ObsidianSurface
+                        containerColor = DiscordHeaderBg
                     ) {
                         DropdownMenuItem(
                             text = {
                                 Text(
                                     text = if (group.isPasswordProtected) "Change / Remove Password" else "Add Password",
-                                    color = IvoryText
+                                    color = DiscordNameWhite
                                 )
                             },
-                            leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null, tint = IvoryText) },
+                            leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null, tint = DiscordNameWhite) },
                             onClick = {
                                 detailMenuOpen = false
                                 onRequestManagePassword()
@@ -857,6 +990,7 @@ private fun GroupRoomDetailView(
                 }
             }
         }
+        HorizontalDivider(color = DiscordDividerColor, thickness = 1.dp)
 
         val activeVoiceError = micPermissionError ?: voiceError
         AnimatedVisibility(visible = !activeVoiceError.isNullOrBlank()) {
@@ -907,148 +1041,151 @@ private fun GroupRoomDetailView(
                     .fillMaxWidth()
             )
         } else {
-            // Compact Pre-Join Stage Card OR Live Call Back-to-Grid Banner when peeking Chat
-            FrostedGlassCard(
+            // Compact flat Discord-style live voice strip
+            Surface(
+                color = DiscordHeaderBg,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isVoiceJoinedHere) EmeraldSuccess.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.06f)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
-                shape = RoundedCornerShape(16.dp),
-                borderBrush = if (isVoiceJoinedHere) LuxuryGradientBrush else Brush.linearGradient(
-                    listOf(GlassBorder, GlassBorder)
-                ),
-                contentPadding = PaddingValues(12.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(
-                                imageVector = Icons.Filled.PhoneInTalk,
-                                contentDescription = null,
-                                tint = if (isVoiceJoinedHere) EmeraldSuccess else YoutubeRed,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = if (isVoiceJoinedHere) {
-                                        "Live Call • ${voiceParticipants.size.coerceAtLeast(1)} active"
-                                    } else {
-                                        "Live Group Call"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = if (isVoiceJoinedHere) EmeraldSuccess else IvoryText
-                                )
-                                Text(
-                                    text = if (isVoiceJoinedHere) {
-                                        "Call running in background • Tap Return to Grid"
-                                    } else {
-                                        "Tap Join to enter live voice & video call"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MutedSilver,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        if (isVoiceJoinedHere) {
-                            Surface(
-                                color = EmeraldSuccess,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { showCallChatMode = false }
-                                    .testTag("return_to_call_grid_button")
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                ) {
-                                    Text(
-                                        text = "Return to Call",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White
-                                    )
-                                }
-                            }
-                        }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PhoneInTalk,
+                        contentDescription = null,
+                        tint = if (isVoiceJoinedHere) EmeraldSuccess else DiscordTypingColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isVoiceJoinedHere) {
+                                "Live Call • ${voiceParticipants.size.coerceAtLeast(1)} active"
+                            } else {
+                                "Live Voice & Video"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isVoiceJoinedHere) EmeraldSuccess else DiscordNameWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isVoiceJoinedHere) {
+                                "Tap Return to view live call"
+                            } else {
+                                "HD noise-gated audio"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DiscordMutedMeta,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
-                    if (!isVoiceJoinedHere) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    if (isVoiceJoinedHere) {
+                        Button(
+                            onClick = { showCallChatMode = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess, contentColor = Color.White),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("return_to_call_grid_button")
                         ) {
-                            Button(
-                                onClick = { ensureMicPermissionThen("join_voice", onJoinVoice) },
-                                colors = ButtonDefaults.buttonColors(containerColor = YoutubeRed, contentColor = Color.White),
-                                shape = RoundedCornerShape(18.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                                    .testTag("join_voice_room_button")
-                            ) {
-                                Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Join Call", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-                            }
-
-                            OutlinedButton(
-                                onClick = joinWithFace,
-                                shape = RoundedCornerShape(18.dp),
-                                border = BorderStroke(1.dp, GlassBorder),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = ObsidianElevated,
-                                    contentColor = IvoryText
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                                    .testTag("join_voice_with_face_button")
-                            ) {
-                                Icon(Icons.Outlined.Videocam, contentDescription = null, tint = YoutubeRed, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Join + Video", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-                            }
+                            Text("Return", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                        }
+                    } else {
+                        Button(
+                            onClick = { ensureMicPermissionThen("join_voice", onJoinVoice) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF248046), contentColor = Color.White),
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("join_voice_room_button")
+                        ) {
+                            Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Voice", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                        }
+                        IconButton(
+                            onClick = joinWithFace,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(DiscordComposerBg)
+                                .testTag("join_voice_with_face_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Videocam,
+                                contentDescription = "Join with video",
+                                tint = DiscordNameWhite,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
             }
 
-        // Messages Stream
+        // Discord-style Flat Messages Stream
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .background(DiscordChatBg)
         ) {
             if (messages.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(DiscordComposerBg)
+                    ) {
+                        Text(
+                            text = "#",
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DiscordNameWhite
+                        )
+                    }
                     Text(
-                        text = "No messages yet — join the live voice & face call above or send text, photos, GIFs, or voice notes!",
+                        text = "Welcome to #$channelSlug!",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = DiscordNameWhite
+                    )
+                    Text(
+                        text = "Say hello, share videos or GIFs, or pick a name badge from the header.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MutedSilver,
-                        modifier = Modifier.padding(24.dp)
+                        color = DiscordMutedMeta
                     )
                 }
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(messages, key = { it.id.ifBlank { "${it.senderId}_${it.text.hashCode()}" } }) { msg ->
                         val isMine = msg.senderId == currentUserId
                         val canDelete = (isMine || group.creatorId == currentUserId) && msg.id.isNotBlank()
-                        GroupMessageBubble(
+                        GroupMessageRow(
                             message = msg,
                             isMine = isMine,
                             canDelete = canDelete,
@@ -1102,7 +1239,44 @@ private fun GroupRoomDetailView(
         }
 
         // Attachment Preview Chip
+        AnimatedVisibility(visible = !sendError.isNullOrBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = sendError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RubyError,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { sendError = null }) {
+                    Text("Dismiss", color = RubyError)
+                }
+            }
+        }
         if (attachedUri != null) {
+            val previewUri = attachedUri!!
+            var localVideoPreview by remember(previewUri, attachedType) { mutableStateOf<Bitmap?>(null) }
+            LaunchedEffect(previewUri, attachedType) {
+                if (attachedType.equals("video", ignoreCase = true)) {
+                    localVideoPreview = withContext(Dispatchers.IO) {
+                        val retriever = MediaMetadataRetriever()
+                        try {
+                            retriever.setDataSource(context, previewUri)
+                            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        } catch (_: Throwable) {
+                            null
+                        } finally {
+                            runCatching { retriever.release() }
+                        }
+                    }
+                } else {
+                    localVideoPreview = null
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1110,242 +1284,933 @@ private fun GroupRoomDetailView(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp)
             ) {
-                AsyncImage(
-                    model = attachedUri,
-                    contentDescription = "Chat media attachment",
-                    contentScale = ContentScale.Crop,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(46.dp)
                         .clip(RoundedCornerShape(8.dp))
-                )
+                        .background(Color(0xFF141418))
+                ) {
+                    if (attachedType.equals("video", ignoreCase = true)) {
+                        val bmp = localVideoPreview
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Selected video preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.28f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    } else {
+                        AsyncImage(
+                            model = previewUri,
+                            contentDescription = "Chat media attachment",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
                 Text(
-                    text = "Ready to send $attachedType",
+                    text = if (isSending) {
+                        if (attachedType.equals("video", ignoreCase = true)) "Uploading video..." else "Uploading $attachedType..."
+                    } else {
+                        "Ready to send $attachedType"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MutedSilver,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = {
-                    attachedUri = null
-                    attachedType = ""
-                }) {
+                TextButton(
+                    enabled = !isSending,
+                    onClick = {
+                        attachedUri = null
+                        attachedType = ""
+                        sendError = null
+                    }
+                ) {
                     Text("Remove", color = RubyError)
                 }
             }
         }
 
-        // Bottom Text, Media (Photo/GIF/Video) & Voice Note Bar
-        Row(
+        // Discord-style Bottom Composer Bar + Expandable Media Tray + Typing Animation Below
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .background(DiscordChatBg)
+                .padding(horizontal = 12.dp)
+                .padding(top = 4.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            OutlinedTextField(
-                value = messageDraft,
-                onValueChange = { messageDraft = it },
-                placeholder = { Text("Message...", color = MutedSilver) },
-                singleLine = true,
-                shape = RoundedCornerShape(22.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = YoutubeRed,
-                    unfocusedBorderColor = GlassBorder,
-                    focusedTextColor = IvoryText,
-                    unfocusedTextColor = IvoryText,
-                    focusedContainerColor = ObsidianElevated,
-                    unfocusedContainerColor = ObsidianElevated
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("group_message_input")
-            )
-
-            IconButton(
-                onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag("lounge_attach_photo_button")
-            ) {
-                Icon(Icons.Outlined.Image, contentDescription = "Send photo", tint = MutedSilver, modifier = Modifier.size(20.dp))
-            }
-            IconButton(
-                onClick = { gifPicker.launch(arrayOf("image/gif")) },
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag("lounge_attach_gif_button")
-            ) {
-                Icon(Icons.Outlined.GifBox, contentDescription = "Send GIF", tint = MutedSilver, modifier = Modifier.size(20.dp))
-            }
-            IconButton(
-                onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag("lounge_attach_video_button")
-            ) {
-                Icon(Icons.Outlined.Videocam, contentDescription = "Send short video", tint = MutedSilver, modifier = Modifier.size(20.dp))
-            }
-
-            PremiumGlassIconButton(
-                onClick = {
-                    if (isRecordingVoiceNote) {
-                        onStopAndSendVoiceNote()
-                    } else {
-                        ensureMicPermissionThen("voice_note") { onStartVoiceNote() }
+            AnimatedVisibility(visible = showAttachmentTray) {
+                Surface(
+                    color = DiscordHeaderBg,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    showAttachmentTray = false
+                                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("lounge_attach_photo_button")
+                        ) {
+                            Icon(Icons.Outlined.Image, contentDescription = "Send photo", tint = DiscordTextPrimary, modifier = Modifier.size(22.dp))
+                            Text("Photo", style = MaterialTheme.typography.labelSmall, color = DiscordMutedMeta)
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    showAttachmentTray = false
+                                    gifPicker.launch(arrayOf("image/gif"))
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("lounge_attach_gif_button")
+                        ) {
+                            Icon(Icons.Outlined.GifBox, contentDescription = "Send GIF", tint = DiscordTextPrimary, modifier = Modifier.size(22.dp))
+                            Text("GIF", style = MaterialTheme.typography.labelSmall, color = DiscordMutedMeta)
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    showAttachmentTray = false
+                                    videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("lounge_attach_video_button")
+                        ) {
+                            Icon(Icons.Outlined.Videocam, contentDescription = "Send short video", tint = DiscordTextPrimary, modifier = Modifier.size(22.dp))
+                            Text("Video", style = MaterialTheme.typography.labelSmall, color = DiscordMutedMeta)
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    showAttachmentTray = false
+                                    showStickerPicker = true
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(nameSticker.ifBlank { "✨" }, fontSize = 19.sp)
+                            Text("Sticker", style = MaterialTheme.typography.labelSmall, color = DiscordMutedMeta)
+                        }
                     }
-                },
-                icon = if (isRecordingVoiceNote) Icons.Filled.Stop else Icons.Filled.Mic,
-                contentDescription = "Record voice message",
-                isActive = isRecordingVoiceNote,
-                tint = YoutubeRed,
-                size = 38.dp,
-                testTag = "group_voice_note_button"
-            )
+                }
+            }
 
-            IconButton(
-                enabled = !isSending && (messageDraft.isNotBlank() || attachedUri != null),
-                onClick = {
-                    val txt = messageDraft.trim()
-                    val media = attachedUri
-                    val type = attachedType
-                    if (txt.isNotEmpty() || media != null) {
-                        isSending = true
-                        onSendText(txt, media, type) { res ->
-                            isSending = false
-                            if (res.isSuccess) {
-                                messageDraft = ""
-                                attachedUri = null
-                                attachedType = ""
+            // Rounded pill bar: (+)  Message #channel   [Mic] [Send]
+            Surface(
+                color = DiscordComposerBg,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { showAttachmentTray = !showAttachmentTray },
+                        modifier = Modifier.testTag("group_composer_plus_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(if (showAttachmentTray) DiscordNameWhite else DiscordTypingColor)
+                        ) {
+                            Icon(
+                                imageVector = if (showAttachmentTray) Icons.Filled.Close else Icons.Filled.Add,
+                                contentDescription = "Attach media",
+                                tint = DiscordChatBg,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 12.dp)
+                    ) {
+                        if (messageDraft.isEmpty()) {
+                            Text(
+                                text = "Message #$channelSlug",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DiscordMutedMeta,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = messageDraft,
+                            onValueChange = { messageDraft = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = DiscordTextPrimary),
+                            cursorBrush = SolidColor(DiscordNameWhite),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("group_message_input")
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (isRecordingVoiceNote) {
+                                onStopAndSendVoiceNote()
+                            } else {
+                                ensureMicPermissionThen("voice_note") { onStartVoiceNote() }
+                            }
+                        },
+                        modifier = Modifier.testTag("group_voice_note_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isRecordingVoiceNote) Icons.Filled.Stop else Icons.Filled.Mic,
+                            contentDescription = "Record voice message",
+                            tint = if (isRecordingVoiceNote) YoutubeRed else DiscordTypingColor,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+
+                    val canSend = !isSending && (messageDraft.isNotBlank() || attachedUri != null)
+                    IconButton(
+                        enabled = canSend,
+                        onClick = {
+                            val txt = messageDraft.trim()
+                            val media = attachedUri
+                            val type = attachedType
+                            if (txt.isNotEmpty() || media != null) {
+                                isSending = true
+                                sendError = null
+                                onSetTyping(false)
+                                onSendText(txt, media, type) { res ->
+                                    isSending = false
+                                    if (res.isSuccess) {
+                                        messageDraft = ""
+                                        attachedUri = null
+                                        attachedType = ""
+                                        sendError = null
+                                        showAttachmentTray = false
+                                    } else {
+                                        sendError = res.exceptionOrNull()?.localizedMessage ?: "Failed to upload media. Please try again."
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("group_send_message_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (canSend || isSending) DiscordAccentBlurple
+                                    else Color.White.copy(alpha = 0.08f)
+                                )
+                        ) {
+                            if (isSending) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send message",
+                                    tint = if (canSend) Color.White else DiscordMutedMeta,
+                                    modifier = Modifier.size(17.dp)
+                                )
                             }
                         }
                     }
-                },
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(YoutubeRed)
-                    .testTag("group_send_message_button")
-            ) {
-                if (isSending) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = Color.White
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send message",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
             }
+
+            // Live Typing Animation Indicator directly BELOW the composer (matching Discord)
+            DiscordTypingIndicatorBar(
+                typingUsers = typingUsers,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 20.dp)
+                    .padding(horizontal = 6.dp)
+            )
         }
     }
 }
 }
 
+private fun formatDiscordTimestamp(timestamp: Timestamp?): String {
+    val millis = timestamp?.toDate()?.time ?: return ""
+    val now = Calendar.getInstance()
+    val msg = Calendar.getInstance().apply { timeInMillis = millis }
+    val timeText = SimpleDateFormat("h:mm a", Locale.US).format(Date(millis))
+    val sameYear = now.get(Calendar.YEAR) == msg.get(Calendar.YEAR)
+    val dayDiff = if (sameYear) {
+        now.get(Calendar.DAY_OF_YEAR) - msg.get(Calendar.DAY_OF_YEAR)
+    } else {
+        99
+    }
+    return when (dayDiff) {
+        0 -> "Today at $timeText"
+        1 -> "Yesterday at $timeText"
+        else -> SimpleDateFormat("MMM d 'at' h:mm a", Locale.US).format(Date(millis))
+    }
+}
+
 @Composable
-private fun GroupMessageBubble(
+private fun DiscordTypingIndicatorBar(
+    typingUsers: List<String>,
+    modifier: Modifier = Modifier
+) {
+    if (typingUsers.isEmpty()) {
+        Spacer(modifier = modifier)
+        return
+    }
+    val transition = rememberInfiniteTransition(label = "typing_dots")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "typing_phase"
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.testTag("group_typing_indicator")
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(3) { index ->
+                val dist = kotlin.math.abs(phase - index.toFloat()).let { d ->
+                    minOf(d, 3f - d)
+                }
+                val pulse = (1f - dist).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .graphicsLayer {
+                            translationY = -pulse * 3.5f
+                            alpha = 0.45f + pulse * 0.55f
+                        }
+                        .clip(CircleShape)
+                        .background(DiscordNameWhite)
+                )
+            }
+        }
+        val label = buildAnnotatedString {
+            when {
+                typingUsers.size == 1 -> {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = DiscordNameWhite)) {
+                        append(typingUsers[0])
+                    }
+                    withStyle(SpanStyle(color = DiscordTypingColor)) {
+                        append(" is typing...")
+                    }
+                }
+                typingUsers.size == 2 -> {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = DiscordNameWhite)) {
+                        append(typingUsers[0])
+                    }
+                    withStyle(SpanStyle(color = DiscordTypingColor)) {
+                        append(" and ")
+                    }
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = DiscordNameWhite)) {
+                        append(typingUsers[1])
+                    }
+                    withStyle(SpanStyle(color = DiscordTypingColor)) {
+                        append(" are typing...")
+                    }
+                }
+                else -> {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = DiscordTypingColor)) {
+                        append("Several people are typing...")
+                    }
+                }
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun NameStickerPickerDialog(
+    displayName: String,
+    selectedSticker: String,
+    onSelectSticker: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DiscordHeaderBg,
+        title = {
+            Text(
+                text = "Name Sticker Badge",
+                color = DiscordNameWhite,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Pick a sticker to appear next to your name on every group message.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DiscordMutedMeta
+                )
+                // Live Discord-style preview row
+                Surface(
+                    color = DiscordChatBg,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        VesperAvatar(
+                            avatarUrl = "",
+                            fallbackName = displayName,
+                            size = 34.dp
+                        )
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = displayName.ifBlank { "You" },
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = DiscordNameWhite
+                                )
+                                if (selectedSticker.isNotBlank()) {
+                                    Text(text = selectedSticker, fontSize = 14.sp)
+                                }
+                                Text(
+                                    text = "Today at now",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = DiscordMutedMeta
+                                )
+                            }
+                            Text(
+                                text = "Hey everyone!",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DiscordTextPrimary
+                            )
+                        }
+                    }
+                }
+                // Sticker grid (6 per row)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GroupNameStickers.chunked(6).forEach { rowStickers ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowStickers.forEach { sticker ->
+                                val isSelected = sticker == selectedSticker
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (isSelected) DiscordAccentBlurple.copy(alpha = 0.28f)
+                                            else DiscordComposerBg
+                                        )
+                                        .border(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) DiscordAccentBlurple else Color.White.copy(alpha = 0.06f),
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable { onSelectSticker(sticker) }
+                                        .testTag("sticker_option_${if (sticker.isEmpty()) "none" else sticker.hashCode()}")
+                                ) {
+                                    if (sticker.isEmpty()) {
+                                        Text(
+                                            text = "Off",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DiscordMutedMeta
+                                        )
+                                    } else {
+                                        Text(text = sticker, fontSize = 20.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = DiscordAccentBlurple, contentColor = Color.White)
+            ) {
+                Text("Done")
+            }
+        }
+    )
+}
+
+@Composable
+private fun GroupMessageRow(
     message: GroupMessage,
     isMine: Boolean,
     canDelete: Boolean,
     onDelete: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Bottom
-    ) {
-        if (!isMine) {
-            VesperAvatar(
-                avatarUrl = message.senderAvatarUrl,
-                fallbackName = message.senderUsername.ifBlank { message.senderName },
-                size = 30.dp
-            )
-            Spacer(Modifier.width(8.dp))
+    val displayName = remember(message.senderName, message.senderUsername, isMine) {
+        when {
+            message.senderName.isNotBlank() -> message.senderName
+            message.senderUsername.isNotBlank() -> message.senderUsername
+            isMine -> "You"
+            else -> "Member"
         }
+    }
+    val timestampLabel = remember(message.createdAt) { formatDiscordTimestamp(message.createdAt) }
 
-        Surface(
-            color = if (isMine) YoutubeRed.copy(alpha = 0.12f) else ObsidianElevated,
-            shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 16.dp,
-                bottomStart = if (isMine) 16.dp else 4.dp,
-                bottomEnd = if (isMine) 4.dp else 16.dp
-            ),
-            border = BorderStroke(
-                1.dp,
-                if (isMine) YoutubeRed.copy(alpha = 0.35f) else GlassBorder
-            ),
-            modifier = Modifier.widthIn(max = 270.dp)
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        VesperAvatar(
+            avatarUrl = message.senderAvatarUrl,
+            fallbackName = displayName,
+            size = 40.dp
+        )
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = if (isMine) "You" else "@${message.senderUsername}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = YoutubeRed
+                        text = displayName,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp
+                        ),
+                        color = DiscordNameWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (canDelete) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Delete message",
-                            tint = RubyError.copy(alpha = 0.85f),
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable(onClick = onDelete)
-                                .testTag("delete_group_msg_${message.id}")
+                    if (message.senderSticker.isNotBlank()) {
+                        Text(
+                            text = message.senderSticker,
+                            fontSize = 14.sp
+                        )
+                    }
+                    if (timestampLabel.isNotBlank()) {
+                        Text(
+                            text = timestampLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = DiscordMutedMeta,
+                            maxLines = 1
                         )
                     }
                 }
-                Spacer(Modifier.height(3.dp))
-                if (message.mediaUrl.isNotBlank()) {
-                    val ext = if (message.mediaType == "gif") "gif" else "jpg"
-                    val model = rememberResolvedMediaModel(message.mediaUrl, defaultExt = ext)
-                    if (message.mediaType == "video") {
-                        VesperVideoPlayer(
-                            videoUrl = message.mediaUrl,
-                            isActive = false,
-                            isMuted = true,
-                            showControls = true,
-                            cropToFill = true,
-                            modifier = Modifier
-                                .width(200.dp)
-                                .height(126.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                if (canDelete) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Delete message",
+                        tint = DiscordMutedMeta.copy(alpha = 0.75f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(18.dp)
+                            .clickable(onClick = onDelete)
+                            .testTag("delete_group_msg_${message.id}")
+                    )
+                }
+            }
+
+            if (message.text.isNotBlank()) {
+                Text(
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp
+                    ),
+                    color = DiscordTextPrimary
+                )
+            }
+
+            if (message.mediaUrl.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                val cleanMediaLower = message.mediaUrl.lowercase()
+                val isVideoMsg = message.mediaType.equals("video", ignoreCase = true) ||
+                    cleanMediaLower.endsWith(".mp4") ||
+                    cleanMediaLower.endsWith(".mov") ||
+                    cleanMediaLower.endsWith(".mkv") ||
+                    cleanMediaLower.endsWith(".webm")
+                val ext = if (message.mediaType.equals("gif", ignoreCase = true)) "gif" else "jpg"
+                val model = rememberResolvedMediaModel(message.mediaUrl, defaultExt = ext)
+                if (isVideoMsg) {
+                    var showVideoViewer by remember(message.id) { mutableStateOf(false) }
+                    GroupChatVideoPreviewCard(
+                        message = message,
+                        onClick = { showVideoViewer = true },
+                        modifier = Modifier.testTag("group_video_msg_${message.id.ifBlank { message.mediaUrl.hashCode() }}")
+                    )
+                    if (showVideoViewer) {
+                        GroupChatVideoViewerDialog(
+                            message = message,
+                            isMine = isMine,
+                            onDismiss = { showVideoViewer = false }
                         )
+                    }
+                } else {
+                    AsyncImage(
+                        model = model,
+                        contentDescription = "Chat media",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .widthIn(max = 240.dp)
+                            .height(155.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(DiscordHeaderBg)
+                    )
+                }
+            }
+
+            if (message.audioUrl.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                VoiceNoteInlinePlayer(
+                    audioUrl = message.audioUrl,
+                    durationSec = message.audioDurationSec
+                )
+            }
+        }
+    }
+}
+
+private data class ChatVideoFrameInfo(
+    val bitmap: Bitmap?,
+    val durationSec: Int
+)
+
+private val chatVideoFrameCache = LruCache<String, ChatVideoFrameInfo>(24)
+
+@Composable
+private fun GroupChatVideoPreviewCard(
+    message: GroupMessage,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val thumbModel = if (message.thumbnailUrl.isNotBlank()) {
+        rememberResolvedMediaModel(message.thumbnailUrl, defaultExt = "jpg")
+    } else {
+        null
+    }
+    var extractedFrame by remember(message.mediaUrl) {
+        mutableStateOf(chatVideoFrameCache.get(message.mediaUrl))
+    }
+
+    LaunchedEffect(message.mediaUrl, message.thumbnailUrl) {
+        if (message.thumbnailUrl.isBlank() && extractedFrame == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                val source = TelegramMediaCache.getInstance(context)
+                    .resolveVideoSource(message.mediaUrl)
+                    .getOrNull() ?: return@withContext null
+                val retriever = MediaMetadataRetriever()
+                try {
+                    val uri = source.playbackUri
+                    if (uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true)) {
+                        retriever.setDataSource(uri, emptyMap())
                     } else {
-                        AsyncImage(
-                            model = model,
-                            contentDescription = "Chat media",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .width(190.dp)
-                                .height(130.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(ObsidianSurface)
-                        )
+                        retriever.setDataSource(uri)
                     }
-                    Spacer(Modifier.height(4.dp))
+                    val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull() ?: 0L
+                    val rawBmp = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    val scaled = if (rawBmp != null && rawBmp.width > 480) {
+                        val ratio = 480f / rawBmp.width.toFloat()
+                        val targetH = (rawBmp.height * ratio).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(rawBmp, 480, targetH, true).also {
+                            if (it !== rawBmp) rawBmp.recycle()
+                        }
+                    } else {
+                        rawBmp
+                    }
+                    ChatVideoFrameInfo(
+                        bitmap = scaled,
+                        durationSec = (durationMs / 1000L).toInt().coerceAtLeast(0)
+                    )
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    runCatching { retriever.release() }
                 }
-                if (message.audioUrl.isNotBlank()) {
-                    VoiceNoteInlinePlayer(
-                        audioUrl = message.audioUrl,
-                        durationSec = message.audioDurationSec
+            }
+            if (loaded != null) {
+                chatVideoFrameCache.put(message.mediaUrl, loaded)
+                extractedFrame = loaded
+            }
+        }
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .width(220.dp)
+            .height(145.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF141418))
+            .clickable(onClick = onClick)
+    ) {
+        when {
+            thumbModel != null -> {
+                AsyncImage(
+                    model = thumbModel,
+                    contentDescription = "Chat video thumbnail",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            extractedFrame?.bitmap != null -> {
+                Image(
+                    bitmap = extractedFrame!!.bitmap!!.asImageBitmap(),
+                    contentDescription = "Chat video thumbnail",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF25252D), Color(0xFF141418))
+                            )
+                        )
+                )
+            }
+        }
+
+        // Subtle scrim so Play button and badges always pop clearly
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.28f))
+        )
+
+        // Centered circular Play button
+        Surface(
+            color = Color.Black.copy(alpha = 0.68f),
+            shape = CircleShape,
+            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+            modifier = Modifier.size(48.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = "Play video",
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        }
+
+        // VIDEO badge
+        Surface(
+            color = Color.Black.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(6.dp),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Videocam,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = "VIDEO",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+            }
+        }
+
+        val durationSec = extractedFrame?.durationSec ?: 0
+        if (durationSec > 0) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(5.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+            ) {
+                Text(
+                    text = "%d:%02d".format(durationSec / 60, durationSec % 60),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupChatVideoViewerDialog(
+    message: GroupMessage,
+    isMine: Boolean,
+    onDismiss: () -> Unit
+) {
+    var isMuted by remember { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("group_video_viewer_close")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close video",
+                        tint = Color.White
                     )
                 }
-                if (message.text.isNotBlank()) {
+                Spacer(Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = IvoryText
+                        text = if (isMine) "You" else "@${message.senderUsername.ifBlank { message.senderName }}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Group Video",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.72f)
                     )
                 }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                VesperVideoPlayer(
+                    videoUrl = message.mediaUrl,
+                    isActive = true,
+                    keepPlayerAlive = true,
+                    playerOwnerTag = "group_chat_video_${message.id.ifBlank { message.mediaUrl.hashCode() }}",
+                    isMuted = isMuted,
+                    onToggleMute = { isMuted = !isMuted },
+                    showControls = true,
+                    showFullYouTubeControls = true,
+                    cropToFill = false,
+                    allowBackgroundAudio = false,
+                    allowTapToTogglePlayPause = true,
+                    onMinimize = onDismiss,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            if (message.text.isNotBlank()) {
+                Text(
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.92f),
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
             }
         }
     }

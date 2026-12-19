@@ -747,40 +747,7 @@ fun ProfileScreen(
 
                 when (selectedTab) {
                     ProfileTab.HOME -> {
-                        if (watchHistoryPosts.isNotEmpty()) {
-                            item(key = "profile_watch_history_header") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Outlined.History, contentDescription = null, tint = IvoryText, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = "History",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = IvoryText
-                                    )
-                                }
-                            }
-                            item(key = "profile_watch_history_carousel") {
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    items(watchHistoryPosts, key = { "hist_${it.resolvedPostId}" }) { post ->
-                                        WatchHistoryThumbCard(
-                                            post = post,
-                                            onClick = { onOpenWatchPost(post) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (userPosts.isEmpty() && watchHistoryPosts.isEmpty()) {
+                        if (userPosts.isEmpty()) {
                             item(key = "empty_channel_home") {
                                 YouTubeEmptyChannelState(
                                     message = "Upload a video, Short, or post to get started",
@@ -1422,16 +1389,15 @@ private fun ChannelBannerItemCard(
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
                 ) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.65f),
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable { menuOpen = true }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "Banner options", tint = Color.White, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = { menuOpen = true }) {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            shape = CircleShape,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "Banner options", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                     DropdownMenu(
@@ -1697,8 +1663,7 @@ private fun ChannelShortTileCard(
                 .padding(2.dp)
         ) {
             IconButton(
-                onClick = { menuOpen = true },
-                modifier = Modifier.size(30.dp)
+                onClick = { menuOpen = true }
             ) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "Short options", tint = Color.White, modifier = Modifier.size(16.dp))
             }
@@ -1818,8 +1783,7 @@ private fun ChannelVideoListRow(
         }
         Box {
             IconButton(
-                onClick = { menuOpen = true },
-                modifier = Modifier.size(32.dp)
+                onClick = { menuOpen = true }
             ) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "Video options", tint = IvoryText, modifier = Modifier.size(18.dp))
             }

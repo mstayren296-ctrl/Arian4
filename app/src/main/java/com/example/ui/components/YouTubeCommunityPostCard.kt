@@ -135,7 +135,8 @@ fun YouTubeCommunityPostCard(
     var menuExpanded by remember { mutableStateOf(false) }
     var captionExpanded by remember(post.resolvedPostId) { mutableStateOf(false) }
     var showPhotoViewer by remember(post.resolvedPostId) { mutableStateOf(false) }
-    var lastVoteTapMs by remember(post.resolvedPostId) { mutableLongStateOf(0L) }
+    var lastLikeTapMs by remember(post.resolvedPostId) { mutableLongStateOf(0L) }
+    var lastDislikeTapMs by remember(post.resolvedPostId) { mutableLongStateOf(0L) }
 
     val photoModel = if (post.hasMedia) {
         rememberResolvedMediaModel(
@@ -215,8 +216,7 @@ fun YouTubeCommunityPostCard(
             }
             Box {
                 IconButton(
-                    onClick = { menuExpanded = true },
-                    modifier = Modifier.size(32.dp)
+                    onClick = { menuExpanded = true }
                 ) {
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
@@ -415,8 +415,8 @@ fun YouTubeCommunityPostCard(
                     .clip(RoundedCornerShape(18.dp))
                     .clickable {
                         val now = System.currentTimeMillis()
-                        if (now - lastVoteTapMs >= 650L) {
-                            lastVoteTapMs = now
+                        if (now - lastLikeTapMs >= 120L) {
+                            lastLikeTapMs = now
                             onLikePost()
                         }
                     }
@@ -426,7 +426,7 @@ fun YouTubeCommunityPostCard(
                 Icon(
                     imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                     contentDescription = "Like",
-                    tint = IvoryText,
+                    tint = if (isLiked) YoutubeRed else IvoryText,
                     modifier = Modifier.size(21.dp)
                 )
                 if (post.likesCount > 0L) {
@@ -437,7 +437,7 @@ fun YouTubeCommunityPostCard(
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium
                         ),
-                        color = IvoryText
+                        color = if (isLiked) YoutubeRed else IvoryText
                     )
                 }
             }
@@ -448,19 +448,17 @@ fun YouTubeCommunityPostCard(
             IconButton(
                 onClick = {
                     val now = System.currentTimeMillis()
-                    if (now - lastVoteTapMs >= 650L) {
-                        lastVoteTapMs = now
+                    if (now - lastDislikeTapMs >= 120L) {
+                        lastDislikeTapMs = now
                         onDislikePost()
                     }
                 },
-                modifier = Modifier
-                    .size(38.dp)
-                    .testTag("post_dislike_button_${post.resolvedPostId}")
+                modifier = Modifier.testTag("post_dislike_button_${post.resolvedPostId}")
             ) {
                 Icon(
                     imageVector = if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
                     contentDescription = "Dislike",
-                    tint = IvoryText,
+                    tint = if (isDisliked) YoutubeRed else IvoryText,
                     modifier = Modifier.size(21.dp)
                 )
             }
@@ -470,9 +468,7 @@ fun YouTubeCommunityPostCard(
             // Share icon
             IconButton(
                 onClick = sharePost,
-                modifier = Modifier
-                    .size(38.dp)
-                    .testTag("post_share_button_${post.resolvedPostId}")
+                modifier = Modifier.testTag("post_share_button_${post.resolvedPostId}")
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Share,
@@ -533,8 +529,7 @@ fun YouTubeCommunityPostCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
-                        onClick = { showPhotoViewer = false },
-                        modifier = Modifier.size(44.dp)
+                        onClick = { showPhotoViewer = false }
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
@@ -616,8 +611,8 @@ fun YouTubeCommunityPostCard(
                             .clip(RoundedCornerShape(18.dp))
                             .clickable {
                                 val now = System.currentTimeMillis()
-                                if (now - lastVoteTapMs >= 650L) {
-                                    lastVoteTapMs = now
+                                if (now - lastLikeTapMs >= 120L) {
+                                    lastLikeTapMs = now
                                     onLikePost()
                                 }
                             }
@@ -626,7 +621,7 @@ fun YouTubeCommunityPostCard(
                         Icon(
                             imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                             contentDescription = "Like",
-                            tint = Color.White,
+                            tint = if (isLiked) YoutubeRed else Color.White,
                             modifier = Modifier.size(21.dp)
                         )
                         if (post.likesCount > 0L) {
@@ -634,7 +629,7 @@ fun YouTubeCommunityPostCard(
                             Text(
                                 text = formatYouTubeCount(post.likesCount),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color.White
+                                color = if (isLiked) YoutubeRed else Color.White
                             )
                         }
                     }
@@ -642,24 +637,22 @@ fun YouTubeCommunityPostCard(
                     IconButton(
                         onClick = {
                             val now = System.currentTimeMillis()
-                            if (now - lastVoteTapMs >= 650L) {
-                                lastVoteTapMs = now
+                            if (now - lastDislikeTapMs >= 120L) {
+                                lastDislikeTapMs = now
                                 onDislikePost()
                             }
-                        },
-                        modifier = Modifier.size(38.dp)
+                        }
                     ) {
                         Icon(
                             imageVector = if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
                             contentDescription = "Dislike",
-                            tint = Color.White,
+                            tint = if (isDisliked) YoutubeRed else Color.White,
                             modifier = Modifier.size(21.dp)
                         )
                     }
                     Spacer(Modifier.weight(1f))
                     IconButton(
-                        onClick = sharePost,
-                        modifier = Modifier.size(38.dp)
+                        onClick = sharePost
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Share,
@@ -799,8 +792,7 @@ fun YouTubeVideoRow(
 
         Box {
             IconButton(
-                onClick = { menuOpen = true },
-                modifier = Modifier.size(32.dp)
+                onClick = { menuOpen = true }
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
@@ -972,8 +964,7 @@ fun YouTubeShortGridTile(
                 .padding(2.dp)
         ) {
             IconButton(
-                onClick = { menuOpen = true },
-                modifier = Modifier.size(28.dp)
+                onClick = { menuOpen = true }
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,

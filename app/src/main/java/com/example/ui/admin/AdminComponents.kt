@@ -581,7 +581,7 @@ fun AdminAnnouncementBanner(
                         color = IvoryText,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = onDismissLocal, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onDismissLocal) {
                         Icon(Icons.Filled.Close, contentDescription = "Dismiss announcement", tint = MutedSilver, modifier = Modifier.size(16.dp))
                     }
                 }

@@ -314,6 +314,15 @@ fun ReportContentDialog(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (!target.targetType.equals("comment", ignoreCase = true) &&
+                    !target.targetType.equals("user", ignoreCase = true)
+                ) {
+                    Text(
+                        text = "Reporting will also hide this from your screen only.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedSilver.copy(alpha = 0.9f)
+                    )
+                }
                 ReportReason.entries.forEach { reason ->
                     val isSelected = selectedReason == reason
                     Surface(

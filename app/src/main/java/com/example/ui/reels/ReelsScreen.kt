@@ -62,6 +62,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -203,12 +204,12 @@ fun ReelsScreen(
                     VerticalPager(
                         state = pagerState,
                         beyondViewportPageCount = 0,
-                        key = { idx -> reels[idx].resolvedPostId.ifBlank { idx.toString() } },
+                        key = { idx -> reels.getOrNull(idx)?.resolvedPostId?.ifBlank { idx.toString() } ?: "reel_removed_$idx" },
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("reels_vertical_pager")
                     ) { page ->
-                        val reel = reels[page]
+                        val reel = reels.getOrNull(page) ?: return@VerticalPager
                         val isActive = isScreenActive && pagerState.currentPage == page
                         ReelPageItem(
                             reel = reel,
@@ -280,7 +281,9 @@ private fun ReelPageItem(
     var topMenuExpanded by remember { mutableStateOf(false) }
     var showDescriptionSheet by remember(reel.resolvedPostId) { mutableStateOf(false) }
     var isSavedLocally by rememberSaveable(reel.resolvedPostId) { mutableStateOf(false) }
+    var lastDoubleTapMs by remember(reel.resolvedPostId) { mutableLongStateOf(0L) }
     var lastLikeTapMs by remember(reel.resolvedPostId) { mutableLongStateOf(0L) }
+    var lastDislikeTapMs by remember(reel.resolvedPostId) { mutableLongStateOf(0L) }
 
     val likeScale by animateFloatAsState(
         targetValue = if (isLiked) 1.2f else 1f,
@@ -317,8 +320,8 @@ private fun ReelPageItem(
                         showBottomProgressBar = true,
                         onDoubleTapCenter = {
                             val now = System.currentTimeMillis()
-                            if (now - lastLikeTapMs >= 500L) {
-                                lastLikeTapMs = now
+                            if (now - lastDoubleTapMs >= 450L) {
+                                lastDoubleTapMs = now
                                 burstTrigger += 1
                                 if (!isLiked) {
                                     onDoubleTapLike()
@@ -368,8 +371,8 @@ private fun ReelPageItem(
                             detectTapGestures(
                                 onDoubleTap = {
                                     val now = System.currentTimeMillis()
-                                    if (now - lastLikeTapMs >= 500L) {
-                                        lastLikeTapMs = now
+                                    if (now - lastDoubleTapMs >= 450L) {
+                                        lastDoubleTapMs = now
                                         burstTrigger += 1
                                         if (!isLiked) {
                                             onDoubleTapLike()
@@ -405,9 +408,7 @@ private fun ReelPageItem(
         ) {
             IconButton(
                 onClick = onToggleMute,
-                modifier = Modifier
-                    .size(40.dp)
-                    .testTag("reel_mute_button")
+                modifier = Modifier.testTag("reel_mute_button")
             ) {
                 Icon(
                     imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -419,9 +420,7 @@ private fun ReelPageItem(
 
             IconButton(
                 onClick = onOpenSearch,
-                modifier = Modifier
-                    .size(40.dp)
-                    .testTag("reels_search_button")
+                modifier = Modifier.testTag("reels_search_button")
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Search,
@@ -434,9 +433,7 @@ private fun ReelPageItem(
             Box {
                 IconButton(
                     onClick = { topMenuExpanded = true },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("reels_more_button")
+                    modifier = Modifier.testTag("reels_more_button")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
@@ -604,7 +601,7 @@ private fun ReelPageItem(
                 Icon(
                     imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                     contentDescription = "Like Short",
-                    tint = if (isLiked) Color.White else Color.White,
+                    tint = if (isLiked) YoutubeRed else Color.White,
                     modifier = Modifier
                         .size(27.dp)
                         .scale(likeScale)
@@ -613,7 +610,7 @@ private fun ReelPageItem(
                 Text(
                     text = formatYouTubeCount(reel.likesCount),
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                    color = Color.White
+                    color = if (isLiked) YoutubeRed else Color.White
                 )
             }
 
@@ -628,8 +625,8 @@ private fun ReelPageItem(
                         indication = null
                     ) {
                         val now = System.currentTimeMillis()
-                        if (now - lastLikeTapMs >= 150L) {
-                            lastLikeTapMs = now
+                        if (now - lastDislikeTapMs >= 120L) {
+                            lastDislikeTapMs = now
                             onDislike()
                         }
                     }
@@ -652,8 +649,12 @@ private fun ReelPageItem(
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable(onClick = onOpenComments)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("reel_comment_button_${reel.resolvedPostId}")
             ) {
                 Icon(
@@ -672,8 +673,12 @@ private fun ReelPageItem(
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable { isSavedLocally = !isSavedLocally }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("reel_save_button_${reel.resolvedPostId}")
             ) {
                 Icon(
@@ -692,7 +697,10 @@ private fun ReelPageItem(
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable {
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -703,6 +711,7 @@ private fun ReelPageItem(
                         }
                         context.startActivity(Intent.createChooser(sendIntent, "Share Short"))
                     }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
                     .testTag("reel_share_button_${reel.resolvedPostId}")
             ) {
                 Icon(
@@ -725,6 +734,7 @@ private fun ReelPageItem(
             )
             Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .size(36.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xFF222226))
@@ -947,8 +957,7 @@ private fun ReelPageItem(
                         color = IvoryText
                     )
                     IconButton(
-                        onClick = { showDescriptionSheet = false },
-                        modifier = Modifier.size(36.dp)
+                        onClick = { showDescriptionSheet = false }
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,

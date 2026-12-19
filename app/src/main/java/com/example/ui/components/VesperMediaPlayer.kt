@@ -713,9 +713,7 @@ fun VesperVideoPlayer(
                         if (onMinimize != null) {
                             IconButton(
                                 onClick = onMinimize,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .testTag("player_minimize_button")
+                                modifier = Modifier.testTag("player_minimize_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.KeyboardArrowDown,
@@ -846,8 +844,7 @@ fun VesperVideoPlayer(
 
                             if (onToggleMute != null) {
                                 IconButton(
-                                    onClick = onToggleMute,
-                                    modifier = Modifier.size(34.dp)
+                                    onClick = onToggleMute
                                 ) {
                                     Icon(
                                         imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -871,17 +868,21 @@ fun VesperVideoPlayer(
                                 val p = exoPlayer ?: return@IconButton
                                 p.seekTo((p.currentPosition - 10_000L).coerceAtLeast(0L))
                                 seekFeedbackText = "-10s"
-                            },
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.45f))
+                            }
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.FastRewind,
-                                contentDescription = "Rewind 10 seconds",
-                                tint = Color.White
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FastRewind,
+                                    contentDescription = "Rewind 10 seconds",
+                                    tint = Color.White
+                                )
+                            }
                         }
 
                         IconButton(
@@ -905,17 +906,21 @@ fun VesperVideoPlayer(
                                 val maxDur = p.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
                                 p.seekTo((p.currentPosition + 10_000L).coerceAtMost(maxDur))
                                 seekFeedbackText = "+10s"
-                            },
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.45f))
+                            }
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.FastForward,
-                                contentDescription = "Forward 10 seconds",
-                                tint = Color.White
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FastForward,
+                                    contentDescription = "Forward 10 seconds",
+                                    tint = Color.White
+                                )
+                            }
                         }
                     }
 
@@ -967,9 +972,7 @@ fun VesperVideoPlayer(
                             if (onToggleFullscreen != null) {
                                 IconButton(
                                     onClick = onToggleFullscreen,
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .testTag("player_fullscreen_button")
+                                    modifier = Modifier.testTag("player_fullscreen_button")
                                 ) {
                                     Icon(
                                         imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
@@ -989,24 +992,9 @@ fun VesperVideoPlayer(
                     .align(Alignment.BottomEnd)
                     .padding(10.dp)
             ) {
-                IconButton(
-                    onClick = { togglePaused() },
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                ) {
-                    Icon(
-                        imageVector = if (isManuallyPaused || !isActive) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                        contentDescription = if (isManuallyPaused) "Play video" else "Pause video",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                if (onToggleMute != null) {
-                    IconButton(
-                        onClick = onToggleMute,
+                IconButton(onClick = { togglePaused() }) {
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
@@ -1014,11 +1002,30 @@ fun VesperVideoPlayer(
                             .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                     ) {
                         Icon(
-                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = if (isMuted) "Unmute video" else "Mute video",
+                            imageVector = if (isManuallyPaused || !isActive) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                            contentDescription = if (isManuallyPaused) "Play video" else "Pause video",
                             tint = Color.White,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
+                    }
+                }
+                if (onToggleMute != null) {
+                    IconButton(onClick = onToggleMute) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = if (isMuted) "Unmute video" else "Mute video",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }

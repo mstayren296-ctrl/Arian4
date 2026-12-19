@@ -109,6 +109,7 @@ import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.RubyError
+import com.example.ui.theme.YoutubeRed
 import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -154,6 +155,7 @@ fun WatchVideoScreen(
     var isSavedLocally by remember { mutableStateOf(false) }
     var showDescriptionSheet by remember { mutableStateOf(false) }
     var lastLikeTapMs by remember(post.resolvedPostId) { mutableLongStateOf(0L) }
+    var lastDislikeTapMs by remember(post.resolvedPostId) { mutableLongStateOf(0L) }
 
     DisposableEffect(isFullscreen) {
         val window = activity?.window
@@ -338,17 +340,65 @@ fun WatchVideoScreen(
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                                 .testTag("watch_description_card")
                         ) {
-                            Text(
-                                text = post.resolvedTitle.ifBlank { "Untitled" },
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = 19.sp,
-                                    lineHeight = 25.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = IvoryText,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Text(
+                                    text = post.resolvedTitle.ifBlank { "Untitled" },
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = 19.sp,
+                                        lineHeight = 25.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = IvoryText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (!isOwner) {
+                                    var videoMoreOpen by remember(post.resolvedPostId) { mutableStateOf(false) }
+                                    Box {
+                                        IconButton(
+                                            onClick = { videoMoreOpen = true },
+                                            modifier = Modifier.testTag("watch_more_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.MoreVert,
+                                                contentDescription = "Video options",
+                                                tint = IvoryText,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = videoMoreOpen,
+                                            onDismissRequest = { videoMoreOpen = false },
+                                            containerColor = ObsidianSurface
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Report Video", color = IvoryText) },
+                                                leadingIcon = { Icon(Icons.Outlined.Flag, contentDescription = null, tint = IvoryText) },
+                                                onClick = {
+                                                    videoMoreOpen = false
+                                                    onReportPost(post)
+                                                },
+                                                modifier = Modifier.testTag("watch_menu_report_button")
+                                            )
+                                            if (post.resolvedAuthorId.isNotBlank()) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Block User", color = RubyError) },
+                                                    leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = RubyError) },
+                                                    onClick = {
+                                                        videoMoreOpen = false
+                                                        onBlockUser(post)
+                                                    },
+                                                    modifier = Modifier.testTag("watch_menu_block_button")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(6.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -464,10 +514,13 @@ fun WatchVideoScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                color = Color(0xFF141418),
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                                modifier = Modifier.height(32.dp)
+                                color = ObsidianElevated,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isLiked || isDisliked) YoutubeRed.copy(alpha = 0.35f) else GlassBorderSubtle
+                                ),
+                                modifier = Modifier.height(36.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Row(
@@ -475,31 +528,31 @@ fun WatchVideoScreen(
                                         modifier = Modifier
                                             .clickable {
                                                 val now = System.currentTimeMillis()
-                                                if (now - lastLikeTapMs >= 150L) {
+                                                if (now - lastLikeTapMs >= 120L) {
                                                     lastLikeTapMs = now
                                                     onToggleLike(post)
                                                 }
                                             }
-                                            .padding(start = 11.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
+                                            .padding(start = 13.dp, end = 10.dp, top = 7.dp, bottom = 7.dp)
                                             .testTag("watch_like_button")
                                     ) {
                                         Icon(
                                             imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                                             contentDescription = "Like",
-                                            tint = IvoryText,
-                                            modifier = Modifier.size(15.dp)
+                                            tint = if (isLiked) YoutubeRed else IvoryText,
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                        Spacer(Modifier.width(5.dp))
+                                        Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = formatYouTubeCount(post.likesCount),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = IvoryText
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (isLiked) YoutubeRed else IvoryText
                                         )
                                     }
                                     Box(
                                         modifier = Modifier
                                             .width(1.dp)
-                                            .height(16.dp)
+                                            .height(18.dp)
                                             .background(GlassBorder)
                                     )
                                     Box(
@@ -507,19 +560,19 @@ fun WatchVideoScreen(
                                         modifier = Modifier
                                             .clickable {
                                                 val now = System.currentTimeMillis()
-                                                if (now - lastLikeTapMs >= 150L) {
-                                                    lastLikeTapMs = now
+                                                if (now - lastDislikeTapMs >= 120L) {
+                                                    lastDislikeTapMs = now
                                                     onToggleDislike(post)
                                                 }
                                             }
-                                            .padding(start = 8.dp, end = 11.dp, top = 6.dp, bottom = 6.dp)
+                                            .padding(start = 10.dp, end = 13.dp, top = 7.dp, bottom = 7.dp)
                                             .testTag("watch_dislike_button")
                                     ) {
                                         Icon(
                                             imageVector = if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
                                             contentDescription = "Dislike",
-                                            tint = IvoryText,
-                                            modifier = Modifier.size(15.dp)
+                                            tint = if (isDisliked) YoutubeRed else IvoryText,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -781,8 +834,7 @@ fun WatchVideoScreen(
                         color = IvoryText
                     )
                     IconButton(
-                        onClick = { showDescriptionSheet = false },
-                        modifier = Modifier.size(36.dp)
+                        onClick = { showDescriptionSheet = false }
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
@@ -906,9 +958,9 @@ fun WatchVideoScreen(
                                 ) {
                                     tags.forEach { tag ->
                                         Surface(
-                                            color = Color(0xFF141418),
+                                            color = MaterialTheme.colorScheme.surface,
                                             shape = RoundedCornerShape(8.dp),
-                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                            border = BorderStroke(1.dp, GlassBorder),
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .clickable {
@@ -920,7 +972,7 @@ fun WatchVideoScreen(
                                             Text(
                                                 text = tag,
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = Color(0xFF90CAF9),
+                                                color = Color(0xFF065FD4),
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
@@ -982,10 +1034,10 @@ private fun WatchActionPill(
     val fgColor = tintOverride ?: IvoryText
     Surface(
         color = ObsidianElevated,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         modifier = Modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .height(36.dp)
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
@@ -1111,8 +1163,7 @@ private fun RelatedVideoFullCard(
             }
             Box {
                 IconButton(
-                    onClick = { menuOpen = true },
-                    modifier = Modifier.size(34.dp)
+                    onClick = { menuOpen = true }
                 ) {
                     Icon(Icons.Filled.MoreVert, contentDescription = "More options", tint = IvoryText, modifier = Modifier.size(18.dp))
                 }

@@ -57,43 +57,8 @@ object TelegramChannelWebScraper {
         .callTimeout(6, TimeUnit.SECONDS)
         .build()
 
-    suspend fun fetchChannelPosts(channelUsername: String = "scoalmediya"): Result<List<TelegramChannelPost>> = withContext(Dispatchers.IO) {
-        try {
-            val directUrl = "https://t.me/s/$channelUsername"
-            val proxyUrl = "https://api.allorigins.win/get?url=" + URLEncoder.encode(directUrl, "UTF-8")
-
-            var htmlContent = ""
-            val requests = listOf(
-                Request.Builder().url(directUrl).get().addHeader("User-Agent", "Mozilla/5.0").build(),
-                Request.Builder().url(proxyUrl).get().build()
-            )
-
-            for (req in requests) {
-                runCatching {
-                    client.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            val raw = resp.body?.string().orEmpty()
-                            htmlContent = if (raw.trimStart().startsWith("{")) {
-                                org.json.JSONObject(raw).optString("contents", raw)
-                            } else {
-                                raw
-                            }
-                        }
-                    }
-                }
-                if (htmlContent.isNotBlank() && htmlContent.contains("tgme_widget_message")) break
-            }
-
-            if (htmlContent.isBlank()) {
-                return@withContext Result.success(emptyList())
-            }
-
-            val posts = parseTelegramHtml(htmlContent)
-            Result.success(posts)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    suspend fun fetchChannelPosts(channelUsername: String = "scoalmediya"): Result<List<TelegramChannelPost>> =
+        Result.success(emptyList())
 
     internal fun parseTelegramHtml(html: String): List<TelegramChannelPost> {
         val list = mutableListOf<TelegramChannelPost>()

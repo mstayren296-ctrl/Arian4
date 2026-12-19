@@ -70,6 +70,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -328,6 +329,8 @@ private fun VesperAuthenticatedShell(
     val isRefreshingGroups by viewModel.isRefreshingGroups.collectAsStateWithLifecycle()
     val selectedGroup by viewModel.selectedGroup.collectAsStateWithLifecycle()
     val groupMessagesState by viewModel.groupMessagesState.collectAsStateWithLifecycle()
+    val groupNameSticker by viewModel.groupNameSticker.collectAsStateWithLifecycle()
+    val groupTypingUsers by viewModel.groupTypingUsers.collectAsStateWithLifecycle()
     val activeVoiceGroupId by viewModel.activeVoiceGroupId.collectAsStateWithLifecycle()
     val voiceParticipants by viewModel.voiceParticipants.collectAsStateWithLifecycle()
     val isVoiceMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
@@ -914,10 +917,13 @@ private fun VesperAuthenticatedShell(
                         composable(ROUTE_LOUNGE) {
                             GroupLoungeScreen(
                                 currentUserId = viewModel.currentUserId,
+                                currentUserDisplayName = userProfile?.fullName?.ifBlank { userProfile?.username }.orEmpty().ifBlank { "You" },
                                 groupsState = groupsState,
                                 isRefreshingGroups = isRefreshingGroups,
                                 selectedGroup = selectedGroup,
                                 messagesState = groupMessagesState,
+                                nameSticker = groupNameSticker,
+                                typingUsers = groupTypingUsers,
                                 activeVoiceGroupId = activeVoiceGroupId,
                                 voiceParticipants = voiceParticipants,
                                 isVoiceMuted = isVoiceMuted,
@@ -935,6 +941,8 @@ private fun VesperAuthenticatedShell(
                                 onDeleteGroup = viewModel::deleteGroup,
                                 onSendGroupText = viewModel::sendGroupText,
                                 onDeleteGroupMessage = viewModel::deleteGroupMessage,
+                                onSelectNameSticker = viewModel::setGroupNameSticker,
+                                onSetTyping = viewModel::setGroupTyping,
                                 onStartVoiceNote = viewModel::startVoiceNoteRecording,
                                 onStopAndSendVoiceNote = viewModel::stopAndSendVoiceNote,
                                 onCancelVoiceNote = viewModel::cancelVoiceNoteRecording,
@@ -1384,9 +1392,7 @@ private fun YouTubeTopAppBar(
                 if (isAdmin) {
                     IconButton(
                         onClick = onOpenAdminPanel,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .testTag("top_admin_panel_button")
+                        modifier = Modifier.testTag("top_admin_panel_button")
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.AdminPanelSettings,
@@ -1395,14 +1401,11 @@ private fun YouTubeTopAppBar(
                             modifier = Modifier.size(24.dp)
                         )
                     }
-                    Spacer(Modifier.width(2.dp))
                 }
 
                 IconButton(
                     onClick = onNotificationsClick,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("top_notifications_button")
+                    modifier = Modifier.testTag("top_notifications_button")
                 ) {
                     Box(contentAlignment = Alignment.TopEnd) {
                         Icon(
@@ -1421,12 +1424,9 @@ private fun YouTubeTopAppBar(
                         }
                     }
                 }
-                Spacer(Modifier.width(2.dp))
                 IconButton(
                     onClick = onSearchClick,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("top_search_button")
+                    modifier = Modifier.testTag("top_search_button")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Search,
@@ -1472,7 +1472,7 @@ private fun NotificationsBottomSheet(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = IvoryText
                 )
-                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onDismiss) {
                     Icon(Icons.Filled.Close, contentDescription = "Close notifications", tint = IvoryText)
                 }
             }
@@ -1642,9 +1642,7 @@ private fun WatchMiniPlayerBar(
                 }
                 IconButton(
                     onClick = onTogglePlayPause,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("mini_player_play_pause")
+                    modifier = Modifier.testTag("mini_player_play_pause")
                 ) {
                     Icon(
                         imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
@@ -1654,9 +1652,7 @@ private fun WatchMiniPlayerBar(
                 }
                 IconButton(
                     onClick = onClose,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("mini_player_close")
+                    modifier = Modifier.testTag("mini_player_close")
                 ) {
                     Icon(Icons.Filled.Close, contentDescription = "Close mini player", tint = MutedSilver)
                 }
@@ -1717,9 +1713,7 @@ private fun LiveVoiceMiniBar(
             }
             IconButton(
                 onClick = onToggleMute,
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag("mini_bar_mute_button")
+                modifier = Modifier.testTag("mini_bar_mute_button")
             ) {
                 Icon(
                     imageVector = if (isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
@@ -1730,9 +1724,7 @@ private fun LiveVoiceMiniBar(
             }
             IconButton(
                 onClick = onLeave,
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag("mini_bar_leave_button")
+                modifier = Modifier.testTag("mini_bar_leave_button")
             ) {
                 Icon(
                     imageVector = Icons.Filled.CallEnd,
@@ -1805,7 +1797,8 @@ private fun VesperCompactBottomBar(
                 // Center '+' Upload Studio Pill Button
                 Box(
                     modifier = Modifier
-                        .padding(horizontal = 6.dp)
+                        .padding(horizontal = 4.dp)
+                        .minimumInteractiveComponentSize()
                         .size(width = 46.dp, height = 34.dp)
                         .scale(plusScale)
                         .clip(RoundedCornerShape(17.dp))

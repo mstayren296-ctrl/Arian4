@@ -19,6 +19,7 @@ import com.example.data.ReportReason
 import com.example.data.SoundSpec
 import com.example.data.TelegramConfigResolver
 import com.example.data.TelegramMediaCache
+import com.example.data.TelegramMediaRefs
 import com.example.data.TelegramStorageService
 import com.example.data.UiState
 import com.example.data.UserProfile
@@ -181,6 +182,25 @@ class VesperViewModel(
     }.catch { emit(emptySet()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
+    private val _optimisticallyHiddenPostIds = MutableStateFlow<Set<String>>(emptySet())
+    val hiddenPostIds: StateFlow<Set<String>> = combine(
+        settingsStore.hiddenPostIdsFlow(currentUserId),
+        _optimisticallyHiddenPostIds
+    ) { savedHidden, optimisticHidden ->
+        savedHidden + optimisticHidden
+    }.catch { emit(emptySet()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
+
+    val groupNameSticker: StateFlow<String> = settingsStore.groupNameStickerFlow(currentUserId)
+        .catch { emit("❄️") }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "❄️")
+
+    fun setGroupNameSticker(sticker: String) {
+        viewModelScope.launch {
+            settingsStore.saveGroupNameSticker(currentUserId, sticker)
+        }
+    }
+
     private var lastPostCursor: DocumentSnapshot? = null
     private var isFetchingPosts = false
     private val qualifiedViewPostIds = mutableSetOf<String>()
@@ -227,13 +247,13 @@ class VesperViewModel(
         followingUserIds,
         blockedUserIds,
         combine(
-            _optimisticallyDeletedPostIds,
+            combine(_optimisticallyDeletedPostIds, hiddenPostIds) { del, hidden -> del + hidden },
             _optimisticVisibilityOverrides,
             _refreshEpoch,
             shadowBannedAuthorIds,
             appAdminConfig
-        ) { del, vis, epoch, shadowIds, cfg ->
-            FeedFilterMeta(del, vis, epoch, shadowIds, cfg)
+        ) { removedIds, vis, epoch, shadowIds, cfg ->
+            FeedFilterMeta(removedIds, vis, epoch, shadowIds, cfg)
         }
     ) { rawState, historyIds, followingIds, blockedIds, meta ->
         val deletedIds = meta.deletedIds
@@ -247,6 +267,11 @@ class VesperViewModel(
             is UiState.Success -> {
                 val visible = rawState.data
                     .filterNot { deletedIds.contains(it.resolvedPostId) }
+                    .filterNot {
+                        it.resolvedAuthorId.equals("channel_scoalmediya", ignoreCase = true) ||
+                            it.username.equals("scoalmediya", ignoreCase = true) ||
+                            it.userFullName.equals("Scoal Mediya", ignoreCase = true)
+                    }
                     .map { applyOptimisticPostOverrides(it, visOverrides) }
                     .filter { post ->
                         post.isVisibleTo(currentUserId) && !hiddenAuthors.contains(post.resolvedAuthorId)
@@ -309,7 +334,7 @@ class VesperViewModel(
                 combine(
                     repository.observeUserPosts(creator.resolvedUid),
                     postsState,
-                    _optimisticallyDeletedPostIds,
+                    combine(_optimisticallyDeletedPostIds, hiddenPostIds) { del, hidden -> del + hidden },
                     _optimisticVisibilityOverrides
                 ) { directPosts, feedState, deletedIds, visOverrides ->
                     val feedByCreator = (feedState as? UiState.Success)?.data
@@ -416,8 +441,12 @@ class VesperViewModel(
         combine(blockedUserIds, shadowBannedAuthorIds) { blocked, shadow ->
             blocked + if (isCurrentUserAdmin.value) emptySet() else (shadow - currentUserId)
         },
-        combine(_optimisticallyDeletedPostIds, _optimisticVisibilityOverrides, _refreshEpoch) { del, vis, epoch ->
-            Triple(del, vis, epoch)
+        combine(
+            combine(_optimisticallyDeletedPostIds, hiddenPostIds) { del, hidden -> del + hidden },
+            _optimisticVisibilityOverrides,
+            _refreshEpoch
+        ) { removedIds, vis, epoch ->
+            Triple(removedIds, vis, epoch)
         }
     ) { statePair, historyIds, followingIds, blockedIds, overridesTriple ->
         val (state, pending) = statePair
@@ -435,6 +464,11 @@ class VesperViewModel(
                 }
                 val combined = base
                     .filterNot { deletedIds.contains(it.resolvedPostId) }
+                    .filterNot {
+                        it.resolvedAuthorId.equals("channel_scoalmediya", ignoreCase = true) ||
+                            it.username.equals("scoalmediya", ignoreCase = true) ||
+                            it.userFullName.equals("Scoal Mediya", ignoreCase = true)
+                    }
                     .map { applyOptimisticPostOverrides(it, visOverrides) }
                 val rankedShorts = FeedRecommendationEngine.rankShortsFeed(
                     posts = combined,
@@ -476,6 +510,24 @@ class VesperViewModel(
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Success(emptyList()))
+
+    val groupTypingUsers: StateFlow<List<String>> = _selectedGroup
+        .flatMapLatest { room ->
+            if (room == null) {
+                flowOf(emptyList())
+            } else {
+                repository.observeGroupTyping(room.id, currentUserId)
+                    .catch { emit(emptyList()) }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun setGroupTyping(groupId: String, isTyping: Boolean) {
+        if (groupId.isBlank()) return
+        val profile = currentResolvedProfile()
+        val displayName = profile.fullName.ifBlank { profile.username.ifBlank { "Member" } }
+        repository.setGroupTyping(groupId, currentUserId, displayName, isTyping)
+    }
 
     val activeVoiceGroupId: StateFlow<String?> = voiceEngine.activeGroupId
     val voiceParticipants: StateFlow<List<VoiceParticipant>> = voiceEngine.participants
@@ -617,9 +669,11 @@ class VesperViewModel(
         _activeWatchPost.value = post
         if (post.resolvedPostId.isNotBlank()) {
             loadCommentsForPost(post)
-            viewModelScope.launch {
-                settingsStore.recordWatchHistoryId(post.resolvedPostId)
-                repository.recordWatchHistory(currentUserId, post.resolvedPostId)
+            if (post.resolvedAuthorId != currentUserId) {
+                viewModelScope.launch {
+                    settingsStore.recordWatchHistoryId(post.resolvedPostId)
+                    repository.recordWatchHistory(currentUserId, post.resolvedPostId)
+                }
             }
         }
     }
@@ -992,7 +1046,8 @@ class VesperViewModel(
         val currentlyDisliked = latestPost.dislikedBy.contains(currentUserId)
         val shouldLike = forceLike ?: !currentlyLiked
         if (shouldLike == currentlyLiked) return
-        if (!likeDebounceGate.tryAcquire(postId)) return
+        val token = likeDebounceGate.tryAcquire(postId, actionKey = "like:$postId") ?: return
+        val previousPost = latestPost
 
         updatePostInLoadedFeed(postId) { item ->
             val updatedLikes = if (shouldLike) {
@@ -1029,12 +1084,19 @@ class VesperViewModel(
 
         reactionJobs[postId]?.cancel()
         reactionJobs[postId] = viewModelScope.launch {
+            var failed = false
             try {
                 repository.togglePostLike(postId, shouldLike, currentlyDisliked).onFailure { err ->
+                    failed = true
+                    optimisticLikeSnapshot.remove(postId)
+                    updatePostInLoadedFeed(postId) { previousPost }
+                    likeDebounceGate.unlock(postId, token)
                     _actionMessage.value = friendlyNetworkMessage(err, "Failed to update like.")
                 }
             } finally {
-                likeDebounceGate.release(postId)
+                if (!failed) {
+                    likeDebounceGate.release(postId, token)
+                }
             }
         }
     }
@@ -1051,7 +1113,8 @@ class VesperViewModel(
         val currentlyDisliked = latestPost.dislikedBy.contains(currentUserId)
         val currentlyLiked = latestPost.likedBy.contains(currentUserId)
         val shouldDislike = !currentlyDisliked
-        if (!likeDebounceGate.tryAcquire(postId)) return
+        val token = likeDebounceGate.tryAcquire(postId, actionKey = "dislike:$postId") ?: return
+        val previousPost = latestPost
 
         updatePostInLoadedFeed(postId) { item ->
             val updatedDislikes = if (shouldDislike) {
@@ -1088,12 +1151,19 @@ class VesperViewModel(
 
         reactionJobs[postId]?.cancel()
         reactionJobs[postId] = viewModelScope.launch {
+            var failed = false
             try {
                 repository.togglePostDislike(postId, shouldDislike, currentlyLiked).onFailure { err ->
+                    failed = true
+                    optimisticLikeSnapshot.remove(postId)
+                    updatePostInLoadedFeed(postId) { previousPost }
+                    likeDebounceGate.unlock(postId, token)
                     _actionMessage.value = friendlyNetworkMessage(err, "Failed to update dislike.")
                 }
             } finally {
-                likeDebounceGate.release(postId)
+                if (!failed) {
+                    likeDebounceGate.release(postId, token)
+                }
             }
         }
     }
@@ -1375,7 +1445,22 @@ class VesperViewModel(
             return
         }
         val profile = currentResolvedProfile()
+        val isPostReport = !targetType.equals("comment", ignoreCase = true) &&
+            !targetType.equals("user", ignoreCase = true)
+        val hidePostId = if (isPostReport) postId.ifBlank { targetId }.trim() else ""
+        if (hidePostId.isNotBlank()) {
+            _optimisticallyHiddenPostIds.value = _optimisticallyHiddenPostIds.value + hidePostId
+            if (_activeWatchPost.value?.resolvedPostId == hidePostId) {
+                closeWatchPost()
+            }
+            if (_minimizedWatchPost.value?.resolvedPostId == hidePostId) {
+                _minimizedWatchPost.value = null
+            }
+        }
         viewModelScope.launch {
+            if (hidePostId.isNotBlank()) {
+                settingsStore.hidePostId(currentUserId, hidePostId)
+            }
             val report = ContentReport(
                 targetType = targetType,
                 targetId = targetId,
@@ -1390,7 +1475,11 @@ class VesperViewModel(
             )
             val res = repository.submitContentReport(report)
             res.onSuccess {
-                _actionMessage.value = "Report submitted. Thank you for helping keep Vesper safe."
+                _actionMessage.value = if (hidePostId.isNotBlank()) {
+                    "Report submitted. This video has been removed from your screen."
+                } else {
+                    "Report submitted. Thank you for helping keep Vesper safe."
+                }
             }.onFailure { err ->
                 _actionMessage.value = friendlyNetworkMessage(err, "Unable to submit report right now.")
             }
@@ -1564,20 +1653,44 @@ class VesperViewModel(
         val profile = currentResolvedProfile()
         viewModelScope.launch {
             var uploadedMediaRef = ""
-            var resolvedType = mediaTypeHint
+            var uploadedThumbRef = ""
+            var resolvedType = mediaTypeHint.trim().lowercase()
             if (mediaUri != null) {
-                val isVideo = mediaTypeHint == "video"
+                val isVideo = resolvedType == "video"
                 val prepared = if (isVideo) {
                     compressor.prepareMediaForUpload(mediaUri, isVideoHint = true) { _, _ -> }.getOrNull()
                 } else null
+                val thumbFile = if (isVideo) {
+                    runCatching {
+                        compressor.inspectVideoAndExtractFrames(mediaUri, frameCount = 1).frameFiles.firstOrNull()
+                    }.getOrNull()
+                } else null
                 val tgRes = if (prepared != null) {
-                    telegramStorage.uploadPreparedMedia(prepared, captionHint = "vesper_lounge|$groupId") {}
-                        .also { runCatching { prepared.file?.delete() } }
+                    telegramStorage.uploadPreparedMedia(
+                        prepared = prepared,
+                        thumbnailFile = thumbFile,
+                        captionHint = "vesper_lounge|$groupId"
+                    ) {}
+                        .also {
+                            runCatching { prepared.file?.delete() }
+                            runCatching { thumbFile?.delete() }
+                        }
                 } else {
-                    telegramStorage.uploadMedia(mediaUri, isVideoHint = isVideo, captionHint = "vesper_lounge|$groupId") {}
+                    telegramStorage.uploadMedia(
+                        uri = mediaUri,
+                        isVideoHint = isVideo,
+                        thumbnailFile = thumbFile,
+                        captionHint = "vesper_lounge|$groupId"
+                    ) {}
+                        .also {
+                            runCatching { thumbFile?.delete() }
+                        }
                 }
                 tgRes.onSuccess { uploaded ->
                     uploadedMediaRef = uploaded.storageRef
+                    if (uploaded.thumbnailFileId.isNotBlank()) {
+                        uploadedThumbRef = TelegramMediaRefs.toStorageRef(uploaded.thumbnailFileId)
+                    }
                     if (resolvedType.isBlank()) resolvedType = uploaded.resourceType
                 }.onFailure { err ->
                     _actionMessage.value = err.localizedMessage ?: "Media upload failed."
@@ -1590,8 +1703,10 @@ class VesperViewModel(
                 groupId = groupId,
                 user = profile,
                 text = text,
+                senderSticker = groupNameSticker.value,
                 mediaUrl = uploadedMediaRef,
-                mediaType = resolvedType
+                mediaType = resolvedType,
+                thumbnailUrl = uploadedThumbRef
             )
             res.onFailure { err ->
                 _actionMessage.value = err.localizedMessage ?: "Failed to send message."
@@ -1639,6 +1754,7 @@ class VesperViewModel(
                     groupId = groupId,
                     user = profile,
                     text = "",
+                    senderSticker = groupNameSticker.value,
                     audioUrl = result.storageRef,
                     audioDurationSec = durationSec
                 ).onFailure { err ->

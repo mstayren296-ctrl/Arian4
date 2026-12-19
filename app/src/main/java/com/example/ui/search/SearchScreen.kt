@@ -237,15 +237,13 @@ fun SearchScreen(
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }, modifier = Modifier.size(34.dp)) {
+                            IconButton(onClick = { query = "" }) {
                                 Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = MutedSilver, modifier = Modifier.size(18.dp))
                             }
                         }
                         IconButton(
                             onClick = launchBanglaVoiceSearch,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .testTag("search_voice_button")
+                            modifier = Modifier.testTag("search_voice_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Mic,

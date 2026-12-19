@@ -633,9 +633,7 @@ private fun YouTubeFeedVideoCard(
             Box {
                 IconButton(
                     onClick = { menuExpanded = true },
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("feed_menu_${post.resolvedPostId}")
+                    modifier = Modifier.testTag("feed_menu_${post.resolvedPostId}")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
@@ -964,8 +962,7 @@ private fun YouTubeHomeShortCard(
                 .padding(2.dp)
         ) {
             IconButton(
-                onClick = { menuExpanded = true },
-                modifier = Modifier.size(34.dp)
+                onClick = { menuExpanded = true }
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
@@ -1008,7 +1005,8 @@ private fun YouTubeHomeShortCard(
                         onClick = {
                             menuExpanded = false
                             onReport()
-                        }
+                        },
+                        modifier = Modifier.testTag("feed_report_short_${post.resolvedPostId}")
                     )
                 } else {
                     if (onToggleVisibility != null) {

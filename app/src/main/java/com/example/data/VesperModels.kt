@@ -330,9 +330,11 @@ data class GroupMessage(
     val senderName: String = "",
     val senderUsername: String = "",
     val senderAvatarUrl: String = "",
+    val senderSticker: String = "",
     val text: String = "",
     val mediaUrl: String = "",
     val mediaType: String = "",
+    val thumbnailUrl: String = "",
     val audioUrl: String = "",
     val audioDurationSec: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null
@@ -597,9 +599,11 @@ object FirestoreMappers {
         senderName = data.str("senderName", "sender_name"),
         senderUsername = data.str("senderUsername", "sender_username"),
         senderAvatarUrl = data.str("senderAvatarUrl", "sender_avatar_url"),
+        senderSticker = data.str("senderSticker", "sender_sticker"),
         text = data.str("text"),
         mediaUrl = data.str("mediaUrl", "media_url"),
         mediaType = data.str("mediaType", "media_type"),
+        thumbnailUrl = data.str("thumbnailUrl", "thumbnail_url", "thumbUrl", "thumb_url"),
         audioUrl = data.str("audioUrl", "audio_url"),
         audioDurationSec = data.long("audioDurationSec", "audio_duration_sec").toInt().coerceAtLeast(0),
         createdAt = data.timestamp("createdAt", "timestamp")

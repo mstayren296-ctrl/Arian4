@@ -143,34 +143,50 @@ object FeedRecommendationEngine {
 }
 
 /**
- * Enforces a strict click debounce cooldown (500ms default) and in-flight lock per post ID
- * to prevent Shorts double-like / rapid click flickering.
+ * Enforces a short click debounce cooldown and in-flight lock per post ID
+ * to prevent rapid duplicate clicks without blocking quick Like <-> Dislike switches.
  */
-class LikeDebounceGate(private val cooldownMs: Long = 150L) {
-    private val lastTapByPost = HashMap<String, Long>()
+class LikeDebounceGate(private val cooldownMs: Long = 120L) {
+    private val lastTapByAction = HashMap<String, Long>()
     private val lockedUntilMsByPost = HashMap<String, Long>()
-    private val inFlightPosts = HashSet<String>()
+    private val activeTokenByPost = HashMap<String, Long>()
+    private var nextToken: Long = 1L
 
     @Synchronized
-    fun tryAcquire(postId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (postId.isBlank()) return false
-        val lastTap = lastTapByPost[postId] ?: 0L
-        if (nowMs - lastTap < cooldownMs) return false
-        lastTapByPost[postId] = nowMs
-        inFlightPosts.add(postId)
-        lockedUntilMsByPost[postId] = nowMs + 4_000L
-        return true
+    fun tryAcquire(
+        postId: String,
+        actionKey: String = postId,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long? {
+        if (postId.isBlank()) return null
+        val lastTap = lastTapByAction[actionKey] ?: 0L
+        if (nowMs - lastTap < cooldownMs) return null
+        lastTapByAction[actionKey] = nowMs
+        val token = nextToken++
+        activeTokenByPost[postId] = token
+        lockedUntilMsByPost[postId] = nowMs + 3_000L
+        return token
     }
 
     @Synchronized
-    fun release(postId: String, nowMs: Long = System.currentTimeMillis()) {
-        inFlightPosts.remove(postId)
-        lockedUntilMsByPost[postId] = nowMs + 3_500L
+    fun release(postId: String, token: Long, nowMs: Long = System.currentTimeMillis()) {
+        if (activeTokenByPost[postId] == token) {
+            activeTokenByPost.remove(postId)
+            lockedUntilMsByPost[postId] = nowMs + 2_200L
+        }
+    }
+
+    @Synchronized
+    fun unlock(postId: String, token: Long) {
+        if (activeTokenByPost[postId] == token) {
+            activeTokenByPost.remove(postId)
+            lockedUntilMsByPost.remove(postId)
+        }
     }
 
     @Synchronized
     fun isOptimisticStateLocked(postId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (inFlightPosts.contains(postId)) return true
+        if (activeTokenByPost.containsKey(postId)) return true
         val until = lockedUntilMsByPost[postId] ?: return false
         return nowMs < until
     }

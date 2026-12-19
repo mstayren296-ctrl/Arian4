@@ -188,16 +188,13 @@ fun CommentsBottomSheet(
                     }
                 }
                 IconButton(
-                    onClick = { showGuidelinesDialog = true },
-                    modifier = Modifier.size(36.dp)
+                    onClick = { showGuidelinesDialog = true }
                 ) {
                     Icon(Icons.Outlined.Info, contentDescription = "Comment guidelines", tint = IvoryText, modifier = Modifier.size(20.dp))
                 }
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("close_comments_sheet")
+                    modifier = Modifier.testTag("close_comments_sheet")
                 ) {
                     Icon(Icons.Filled.Close, contentDescription = "Close comments", tint = IvoryText, modifier = Modifier.size(20.dp))
                 }
@@ -473,8 +470,7 @@ fun CommentsBottomSheet(
                         color = YoutubeRed
                     )
                     IconButton(
-                        onClick = { replyTarget = null },
-                        modifier = Modifier.size(24.dp)
+                        onClick = { replyTarget = null }
                     ) {
                         Icon(Icons.Filled.Close, contentDescription = "Cancel reply", tint = MutedSilver, modifier = Modifier.size(16.dp))
                     }
@@ -485,7 +481,33 @@ fun CommentsBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(
+                    onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    modifier = Modifier.testTag("comment_attach_photo_button")
+                ) {
+                    Icon(Icons.Outlined.Image, contentDescription = "Attach photo", tint = MutedSilver, modifier = Modifier.size(20.dp))
+                }
+                IconButton(
+                    onClick = { gifPicker.launch(arrayOf("image/gif")) },
+                    modifier = Modifier.testTag("comment_attach_gif_button")
+                ) {
+                    Icon(Icons.Outlined.GifBox, contentDescription = "Attach GIF", tint = MutedSilver, modifier = Modifier.size(20.dp))
+                }
+                IconButton(
+                    onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                    modifier = Modifier.testTag("comment_attach_video_button")
+                ) {
+                    Icon(Icons.Outlined.Videocam, contentDescription = "Attach short video", tint = MutedSilver, modifier = Modifier.size(20.dp))
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -494,7 +516,7 @@ fun CommentsBottomSheet(
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(40.dp)
+                        .height(42.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -521,24 +543,6 @@ fun CommentsBottomSheet(
                                     .fillMaxWidth()
                                     .testTag("comment_input_field")
                             )
-                        }
-                        IconButton(
-                            onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                            modifier = Modifier.size(28.dp).testTag("comment_attach_photo_button")
-                        ) {
-                            Icon(Icons.Outlined.Image, contentDescription = "Attach photo", tint = MutedSilver, modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(
-                            onClick = { gifPicker.launch(arrayOf("image/gif")) },
-                            modifier = Modifier.size(28.dp).testTag("comment_attach_gif_button")
-                        ) {
-                            Icon(Icons.Outlined.GifBox, contentDescription = "Attach GIF", tint = MutedSilver, modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(
-                            onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                            modifier = Modifier.size(28.dp).testTag("comment_attach_video_button")
-                        ) {
-                            Icon(Icons.Outlined.Videocam, contentDescription = "Attach short video", tint = MutedSilver, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -738,21 +742,21 @@ private fun CommentEntryRow(
                     Icon(
                         imageVector = if (isCommentLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                         contentDescription = "Like comment",
-                        tint = if (isCommentLiked) IvoryText else MutedSilver,
+                        tint = if (isCommentLiked) YoutubeRed else IvoryText.copy(alpha = 0.72f),
                         modifier = Modifier.size(16.dp)
                     )
                     if (isCommentLiked) {
                         Text(
                             text = "1",
                             style = MaterialTheme.typography.labelSmall,
-                            color = IvoryText
+                            color = YoutubeRed
                         )
                     }
                 }
                 Icon(
                     imageVector = if (isCommentDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
                     contentDescription = "Dislike comment",
-                    tint = if (isCommentDisliked) IvoryText else MutedSilver,
+                    tint = if (isCommentDisliked) YoutubeRed else IvoryText.copy(alpha = 0.72f),
                     modifier = Modifier
                         .size(16.dp)
                         .clickable { onToggleDislike(commentKey) }
@@ -780,9 +784,7 @@ private fun CommentEntryRow(
             Box {
                 IconButton(
                     onClick = { menuExpanded = true },
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("comment_menu_${item.id}")
+                    modifier = Modifier.testTag("comment_menu_${item.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.MoreVert,

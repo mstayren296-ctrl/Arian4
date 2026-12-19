@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -157,6 +158,21 @@ class VesperSettingsStore(context: Context) {
         if (raw.isBlank()) emptySet() else raw.split(",").filter { it.isNotBlank() }.toSet()
     }
 
+    fun hiddenPostIdsFlow(userId: String): Flow<Set<String>> {
+        val key = hiddenPostIdsKey(userId)
+        return appContext.vesperDataStore.data.map { prefs ->
+            val raw = prefs[key].orEmpty()
+            if (raw.isBlank()) emptySet() else raw.split(",").filter { it.isNotBlank() }.toSet()
+        }
+    }
+
+    fun groupNameStickerFlow(userId: String): Flow<String> {
+        val key = groupNameStickerKey(userId)
+        return appContext.vesperDataStore.data.map { prefs ->
+            prefs[key] ?: "❄️"
+        }
+    }
+
     val acceptedTermsFlow: Flow<Boolean> = appContext.vesperDataStore.data.map { prefs ->
         prefs[KEY_ACCEPTED_TERMS] ?: false
     }
@@ -235,6 +251,37 @@ class VesperSettingsStore(context: Context) {
             val updated = (listOf(clean) + current.filterNot { it == clean }).take(50)
             prefs[KEY_WATCH_HISTORY_IDS] = updated.joinToString(",")
         }
+    }
+
+    suspend fun hidePostId(userId: String, postId: String) {
+        val cleanPost = postId.trim()
+        if (cleanPost.isBlank()) return
+        val key = hiddenPostIdsKey(userId)
+        appContext.vesperDataStore.edit { prefs ->
+            val current = prefs[key].orEmpty()
+                .split(",")
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            current.add(cleanPost)
+            prefs[key] = current.joinToString(",")
+        }
+    }
+
+    suspend fun saveGroupNameSticker(userId: String, sticker: String) {
+        val key = groupNameStickerKey(userId)
+        appContext.vesperDataStore.edit { prefs ->
+            prefs[key] = sticker
+        }
+    }
+
+    private fun groupNameStickerKey(userId: String): Preferences.Key<String> {
+        val safeUid = userId.trim().ifBlank { "default" }
+        return stringPreferencesKey("group_name_sticker_$safeUid")
+    }
+
+    private fun hiddenPostIdsKey(userId: String): Preferences.Key<String> {
+        val safeUid = userId.trim().ifBlank { "default" }
+        return stringPreferencesKey("hidden_post_ids_$safeUid")
     }
 
     suspend fun clearLocalWatchHistory() {

@@ -92,15 +92,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Vesper official glossy black V brand logo with transparent outer bounds.
+ * Vesper official royal blue V brand logo.
  */
 @Composable
 fun VesperBrandLogoMark(modifier: Modifier = Modifier) {
     Image(
         painter = painterResource(id = R.drawable.vesper_brand_logo),
         contentDescription = "Vesper",
-        contentScale = ContentScale.Fit,
-        modifier = modifier
+        contentScale = ContentScale.Crop,
+        modifier = modifier.clip(RoundedCornerShape(percent = 22))
     )
 }
 

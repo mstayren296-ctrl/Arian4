@@ -254,14 +254,10 @@ class VesperRepository(
             (rtdb.getReference("system/wipedAtMillis").get().await().value as? Number)?.toLong() ?: 0L
         }.getOrDefault(0L)
 
-    private fun observeTelegramChannelFeed(): Flow<List<PostItem>> = flow {
-        emit(emptyList())
-        val posts = TelegramChannelWebScraper.fetchChannelPosts("scoalmediya")
-            .getOrNull()
-            .orEmpty()
-            .map { it.toPostItem() }
-        emit(posts)
-    }.catch { emit(emptyList()) }
+    private fun isDisabledSocialChannelPost(post: PostItem): Boolean =
+        post.resolvedAuthorId.equals("channel_scoalmediya", ignoreCase = true) ||
+            post.username.equals("scoalmediya", ignoreCase = true) ||
+            post.userFullName.equals("Scoal Mediya", ignoreCase = true)
 
     private fun mergeUserProfiles(primary: UserProfile?, secondary: UserProfile?): UserProfile? {
         if (primary == null) return secondary
@@ -782,17 +778,15 @@ class VesperRepository(
             observeRtdbPosts(),
             firestoreFlow,
             unorderedFsFlow,
-            observeTelegramChannelFeed(),
             observeWipedAtMillis()
-        ) { rtdbPosts, fsPosts, fsUnordered, tgPosts, wipedAtMs ->
+        ) { rtdbPosts, fsPosts, fsUnordered, _ ->
             val uid = auth.currentUser?.uid.orEmpty()
-            val freshTgPosts = if (wipedAtMs > 0L) {
-                tgPosts.filter { ((it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L) > wipedAtMs }
-            } else {
-                tgPosts
-            }
-            (rtdbPosts + fsPosts + fsUnordered + freshTgPosts)
-                .filter { it.resolvedPostId.isNotBlank() && (it.resolvedMediaRef.isNotBlank() || it.isBannerPost) }
+            (rtdbPosts + fsPosts + fsUnordered)
+                .filter {
+                    it.resolvedPostId.isNotBlank() &&
+                        (it.resolvedMediaRef.isNotBlank() || it.isBannerPost) &&
+                        !isDisabledSocialChannelPost(it)
+                }
                 .distinctBy { it.resolvedPostId }
                 .filter { it.isVisibleTo(uid) }
                 .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
@@ -810,7 +804,7 @@ class VesperRepository(
         if (startAfterDoc != null) {
             query = query.startAfter(startAfterDoc)
         }
-        val (primaryResult, rtdbResult, tgResult, wipedAtMs) = coroutineScope {
+        val (primaryResult, rtdbResult) = coroutineScope {
             val primaryDeferred = async {
                 withTimeoutOrNull(5_000L) {
                     runCatching {
@@ -827,48 +821,20 @@ class VesperRepository(
                     }
                 }
             } else null
-            val tgDeferred = if (startAfterDoc == null) {
-                async {
-                    withTimeoutOrNull(2_500L) {
-                        runCatching {
-                            TelegramChannelWebScraper.fetchChannelPosts("scoalmediya")
-                                .getOrNull().orEmpty().map { it.toPostItem() }
-                        }
-                    }
-                }
-            } else null
-            val wipedDeferred = if (startAfterDoc == null) {
-                async { withTimeoutOrNull(2_500L) { getWipedAtMillisOnce() } ?: 0L }
-            } else null
 
-            listOf(
-                primaryDeferred.await(),
-                rtdbDeferred?.await(),
-                tgDeferred?.await(),
-                wipedDeferred?.await() ?: 0L
-            )
-        }.let { results ->
-            @Suppress("UNCHECKED_CAST")
-            FetchPageTuple(
-                primary = results[0] as Result<QuerySnapshot?>,
-                rtdb = results[1] as? Result<List<PostItem>>,
-                tg = results[2] as? Result<List<PostItem>>,
-                wipedAtMs = results[3] as Long
-            )
+            primaryDeferred.await() to rtdbDeferred?.await()
         }
 
         val primarySnap = primaryResult.getOrNull()
         val primaryPosts = primarySnap?.let { safeToPosts(it) }.orEmpty()
         val rtdbPosts = rtdbResult?.getOrNull().orEmpty()
-        val rawTgPosts = tgResult?.getOrNull().orEmpty()
-        val tgPosts = if (wipedAtMs > 0L) {
-            rawTgPosts.filter { ((it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L) > wipedAtMs }
-        } else {
-            rawTgPosts
-        }
 
-        val mergedPosts = (rtdbPosts + primaryPosts + tgPosts)
-            .filter { it.resolvedPostId.isNotBlank() && (it.resolvedMediaRef.isNotBlank() || it.isBannerPost) }
+        val mergedPosts = (rtdbPosts + primaryPosts)
+            .filter {
+                it.resolvedPostId.isNotBlank() &&
+                    (it.resolvedMediaRef.isNotBlank() || it.isBannerPost) &&
+                    !isDisabledSocialChannelPost(it)
+            }
             .distinctBy { it.resolvedPostId }
             .filter { it.isVisibleTo(uid) }
             .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
@@ -913,7 +879,11 @@ class VesperRepository(
         return combine(rtdbUserPostsFlow, byUserIdFlow, byAuthorIdFlow) { rtdbPosts, byUser, byAuthor ->
             val uid = auth.currentUser?.uid.orEmpty()
             (rtdbPosts + byUser + byAuthor)
-                .filter { it.resolvedPostId.isNotBlank() && (it.resolvedMediaRef.isNotBlank() || it.isBannerPost) }
+                .filter {
+                    it.resolvedPostId.isNotBlank() &&
+                        (it.resolvedMediaRef.isNotBlank() || it.isBannerPost) &&
+                        !isDisabledSocialChannelPost(it)
+                }
                 .distinctBy { it.resolvedPostId }
                 .filter { it.isVisibleTo(uid) }
                 .sortedByDescending { (it.createdAt ?: it.timestamp)?.toDate()?.time ?: 0L }
@@ -1796,8 +1766,10 @@ class VesperRepository(
         groupId: String,
         user: UserProfile,
         text: String,
+        senderSticker: String = "",
         mediaUrl: String = "",
         mediaType: String = "",
+        thumbnailUrl: String = "",
         audioUrl: String = "",
         audioDurationSec: Int = 0
     ): Result<Unit> = try {
@@ -1825,9 +1797,11 @@ class VesperRepository(
             "senderName" to user.fullName.ifBlank { user.username },
             "senderUsername" to user.username.ifBlank { "member" },
             "senderAvatarUrl" to user.resolvedAvatarRef,
+            "senderSticker" to senderSticker,
             "text" to cleanText,
             "mediaUrl" to mediaUrl,
             "mediaType" to mediaType,
+            "thumbnailUrl" to thumbnailUrl,
             "audioUrl" to audioUrl,
             "audioDurationSec" to audioDurationSec,
             "createdAt" to nowMs
@@ -1840,6 +1814,8 @@ class VesperRepository(
                     "updatedAt" to nowMs
                 )
             ).await()
+            // Clear typing status immediately upon sending
+            rtdb.getReference("groupTyping").child(groupId).child(uid).removeValue()
         }
 
         val fsRes = runCatching {
@@ -1852,9 +1828,11 @@ class VesperRepository(
                     "senderName" to user.fullName.ifBlank { user.username },
                     "senderUsername" to user.username.ifBlank { "member" },
                     "senderAvatarUrl" to user.resolvedAvatarRef,
+                    "senderSticker" to senderSticker,
                     "text" to cleanText,
                     "mediaUrl" to mediaUrl,
                     "mediaType" to mediaType,
+                    "thumbnailUrl" to thumbnailUrl,
                     "audioUrl" to audioUrl,
                     "audioDurationSec" to audioDurationSec,
                     "createdAt" to FieldValue.serverTimestamp()
@@ -1879,6 +1857,52 @@ class VesperRepository(
     } catch (e: Exception) {
         handleFirestoreError(e, OperationType.WRITE, "groups/$groupId/messages")
         Result.failure(e)
+    }
+
+    fun setGroupTyping(groupId: String, uid: String, displayName: String, isTyping: Boolean) {
+        if (groupId.isBlank() || uid.isBlank()) return
+        runCatching {
+            val ref = rtdb.getReference("groupTyping").child(groupId).child(uid)
+            if (isTyping) {
+                ref.onDisconnect().removeValue()
+                ref.setValue(
+                    mapOf(
+                        "name" to displayName.ifBlank { "Someone" },
+                        "ts" to ServerValue.TIMESTAMP
+                    )
+                )
+            } else {
+                ref.removeValue()
+            }
+        }
+    }
+
+    fun observeGroupTyping(groupId: String, currentUid: String): Flow<List<String>> = callbackFlow {
+        if (groupId.isBlank()) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
+        val ref = rtdb.getReference("groupTyping").child(groupId)
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val now = System.currentTimeMillis()
+                val typers = snapshot.children.mapNotNull { child ->
+                    val uid = child.key ?: return@mapNotNull null
+                    if (uid == currentUid) return@mapNotNull null
+                    val ts = child.child("ts").getValue(Long::class.java) ?: 0L
+                    if (ts > 0L && now - ts > 6_000L) return@mapNotNull null
+                    child.child("name").getValue(String::class.java)?.takeIf { it.isNotBlank() }
+                }.distinct()
+                trySend(typers)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                trySend(emptyList())
+            }
+        }
+        ref.addValueEventListener(listener)
+        awaitClose { ref.removeEventListener(listener) }
     }
 
     suspend fun deleteGroupMessage(
